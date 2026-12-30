@@ -23,6 +23,13 @@ import io.github.dugege007.cuecontour.capture.*
 import io.github.dugege007.cuecontour.core.*
 import io.github.dugege007.cuecontour.history.*
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -107,13 +114,17 @@ internal fun HistoryScreen(back: () -> Unit) {
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     var revision by remember { mutableIntStateOf(0) }
+    val archive = remember(store) { ClipArchive(store) }
     var current by rememberSaveable { mutableStateOf<String?>(null) }
+    var clipId by rememberSaveable { mutableStateOf<String?>(null) }
+    var filter by rememberSaveable { mutableStateOf("全部") }
+    var focus by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<SavedGame?>(null) }
     var deleting by remember { mutableStateOf(false) }
     var index by remember { mutableStateOf<LibraryIndex?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
-    LaunchedEffect(revision) {
+    LaunchedEffect(revision, ClipRecorder.revision) {
         error = null
         try {
             index = withContext(Dispatchers.IO) { store.load() }
@@ -125,7 +136,15 @@ internal fun HistoryScreen(back: () -> Unit) {
     }
     val data = index
     val game = data?.games?.find { it.id == current }
-    if (game != null) {
+    val movie = data?.clips?.find { it.id == clipId }
+    if (movie != null) {
+        key(movie.id) {
+            ClipPlayer(movie, archive, close = { clipId = null }, removed = {
+                clipId = null
+                revision++
+            })
+        }
+    } else if (game != null) {
         val close = {
             current = null
             revision++
@@ -147,7 +166,8 @@ internal fun HistoryScreen(back: () -> Unit) {
         Column(Modifier.fillMaxSize()) {
             ScreenHeader("历史记录", "仅保存在这台设备", back) {
                 if (data != null) {
-                    Text("${data.games.size} 局", Modifier.padding(end = 16.dp),
+                    val available = data.clips.count { it.spec != null }
+                    Text("${data.games.size} 局 · ${available} 段", Modifier.padding(end = 16.dp),
                         style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                 }
             }
@@ -160,6 +180,45 @@ internal fun HistoryScreen(back: () -> Unit) {
             if (data == null) {
                 if (error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
             } else {
+                val all = remember(data) {
+                    (data.games.map { HistoryItem(game = it) } + data.clips.map { HistoryItem(movie = it) })
+                        .sortedByDescending { it.created }
+                }
+                val groups = remember(all) { all.groupingBy { it.group }.eachCount() }
+                val focused = focus?.takeIf { groups.containsKey(it) }
+                val visible = remember(all, filter, focused) {
+                    all.filter {
+                        when {
+                            focused != null -> it.group == focused
+                            filter == "球局" -> it.game != null
+                            filter == "录像" -> it.movie != null
+                            else -> true
+                        }
+                    }
+                }
+                val firstVisible = remember(visible) {
+                    visible.filter { it.group != null }.distinctBy { it.group }.map { it.id }.toSet()
+                }
+                if (ClipRecorder.phase != RecordingPhase.IDLE) {
+                    Text("上一段录像正在保存", Modifier.padding(horizontal = 20.dp))
+                }
+                if (all.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (focused != null) {
+                            BackHandler { focus = null }
+                            TextButton({ focus = null }) { Text("返回所有记录") }
+                            Text("同局 · ${visible.size} 条", Modifier.align(Alignment.CenterVertically))
+                        } else {
+                            for (choice in listOf("全部", "球局", "录像")) {
+                                FilterChip(filter == choice, {
+                                    filter = choice
+                                    scope.launch { list.scrollToItem(0) }
+                                }, label = { Text(choice) })
+                            }
+                        }
+                    }
+                }
                 LazyColumn(
                     state = list, modifier = Modifier.fillMaxWidth().weight(1f).testTag("history"),
                     contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 36.dp),
@@ -168,11 +227,20 @@ internal fun HistoryScreen(back: () -> Unit) {
                     if (data.unreadable > 0) item {
                         Text("${data.unreadable} 条记录损坏或版本不兼容，已保留原文件。", color = colors.error)
                     }
-                    if (data.games.isEmpty()) item {
-                        HistoryEmpty()
+                    if (all.isEmpty()) item { HistoryEmpty() }
+                    else if (visible.isEmpty()) item {
+                        Text("暂无$filter", Modifier.padding(vertical = 20.dp), color = colors.onSurfaceVariant)
                     }
-                    items(data.games, key = { it.id }) { entry ->
-                        GameCard(entry, { current = entry.id })
+                    items(visible, key = { it.id }) { entry ->
+                        val related = entry.id in firstVisible && (groups[entry.group] ?: 0) > 1 && focused == null
+                        Column {
+                            if (entry.game != null) GameCard(entry.game) { current = entry.game.id }
+                            if (entry.movie != null) ClipCard(entry.movie, archive) { clipId = entry.movie.id }
+                            if (related) TextButton({
+                                focus = entry.group
+                                scope.launch { list.scrollToItem(0) }
+                            }) { Text("查看同局 ${groups[entry.group]} 条记录") }
+                        }
                     }
                 }
             }
@@ -218,7 +286,7 @@ private fun HistoryEmpty() {
     ) {
         Icon(painterResource(R.drawable.ic_history), null, Modifier.size(44.dp))
         Text("还没有训练记录", fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
-        Text("在随机练习或定格确认后点「保存」，下次就能从这里接着练。",
+        Text("保存练习或已确认的球位，也可以在扫描时点「录像」，从这里回看。",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -257,6 +325,67 @@ private fun GameCard(game: SavedGame, open: () -> Unit) {
                 }
             }
             Icon(painterResource(R.drawable.ic_analysis), null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+        }
+    }
+}
+
+private data class HistoryItem(val game: SavedGame? = null, val movie: Clip? = null) {
+    val id = game?.id ?: requireNotNull(movie).id
+    val created = game?.created ?: requireNotNull(movie).created
+    val group = (game?.round ?: movie?.round)?.let { "${it.session}:${it.number}" }
+}
+
+private val previews = Semaphore(1)
+
+@Composable
+private fun ClipCard(clip: Clip, archive: ClipArchive, open: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val spec = clip.spec
+    val picture by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, clip.id, spec) {
+        if (spec != null) {
+            value = withContext(Dispatchers.IO) {
+                previews.withPermit { archive.thumbnail(clip.id)?.asImageBitmap() }
+            }
+        }
+    }
+    Surface(
+        onClick = open, shape = RoundedCornerShape(20.dp), color = colors.surfaceContainer,
+        modifier = Modifier.fillMaxWidth().testTag("clip-${clip.id}"),
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.width(72.dp).height(74.dp).clip(RoundedCornerShape(12.dp)).background(colors.secondaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                picture?.let {
+                    Image(it, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                }
+                if (spec == null) Text("!", fontWeight = FontWeight.Bold, fontSize = 22.sp, color = colors.error)
+                else Canvas(Modifier.size(30.dp)) {
+                    drawCircle(Color.Black.copy(.55f))
+                    val triangle = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(size.width * .36f, size.height * .26f)
+                        lineTo(size.width * .75f, size.height * .5f)
+                        lineTo(size.width * .36f, size.height * .74f)
+                        close()
+                    }
+                    drawPath(triangle, Color.White)
+                }
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(clip.created.localTime(), color = colors.onSurfaceVariant, fontSize = 12.sp)
+                val name = if (clip.interrupted) "恢复录像" else "扫描录像"
+                if (spec == null) {
+                    Text("文件不可用", fontSize = 16.sp, color = colors.error)
+                } else {
+                    Text("$name  ·  ${timeLabel(spec.durationMs)}", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                    val size = if (spec.bytes < 1048576L) "${(spec.bytes + 1023) / 1024} KB"
+                    else String.format(Locale.ROOT, "%.1f MB", spec.bytes / 1048576.0)
+                    Text("${spec.displayWidth} × ${spec.displayHeight}  ·  $size",
+                        color = colors.onSurfaceVariant, fontSize = 13.sp)
+                }
+            }
+            Icon(painterResource(R.drawable.ic_chevron), null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
         }
     }
 }

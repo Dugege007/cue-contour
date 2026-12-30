@@ -65,7 +65,10 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
         denied = !it
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scan.load(latest) { FrozenFrame.read(context.contentResolver, uri) }
+        if (uri != null) {
+            scan.nextRound()
+            scan.load(latest) { FrozenFrame.read(context.contentResolver, uri) }
+        }
     }
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -77,7 +80,9 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
     val image = scan.frame
     val session = scan.session
     val pose = scan.camera
-    val useCamera = permission && image == null
+    var armed by remember(scan.round) { mutableStateOf(false) }
+    val recording = ClipRecorder.owner == scan.round && ClipRecorder.phase != RecordingPhase.IDLE
+    val useCamera = permission && (image == null || armed || recording)
     val feed = remember(useCamera, attempts, owner) { if (useCamera) CameraFeed(context) else null }
     val preview = remember(feed) {
         if (feed != null) PreviewView(context).apply {
@@ -87,7 +92,11 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
     }
     val live = image == null
     val moving = phoneMotion(live && feed != null)
-    val reset = { scan.nextRound() }
+    val record = rememberRecordControls(scan.round, feed, preview, live, permission, armed) { armed = it }
+    val reset = {
+        ClipRecorder.stop(scan.round)
+        scan.nextRound()
+    }
     var pending by remember { mutableStateOf<String?>(null) }
     fun exitStage(action: String) {
         when (action) {
@@ -123,7 +132,9 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (feed != null && preview != null) {
-            AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize().testTag("preview"))
+            val area = if (live) Modifier.fillMaxSize()
+            else Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 4.dp).size(78.dp, 54.dp)
+            AndroidView(factory = { preview }, modifier = area.testTag("preview"))
             DisposableEffect(feed, owner) {
                 val manager = context.getSystemService(DisplayManager::class.java)
                 fun rotate() = feed.rotate(preview.display?.rotation ?: SurfaceRotation.ROTATION_0)
@@ -137,13 +148,14 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                 feed.bind(owner, preview) { ticket, frozen -> scan.accept(ticket, frozen, latest) }
                 onDispose {
                     manager.unregisterDisplayListener(listener)
+                    ClipRecorder.stop(scan.round)
                     feed.close()
                 }
             }
         }
         if (live) {
             LiveScan(
-                feed, moving, profile, scan, denied, back,
+                feed, moving, profile, scan, denied, back, record,
                 table = { chooseTable = true },
                 grant = { grant.launch(Manifest.permission.CAMERA) },
                 settings = {
@@ -157,19 +169,32 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                 },
             )
         } else {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                if (session == null || pose == null) {
-                    CalibrationScreen(scan, requireNotNull(image), profile, reset, { chooseTable = true })
-                } else {
-                    TrainingBoard(
-                        session, { scan.session = it }, { leave("返回首页") }, scan.problem,
-                        "定格分析", "${profile.table.widthMm.toInt()} mm · ${session.origin.label}",
-                        scene = FrozenScene(requireNotNull(image), pose), round = scan.round,
-                        actions = {
-                            TextButton({ leave("标定") }) { Text("标定") }
-                            TextButton({ leave("重扫") }) { Text("重扫") }
-                        },
-                    )
+            Column(Modifier.fillMaxSize()) {
+                Surface(Modifier.fillMaxWidth().weight(1f), color = MaterialTheme.colorScheme.background) {
+                    if (session == null || pose == null) {
+                        CalibrationScreen(scan, requireNotNull(image), profile, reset, { chooseTable = true })
+                    } else {
+                        TrainingBoard(
+                            session, { scan.session = it }, { leave("返回首页") }, scan.problem,
+                            "定格分析", "${profile.table.widthMm.toInt()} mm · ${session.origin.label}",
+                            scene = FrozenScene(requireNotNull(image), pose),
+                            round = scan.round.takeIf { session.origin == Origin.STILL },
+                            actions = {
+                                TextButton({ leave("标定") }) { Text("标定") }
+                                TextButton({ leave("重扫") }) { Text("重扫") }
+                            },
+                        )
+                    }
+                }
+                if (image.origin == Origin.STILL) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 62.dp).padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (feed != null) Spacer(Modifier.width(90.dp))
+                        RecordingStatus(record, Modifier.weight(1f).padding(end = 8.dp))
+                        RecordButton(record)
+                    }
                 }
             }
         }
@@ -188,6 +213,10 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                     CircularProgressIndicator(Modifier.size(38.dp))
                     Text(scan.status.orEmpty(), Modifier.padding(14.dp))
                     TextButton(scan::cancel) { Text("取消") }
+                    if (record.active) {
+                        RecordingStatus(record)
+                        RecordButton(record)
+                    }
                 }
             }
         }
@@ -220,7 +249,7 @@ private fun Context.hasCameraAccess() =
 @Composable
 private fun LiveScan(
     feed: CameraFeed?, moving: Boolean?, profile: TableProfiles, scan: ScanState, denied: Boolean,
-    back: () -> Unit, table: () -> Unit, grant: () -> Unit, settings: () -> Unit,
+    back: () -> Unit, record: RecordControls, table: () -> Unit, grant: () -> Unit, settings: () -> Unit,
     retry: () -> Unit, gallery: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -273,20 +302,25 @@ private fun LiveScan(
         ) {
             if (feed != null && feed.problem == null) {
                 val label = if (ready) "保持台面静止，四角完整入镜" else "正在等待相机画面"
-                Text(error ?: label, Modifier.padding(6.dp), color = if (error == null) Color.White else colors.error)
+                if (!record.active || error != null) {
+                    Text(error ?: label, Modifier.padding(4.dp), color = if (error == null) Color.White else colors.error)
+                }
+                RecordingStatus(record, Modifier.padding(bottom = 5.dp))
             }
             Row(
                 Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                TextButton(gallery, enabled = scan.status == null) { Text("选择照片") }
+                TextButton(gallery, enabled = scan.status == null && !record.active,
+                    contentPadding = PaddingValues(horizontal = 6.dp)) { Text("选择照片") }
                 if (feed != null && feed.problem == null) {
                     Button(
                         onClick = { feed.freeze(scan.askForFrame()) },
                         modifier = Modifier.heightIn(min = 54.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                         enabled = ready && scan.status == null,
                     ) { Text("定格识别", fontWeight = FontWeight.SemiBold) }
-                    Spacer(Modifier.width(88.dp))
+                    RecordButton(record)
                 }
             }
         }

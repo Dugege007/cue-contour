@@ -38,7 +38,9 @@ internal data class SavedGame(
     }
 }
 
-internal data class LibraryIndex(val games: List<SavedGame>, val unreadable: Int)
+internal data class LibraryIndex(
+    val games: List<SavedGame>, val unreadable: Int, val clips: List<Clip> = emptyList(),
+)
 
 /** 只在 IO 线程调用，所有实例共享进程内锁。一条坏记录不应抹掉整个索引。 */
 internal class TrainingLibrary(
@@ -76,7 +78,12 @@ internal class TrainingLibrary(
                 unreadable++
             }
         }
-        LibraryIndex(stored.sortedByDescending { it.created }, unreadable)
+        val recordings = try {
+            ClipArchive(this).load()
+        } catch (_: IOException) {
+            ClipIndex(emptyList(), 1)
+        }
+        LibraryIndex(stored.sortedByDescending { it.created }, unreadable + recordings.unreadable, recordings.clips)
     }
 
     /** 用户明确确认时才移除指定快照，保留同局所有录像。 */

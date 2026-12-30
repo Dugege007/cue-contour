@@ -2,7 +2,6 @@ package io.github.dugege007.cuecontour.ui
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,8 +29,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
@@ -56,12 +59,15 @@ private enum class Feature(
     Confirm(R.string.confirm, R.string.confirm_description, R.drawable.ic_confirm),
     Analysis(R.string.analysis, R.string.analysis_description, R.drawable.ic_analysis),
     History(R.string.history, R.string.history_description, R.drawable.ic_history),
-    Settings(R.string.settings, R.string.settings_description, R.drawable.ic_settings),
 }
 
+private const val SETTINGS = "settings"
+
 @Composable
-internal fun CueContourApp() {
+internal fun CueContourApp(skin: Skin, onSkinChange: (Skin) -> Unit) {
     val controller = rememberNavController()
+    val currentSkin by rememberUpdatedState(skin)
+    val changeSkin by rememberUpdatedState(onSkinChange)
     Box(
         Modifier.fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
@@ -74,7 +80,12 @@ internal fun CueContourApp() {
             modifier = Modifier.widthIn(max = 560.dp).fillMaxSize(),
         ) {
             composable("home") {
-                Home { feature -> controller.navigate(feature.name) { launchSingleTop = true } }
+                Home(currentSkin) { route -> controller.navigate(route) { launchSingleTop = true } }
+            }
+            composable(SETTINGS) {
+                SettingsScreen(currentSkin, changeSkin) {
+                    controller.popBackStack("home", inclusive = false)
+                }
             }
             Feature.entries.forEach { feature ->
                 composable(feature.name) {
@@ -86,7 +97,7 @@ internal fun CueContourApp() {
 }
 
 @Composable
-private fun Home(open: (Feature) -> Unit) {
+private fun Home(skin: Skin, open: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
@@ -100,13 +111,13 @@ private fun Home(open: (Feature) -> Unit) {
                 fontWeight = FontWeight.Bold,
                 color = colors.onSurface,
             )
-            TextButton(onClick = { open(Feature.Settings) }) {
-                Icon(painterResource(Feature.Settings.icon), contentDescription = null, Modifier.size(18.dp))
-                Text(stringResource(Feature.Settings.title), Modifier.padding(start = 8.dp))
+            TextButton(onClick = { open(SETTINGS) }) {
+                Icon(painterResource(R.drawable.ic_settings), contentDescription = null, Modifier.size(18.dp))
+                Text(stringResource(R.string.settings), Modifier.padding(start = 8.dp))
             }
         }
         Spacer(Modifier.height(12.dp))
-        TrainingBanner()
+        TrainingBanner(skin)
         Text(
             stringResource(R.string.preview_hint),
             modifier = Modifier.padding(vertical = 20.dp),
@@ -115,10 +126,10 @@ private fun Home(open: (Feature) -> Unit) {
         )
         Surface(shape = MaterialTheme.shapes.large) {
             Column {
-                Feature.entries.filterNot { it == Feature.Settings }.forEachIndexed { index, feature ->
+                Feature.entries.forEachIndexed { index, feature ->
                     if (index > 0) HorizontalDivider(Modifier.padding(start = 56.dp))
                     ListItem(
-                        modifier = Modifier.clickable(role = Role.Button) { open(feature) },
+                        modifier = Modifier.clickable(role = Role.Button) { open(feature.name) },
                         headlineContent = { Text(stringResource(feature.title)) },
                         leadingContent = {
                             Icon(painterResource(feature.icon), contentDescription = null, tint = colors.primary)
@@ -134,7 +145,7 @@ private fun Home(open: (Feature) -> Unit) {
 }
 
 @Composable
-private fun TrainingBanner() {
+private fun TrainingBanner(skin: Skin) {
     val colors = MaterialTheme.colorScheme
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
@@ -152,27 +163,51 @@ private fun TrainingBanner() {
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                 )
-                Text(stringResource(R.string.home_subtitle), Modifier.padding(top = 4.dp))
+                Text(
+                    stringResource(R.string.home_subtitle),
+                    Modifier.padding(top = 4.dp),
+                    color = if (skin == Skin.Graphite) colors.onSurfaceVariant else colors.onPrimaryContainer,
+                )
                 Text(
                     stringResource(R.string.preview),
                     modifier = Modifier.padding(top = 16.dp),
                     style = MaterialTheme.typography.labelLarge,
-                    color = colors.primary,
+                    color = if (skin == Skin.Graphite) colors.onSurfaceVariant else colors.primary,
                 )
             }
             Box(Modifier.size(120.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.align(Alignment.TopStart).size(44.dp).background(colors.onSurface, CircleShape))
-                Image(
-                    painterResource(R.drawable.ic_eight),
-                    contentDescription = null,
-                    modifier = Modifier.size(108.dp).background(
-                        Brush.verticalGradient(listOf(Color(0xFF263937), Color(0xFF040B0B))),
-                        CircleShape,
-                    ),
-                )
+                if (skin == Skin.Felt) {
+                    Box(Modifier.align(Alignment.TopStart).size(44.dp).background(colors.onSurface, CircleShape))
+                }
+                EightBall(skin, Modifier.size(108.dp))
             }
         }
     }
+}
+
+@Composable
+internal fun EightBall(skin: Skin, modifier: Modifier) {
+    Icon(
+        painterResource(R.drawable.ic_eight_mono),
+        contentDescription = null,
+        tint = skin.colors.primary,
+        modifier = modifier.drawBehind {
+            val finish = if (skin == Skin.Graphite) {
+                Brush.radialGradient(
+                    0f to Color(0xFF84858A),
+                    0.24f to Color(0xFF3B3C41),
+                    0.66f to Color(0xFF080809),
+                    0.86f to Color.Black,
+                    1f to Color(0xFF27282C),
+                    center = Offset(size.width * 0.32f, size.height * 0.18f),
+                    radius = size.width * 0.88f,
+                )
+            } else {
+                Brush.verticalGradient(listOf(Color(0xFF263937), Color(0xFF040B0B)))
+            }
+            drawCircle(finish)
+        },
+    )
 }
 
 @Composable

@@ -11,17 +11,17 @@
 | 决定 | 依据与代价 |
 | --- | --- |
 | Kotlin/JVM 核心 + Android 应用 | JVM 测试可直接读合成夹具。暂不引入多平台构建和原生工具链。未来移植仍需选择 Kotlin Multiplatform、平台实现或绑定方案，并用同一组输入比较结果 |
-| Compose 单 Activity + Navigation Compose | 用同一导航栈管理六个说明入口、返回及重建。训练数据和导航状态后续分别维护 |
+| Compose 单 Activity + Navigation Compose | 用同一导航栈管理五个训练说明入口、设置、返回及重建。训练数据和导航状态后续分别维护 |
 | Android 最低 API 26，编译和目标 API 36，JVM 字节码 17 | 初始开发基线，可在确定真实设备范围后调整。版本组合集中在构建文件与版本目录 |
 | 相机与识别按需接入 | 本轮不打包未使用的相机、视觉或 AR 库，不请求相机权限。实际采集时再核对帧率、内存与权限成本 |
 
 ## 3. 模块、契约和时序
 
-`:app` 依赖 `:core`。核心生产代码不引用 Android、UI、OpenCV 或设备 IO。仅测试代码读取文件。界面目前只导航到说明页，未连接检测器或推荐器。
+`:app` 依赖 `:core`。核心生产代码不引用 Android、UI、OpenCV 或设备 IO。仅测试代码读取文件。界面目前仅提供主题切换和训练说明，未连接检测器或推荐器。
 
 | 位置 | 已定义的边界 |
 | --- | --- |
-| [app](../app/src/main/) | `MainActivity` → `CueContourTheme` → `CueContourApp`。首页与扫描、手动摆球、确认、分析、历史和设置说明共享导航栈 |
+| [app](../app/src/main/) | `MainActivity` → `CueContourTheme` → `CueContourApp`。首页与扫描、手动摆球、确认、分析、历史说明和设置共享导航栈 |
 | [Table.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/Table.kt) | `TableSpec` 配置台面、球径和六个袋口的有效入球点及开口宽度。`Ball.id` 是局内关联标识，球号非必需。`BallGroup` 与球类别分开 |
 | [Vision.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/Vision.kt) | `FrameDetector.detect` 将单帧转成像素观测。`LayoutEstimator.estimate` 接收同一球局的观测与球桌配置，输出毫米候选、覆盖率、置信度和补扫需求 |
 | [ShotPlanner.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/ShotPlanner.kt) | `ShotPlanner.recommend` 只接收 `ConfirmedLayout` 和本方球组。输出按分数降序排列的 `ShotPlan`，无解为空列表。接口尚无算法实现 |
@@ -42,7 +42,7 @@
 
 ## 4. 范围边界
 
-当前仅有契约、输入校验、主题、导航和测试。未提供默认真实球桌参数、相机采集、识别、物理计算、双视图、持久化或跨平台产物。
+当前提供契约、输入校验、主题、导航和测试。`MainActivity` 仅在应用私有的 SharedPreferences 中保存 `appearance/skin`，有效值为 `graphite` 和 `felt`。首次启动或读取未知值时使用极简黑。更新主题保留当前导航位置。回退到单一主题时可忽略该键，无需迁移。未提供默认真实球桌参数、相机采集、识别、物理计算、双视图、球局持久化或跨平台产物。
 
 ## 5. 分阶段落地
 

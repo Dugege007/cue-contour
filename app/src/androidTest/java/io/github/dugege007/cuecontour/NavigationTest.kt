@@ -1,6 +1,8 @@
 package io.github.dugege007.cuecontour
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -16,10 +18,10 @@ class NavigationTest {
     val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun everyEntryShowsItsOwnUnavailableNoticeAndReturnsHome() {
+    fun trainingEntriesShowUnavailableNoticeAndReturnHome() {
         val entries = listOf(
             R.string.scan, R.string.manual, R.string.confirm,
-            R.string.analysis, R.string.history, R.string.settings,
+            R.string.analysis, R.string.history,
         )
         val home = compose.activity.getString(R.string.home_title)
         val unavailable = compose.activity.getString(R.string.unavailable)
@@ -33,6 +35,24 @@ class NavigationTest {
             compose.onNodeWithText(back).performScrollTo().performClick()
             compose.onNodeWithText(home).performScrollTo().assertIsDisplayed()
         }
+    }
+
+    @Test
+    fun themeChoiceIsExclusiveAndSurvivesRecreation() {
+        val settings = compose.activity.getString(R.string.settings)
+        val black = compose.activity.getString(R.string.skin_graphite)
+        val green = compose.activity.getString(R.string.skin_felt)
+        val back = compose.activity.getString(R.string.back_home)
+        val home = compose.activity.getString(R.string.home_title)
+        compose.onNodeWithText(settings).performScrollTo().performClick()
+        compose.onNodeWithText(green).performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithText(black).assertIsNotSelected()
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithText(green).assertIsSelected()
+        compose.onNodeWithText(black).performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithText(green).assertIsNotSelected()
+        compose.onNodeWithText(back).performScrollTo().performClick()
+        compose.onNodeWithText(home).performScrollTo().assertIsDisplayed()
     }
 
     @Test

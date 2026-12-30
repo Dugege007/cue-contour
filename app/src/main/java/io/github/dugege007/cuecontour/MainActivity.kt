@@ -6,8 +6,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import io.github.dugege007.cuecontour.ui.CueContourApp
 import io.github.dugege007.cuecontour.ui.CueContourTheme
+import io.github.dugege007.cuecontour.ui.Skin
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -16,8 +22,17 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
+        val preferences = getSharedPreferences("appearance", MODE_PRIVATE)
         setContent {
-            CueContourTheme { CueContourApp() }
+            var skin by remember {
+                mutableStateOf(Skin.fromId(preferences.getString("skin", null)))
+            }
+            CueContourTheme(skin) {
+                CueContourApp(skin) { next ->
+                    skin = next
+                    preferences.edit { putString("skin", next.id) }
+                }
+            }
         }
     }
 }

@@ -4,7 +4,7 @@
     <string name="home_title">中式八球</string>
     <string name="home_subtitle">辅助训练</string>
     <string name="preview">工程预览</string>
-    <string name="preview_hint">仅供预览，训练暂未开放。</string>
+    <string name="preview_hint">训练尚未开放，可切换主题。</string>
     <string name="unavailable">尚未实现</string>
     <string name="back_home">返回首页</string>
     <string name="scan">扫描球桌</string>
@@ -18,5 +18,10 @@
     <string name="history">历史记录</string>
     <string name="history_description">计划保存已确认的球局，供训练后回看。当前版本不会保存训练数据。</string>
     <string name="settings">设置</string>
-    <string name="settings_description">计划按实际球桌设置台面尺寸、袋口几何与球径。</string>
+    <string name="appearance">外观主题</string>
+    <string name="skin_graphite">极简黑</string>
+    <string name="skin_felt">台呢绿</string>
+    <string name="appearance_hint">切换后立即生效，选择保存在本机。</string>
+    <string name="table_settings">球桌配置</string>
+    <string name="settings_description">尚未实现。后续可设置台面尺寸、袋口几何与球径。</string>
 </resources>

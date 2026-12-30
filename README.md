@@ -6,6 +6,8 @@ Android 训练预览版正在开发。进入「随机练习」即可点球换组
 
 「扫描球桌」可拍下静止全桌或选择一张照片。核对金线为短边，顺时针标记四角后点「检查球位」。可双指缩放、拖动、补球、改类别、撤销，确认后切换球组。照片与相机定格都需要人工核对，未开启实拍推荐与实时 AR。见[采集验证](docs/tasks/CC-006.md)。
 
+在练习或已确认的定格球局中点「保存」，从「历史记录」继续使用。更改后可「另存」。仅保存球位和训练数据，不随球局保存原照片。数据仅在本机，卸载应用会丢失。见[历史约定](docs/tasks/CC-011.md)。
+
 ## 快速开始
 
 使用 JDK 21（推荐，CI 选择 Temurin 21）、Android SDK 和 Python 3.9+。Python 仅用于环境脚本。可用 Android Studio 打开仓库根目录，或仅安装 [Android 命令行工具](https://developer.android.com/studio#command-tools)。无需全局 Gradle。

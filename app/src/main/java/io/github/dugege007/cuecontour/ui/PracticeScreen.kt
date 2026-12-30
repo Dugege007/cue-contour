@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.dugege007.cuecontour.R
 import io.github.dugege007.cuecontour.core.*
+import io.github.dugege007.cuecontour.capture.ScanRound
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.rotate
@@ -124,6 +125,8 @@ internal fun TrainingBoard(
     title: String,
     detail: String,
     scene: FrozenScene? = null,
+    round: ScanRound? = null,
+    fromHistory: Boolean = false,
     onDetail: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
@@ -206,7 +209,10 @@ internal fun TrainingBoard(
     }
 
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader(title, detail, back, onDetail, actions = actions)
+        ScreenHeader(title, detail, back, onDetail, backLabel = if (fromHistory) "返回历史" else "返回首页") {
+            if (session.confirmed) SaveGameButton(session, round, fromHistory)
+            actions()
+        }
         BoxWithConstraints(Modifier.weight(1f)) {
             if (maxWidth > maxHeight * 1.15f && maxWidth >= 500.dp) {
                 val panelWidth = (maxWidth * .39f).coerceIn(258.dp, 370.dp)

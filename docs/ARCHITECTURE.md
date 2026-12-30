@@ -27,6 +27,7 @@
 | [TableProfiles.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/TableProfiles.kt) | 训练模板按修订和尺寸匹配。`TableGeometry` 生成六条直库与双侧相切弧。渲染读取无偏置弧，球路读取一次偏置后的球心通道。见[数据及限制](TABLE_GEOMETRY.md) |
 | [Vision.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/Vision.kt) | `FrameDetector.detect` 将单帧转成像素观测。`LayoutEstimator.estimate` 接收同一球局的观测与球桌配置，输出毫米候选、覆盖率、置信度和补扫需求 |
 | [CameraCalibration.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/CameraCalibration.kt) | 校验四个内沿交点，通过平面映射估计焦距和高出半径的球心位置。主点、焦距和畸变均有误差，输出需人工确认。FitFrame 保证触点和叠层使用同一套缩放、平移及留白参数 |
+| [TrainingLibrary.kt](../app/src/main/java/io/github/dugege007/cuecontour/history/TrainingLibrary.kt) | 应用无备份目录中，一局一个 UUID 和一份版本化 JSON，单进程加锁，在 IO 线程使用 [AtomicFile](https://developer.android.com/reference/android/util/AtomicFile) 写入并回读。记录不依赖外部路径或相机。坏记录隔离，未知版本保留 |
 | [ClothAssist.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/ClothAssist.kt) | P0 单张台布区域和球形前景候选。适合整桌静止、背景与台布有色差的图。边缘截断不强行补全，反光、同色和密集球堆可误识，回到手调或重扫 |
 | [ShotPlanner.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/ShotPlanner.kt) | `ShotPlanner.recommend` 只接收 `ConfirmedLayout` 和本方球组。输出按分数降序排列的 `ShotPlan`，无解为空列表。`DirectPlanner.analyze` 同时给出逐球状态、阻挡段、障碍 ID、球组、桌型、清组确认和请求号。只允许合成练习打开示意。未确认清组不开放黑八 |
 | [CueAim.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/CueAim.kt) | 以母球到假想球为观察方向，球员右向为其顺时针旋转 90°。沿该轴投影目标球与球面接触点，以球径归一。桌面和顶部等径球形共享同一解。合成练习的台面渐隐带按毫米构造，球心虚线用同一对中心点 |
@@ -59,11 +60,13 @@
 
 后续阶段见[路线图](ROADMAP.md)。实现前先在相应任务卡确认输入、最小改动、失败样本与回退范围。优先保持手动确认路径可用，摄像头或 AR 不可用时应能独立回退对应适配层。
 
-### P0 拟议契约与职责
+### P0 契约与职责
 
 握持和站位分别处理。Android 层检测陀螺仪、重力与显示方向，统一处理窗口安全区、预览变换、锚点和触控。首页、练习、历史播放、设置及扫描 UI 都随当前握持方向重排。CC-009 将相机位姿转换到球桌坐标。CC-010 使用同一修订的站位角控制透明度，复用 CC-005 的屏幕空间示意。横竖切换不会重算球路或重置动画。
 
 首页使用扫描、随机练习和历史三个场景入口，设置独立。扫描和练习各自持有会话，复用确认校验、球组、选中方案与瞄准投影组件。就地纠错与分析不增加顶层路由。相机、跟踪和录制仅由扫描场景持有。离开后释放相机，迟到结果不能投递到另一场景。历史播放器只读已保存文件。
+
+**历史 v1**　每局包含创建时间、来源、可选扫描会话与局次、六袋和球径的完整桌型快照、逐球毫米位置、球组、是否已主动选组、清组确认、初检数及调整次数。只有确认的球位可以保存。合成局号和每组初始球数仅供追溯。球路、撤销栈、原始图像与相机参数不入库。回看从快照复原，按原桌型修订和尺寸匹配可用轮廓，不匹配时只查看和纠正。另存生成独立记录，不把后续修改附会成当时的原局。
 
 [母球引导线](AR_DESIGN.md)是 Android 显示偏好。仅持久化样式标识，未知值或首次使用回退到台面渐隐带。与主题、球局快照、录制文件及推荐分数分开。两种样式均由已选方案的 C、G、球径和当前帧变换派生。换样式不重新识别、不重算球路、不重启相机。新方案失效时不得保留旧几何。
 

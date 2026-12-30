@@ -63,7 +63,7 @@ internal fun CueContourApp(
             composable(SETTINGS) { SettingsScreen(currentSkin, changeSkin, currentProfile, changeProfile, home) }
             composable(PRACTICE) { PracticeScreen(currentProfile, home) }
             composable(SCAN) { ScanScreen(currentProfile, home) }
-            composable(HISTORY) { FeatureInfo(R.string.history, R.string.history_description, home) }
+            composable(HISTORY) { HistoryScreen(home) }
         }
     }
 }
@@ -224,17 +224,4 @@ internal fun EightBall(skin: Skin, modifier: Modifier) {
             drawCircle(finish)
         },
     )
-}
-
-@Composable
-private fun FeatureInfo(title: Int, description: Int, back: () -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        TextButton(onClick = back) { Text(stringResource(R.string.back_home)) }
-        Text(stringResource(title), style = MaterialTheme.typography.headlineMedium)
-        Text(stringResource(R.string.unavailable))
-        Text(stringResource(description))
-    }
 }

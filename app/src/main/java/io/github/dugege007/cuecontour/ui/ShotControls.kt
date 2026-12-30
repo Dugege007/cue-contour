@@ -90,19 +90,24 @@ internal fun ShotControls(
     var routes by remember { mutableStateOf(false) }
     var view by remember { mutableStateOf(false) }
     val real = session.seed == null
+    val available = TableProfiles.forTable(session.draft.table) != null
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         GroupChooser(session.group) { update(session.choose(it)) }
         Spacer(Modifier.width(6.dp))
-        if (!real) TextButton({ view = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+        if (!real && available) TextButton({ view = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
             Text("视图")
         }
         TextButton(
             { update(session.withEdit(session.draft)) },
             contentPadding = PaddingValues(horizontal = 8.dp),
         ) { Text("调整球位") }
+    }
+    if (!available) {
+        Text("缺少原桌型轮廓，保留原尺寸与球位，暂停球路推荐。", color = colors.onSurfaceVariant)
+        return
     }
     if (real) {
         Text(

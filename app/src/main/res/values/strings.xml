@@ -3,11 +3,9 @@
     <string name="app_name" translatable="false">CueContour</string>
     <string name="home_title">中式八球</string>
     <string name="practice">随机练习</string>
-    <string name="unavailable">尚未实现</string>
     <string name="back_home">返回首页</string>
     <string name="scan">扫描球桌</string>
     <string name="history">历史记录</string>
-    <string name="history_description">计划保存已确认的球局，供训练后回看。当前版本不会保存训练数据。</string>
     <string name="settings">设置</string>
     <string name="appearance">外观主题</string>
     <string name="skin_graphite">极简黑</string>

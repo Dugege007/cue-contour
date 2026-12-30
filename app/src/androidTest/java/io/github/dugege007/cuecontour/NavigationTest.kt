@@ -17,20 +17,12 @@ class NavigationTest {
     val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun pendingEntriesStaySeparateFromPractice() {
-        val entries = listOf(R.string.history)
-        val home = compose.activity.getString(R.string.home_title)
-        val unavailable = compose.activity.getString(R.string.unavailable)
-        val back = compose.activity.getString(R.string.back_home)
-
-        entries.forEach { entry ->
-            val title = compose.activity.getString(entry)
-            compose.onNodeWithText(title).performScrollTo().performClick()
-            compose.onNodeWithText(unavailable).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText(back).performScrollTo().performClick()
-            compose.onNodeWithText(home).performScrollTo().assertIsDisplayed()
-        }
+    fun historyCanBeOpenedWithoutStartingTrainingOrRequestingCamera() {
+        compose.onNodeWithText("历史记录").performScrollTo().performClick()
+        compose.onNodeWithText("仅保存在这台设备").assertIsDisplayed()
+        compose.onNodeWithTag("preview").assertDoesNotExist()
+        compose.onNodeWithContentDescription("返回首页").performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.home_title)).performScrollTo().assertIsDisplayed()
     }
 
     @Test

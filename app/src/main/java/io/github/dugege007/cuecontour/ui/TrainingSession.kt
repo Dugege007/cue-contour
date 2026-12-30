@@ -18,6 +18,7 @@ internal data class TrainingSession(
     val origin: Origin = if (seed != null) Origin.PRACTICE else Origin.STILL,
     val initialCandidates: Int? = null,
     val editCount: Int = 0,
+    val groupChosen: Boolean = false,
 ) {
     init {
         require((seed != null) == (origin == Origin.PRACTICE))
@@ -30,8 +31,11 @@ internal data class TrainingSession(
         editCount = editCount + if (next.balls == draft.balls) 0 else 1,
     )
 
-    fun choose(next: BallGroup) = if (next == group) this else
-        copy(group = next, clearConfirmed = false, planIndex = 0)
+    fun choose(next: BallGroup) = when {
+        next != group -> copy(group = next, groupChosen = true, clearConfirmed = false, planIndex = 0)
+        !groupChosen -> copy(groupChosen = true)
+        else -> this
+    }
 
     fun tap(kind: BallKind?) = when (kind) {
         BallKind.SOLID -> choose(BallGroup.SOLID)
@@ -46,39 +50,79 @@ internal data class TrainingSession(
             }
 
         val saver = Saver<TrainingSession, String>(
-            save = { session ->
-                JSONObject().apply {
-                    put("table", session.draft.table.revision)
-                    put("origin", session.origin.name)
-                    put("candidates", session.initialCandidates)
-                    put("edits", session.editCount)
-                    put("balls", session.draft.balls.toJson())
-                    put("undo", JSONArray().apply { session.draft.previous.forEach { put(it.toJson()) } })
-                    put("seed", session.seed)
-                    put("count", session.ballsPerGroup)
-                    put("confirmed", session.confirmed)
-                    put("group", session.group.name)
-                    put("clear", session.clearConfirmed)
-                    put("plan", session.planIndex)
-                }.toString()
-            },
-            restore = { data ->
-                val json = JSONObject(data)
-                val table = requireNotNull(TableProfiles.find(json.getString("table"))).table
-                val previous = json.getJSONArray("undo")
-                TrainingSession(
-                    LayoutDraft(table, json.getJSONArray("balls").readBalls(),
-                        List(previous.length()) { previous.getJSONArray(it).readBalls() }),
-                    if (json.has("seed")) json.getInt("seed") else null,
-                    json.getBoolean("confirmed"),
-                    BallGroup.valueOf(json.getString("group")),
-                    json.optBoolean("clear"), json.optInt("plan"), json.optInt("count", 3),
-                    Origin.valueOf(json.getString("origin")),
-                    if (json.has("candidates")) json.getInt("candidates") else null, json.optInt("edits"),
-                )
-            },
+            save = { it.encode(includeTransient = true).toString() },
+            restore = { runCatching { decode(JSONObject(it), includeTransient = true) }.getOrNull() },
         )
+
+        fun decode(json: JSONObject, includeTransient: Boolean): TrainingSession {
+            val table = json.getJSONObject("table").readTable()
+            val undo = if (includeTransient) json.getJSONArray("undo") else JSONArray()
+            require(undo.length() <= 20)
+            return TrainingSession(
+                draft = LayoutDraft(table, json.getJSONArray("balls").readBalls(),
+                    List(undo.length()) { undo.getJSONArray(it).readBalls() }),
+                seed = if (json.has("seed")) json.getInt("seed") else null,
+                confirmed = json.getBoolean("confirmed"),
+                group = BallGroup.valueOf(json.getString("group")),
+                clearConfirmed = json.getBoolean("clear"),
+                planIndex = if (includeTransient) json.getInt("plan") else 0,
+                ballsPerGroup = json.getInt("count").also { require(it in 1..7) },
+                origin = Origin.valueOf(json.getString("origin")),
+                initialCandidates = if (json.has("candidates")) json.getInt("candidates") else null,
+                editCount = json.getInt("edits"),
+                groupChosen = json.getBoolean("groupChosen"),
+            ).also { require(includeTransient || it.confirmed) }
+        }
     }
+
+    /** 真正保存的历史只含确认快照。建议与撤销栈仅供窗口重建。 */
+    fun encode(includeTransient: Boolean): JSONObject = JSONObject().apply {
+        require(includeTransient || confirmed)
+        put("table", draft.table.toJson())
+        put("origin", origin.name)
+        put("candidates", initialCandidates)
+        put("edits", editCount)
+        put("balls", draft.balls.toJson())
+        put("seed", seed)
+        put("count", ballsPerGroup)
+        put("confirmed", confirmed)
+        put("group", group.name)
+        put("groupChosen", groupChosen)
+        put("clear", clearConfirmed)
+        if (includeTransient) {
+            put("undo", JSONArray().apply { draft.previous.forEach { put(it.toJson()) } })
+            put("plan", planIndex)
+        }
+    }
+}
+
+private fun TableSpec.toJson() = JSONObject().apply {
+    put("revision", revision)
+    put("width", widthMm)
+    put("height", heightMm)
+    put("diameter", ballDiameterMm)
+    put("pockets", JSONObject().also { data ->
+        pockets.forEach { (id, p) ->
+            data.put(id.name, JSONArray().put(p.entry.xMm).put(p.entry.yMm).put(p.openingMm))
+        }
+    })
+}
+
+private fun JSONObject.readTable(): TableSpec {
+    val pockets = getJSONObject("pockets")
+    require(pockets.length() == PocketId.entries.size)
+    val spec = TableSpec(
+        widthMm = getDouble("width").also { require(it in 100.0..10000.0) },
+        heightMm = getDouble("height").also { require(it in 100.0..10000.0) },
+        ballDiameterMm = getDouble("diameter").also { require(it in 1.0..500.0) },
+        revision = getString("revision").also { require(it.length <= 100) },
+        pockets = PocketId.entries.associateWith { id ->
+            val p = pockets.getJSONArray(id.name)
+            require(p.length() == 3)
+            Pocket(TablePoint(p.getDouble(0), p.getDouble(1)), p.getDouble(2))
+        },
+    )
+    return TableProfiles.forTable(spec)?.table ?: spec
 }
 
 internal fun List<Ball>.toJson(): JSONArray = JSONArray().also { array ->
@@ -91,6 +135,7 @@ internal fun JSONArray.readBalls(): List<Ball> {
     require(length() <= 16)
     return List(length()) { index ->
         val row = getJSONArray(index)
+        require(row.length() == 4 && row.getString(0).length <= 100)
         Ball(row.getString(0), BallKind.valueOf(row.getString(1)), TablePoint(row.getDouble(2), row.getDouble(3)))
     }
 }

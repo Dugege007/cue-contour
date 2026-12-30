@@ -164,7 +164,7 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                     TrainingBoard(
                         session, { scan.session = it }, { leave("返回首页") }, scan.problem,
                         "定格分析", "${profile.table.widthMm.toInt()} mm · ${session.origin.label}",
-                        scene = FrozenScene(requireNotNull(image), pose),
+                        scene = FrozenScene(requireNotNull(image), pose), round = scan.round,
                         actions = {
                             TextButton({ leave("标定") }) { Text("标定") }
                             TextButton({ leave("重扫") }) { Text("重扫") }

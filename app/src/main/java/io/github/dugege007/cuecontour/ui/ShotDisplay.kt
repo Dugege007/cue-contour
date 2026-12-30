@@ -57,7 +57,7 @@ internal fun rememberShotDisplay(session: TrainingSession): ShotDisplay {
     // 隔离状态容器和协程。旧球局的计算结束时不能写进新球局的结果。
     val analysis = key(draft, confirmed, group, clear, session.seed) {
         val data by produceState<ShotAnalysis?>(null) {
-            if (confirmed && session.seed != null) {
+            if (confirmed && session.seed != null && TableProfiles.forTable(draft.table) != null) {
                 value = withContext(Dispatchers.Default) {
                     DirectPlanner.analyze(draft.confirm(), group, clear, System.nanoTime())
                 }

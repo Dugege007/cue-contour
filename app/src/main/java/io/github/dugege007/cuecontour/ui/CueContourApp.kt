@@ -1,97 +1,61 @@
 package io.github.dugege007.cuecontour.ui
 
-import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.dugege007.cuecontour.R
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import io.github.dugege007.cuecontour.R
-
-private enum class Feature(
-    @StringRes val title: Int,
-    @StringRes val description: Int,
-    @DrawableRes val icon: Int,
-) {
-    Scan(R.string.scan, R.string.scan_description, R.drawable.ic_scan),
-    Manual(R.string.manual, R.string.manual_description, R.drawable.ic_manual),
-    Confirm(R.string.confirm, R.string.confirm_description, R.drawable.ic_confirm),
-    Analysis(R.string.analysis, R.string.analysis_description, R.drawable.ic_analysis),
-    History(R.string.history, R.string.history_description, R.drawable.ic_history),
-}
 
 private const val SETTINGS = "settings"
+private const val PRACTICE = "practice"
+private const val SCAN = "scan"
+private const val HISTORY = "history"
 
 @Composable
 internal fun CueContourApp(skin: Skin, onSkinChange: (Skin) -> Unit) {
     val controller = rememberNavController()
     val currentSkin by rememberUpdatedState(skin)
     val changeSkin by rememberUpdatedState(onSkinChange)
+    val home = { controller.popBackStack("home", inclusive = false); Unit }
     Box(
         Modifier.fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.safeDrawing),
         contentAlignment = Alignment.TopCenter,
     ) {
-        NavHost(
-            navController = controller,
-            startDestination = "home",
-            modifier = Modifier.widthIn(max = 560.dp).fillMaxSize(),
-        ) {
+        NavHost(controller, startDestination = "home", modifier = Modifier.fillMaxSize()) {
             composable("home") {
                 Home(currentSkin) { route -> controller.navigate(route) { launchSingleTop = true } }
             }
-            composable(SETTINGS) {
-                SettingsScreen(currentSkin, changeSkin) {
-                    controller.popBackStack("home", inclusive = false)
-                }
-            }
-            Feature.entries.forEach { feature ->
-                composable(feature.name) {
-                    FeatureInfo(feature) { controller.popBackStack("home", inclusive = false) }
-                }
-            }
+            composable(SETTINGS) { SettingsScreen(currentSkin, changeSkin, home) }
+            composable(PRACTICE) { PracticeScreen(home) }
+            composable(SCAN) { FeatureInfo(R.string.scan, R.string.scan_description, home) }
+            composable(HISTORY) { FeatureInfo(R.string.history, R.string.history_description, home) }
         }
     }
 }
@@ -99,88 +63,132 @@ internal fun CueContourApp(skin: Skin, onSkinChange: (Skin) -> Unit) {
 @Composable
 private fun Home(skin: Skin, open: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                stringResource(R.string.app_name),
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = colors.onSurface,
-            )
-            TextButton(onClick = { open(SETTINGS) }) {
-                Icon(painterResource(R.drawable.ic_settings), contentDescription = null, Modifier.size(18.dp))
-                Text(stringResource(R.string.settings), Modifier.padding(start = 8.dp))
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        TrainingBanner(skin)
-        Text(
-            stringResource(R.string.preview_hint),
-            modifier = Modifier.padding(vertical = 20.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.onSurfaceVariant,
-        )
-        Surface(shape = MaterialTheme.shapes.large) {
-            Column {
-                Feature.entries.forEachIndexed { index, feature ->
-                    if (index > 0) HorizontalDivider(Modifier.padding(start = 56.dp))
-                    ListItem(
-                        modifier = Modifier.clickable(role = Role.Button) { open(feature.name) },
-                        headlineContent = { Text(stringResource(feature.title)) },
-                        leadingContent = {
-                            Icon(painterResource(feature.icon), contentDescription = null, tint = colors.primary)
-                        },
-                        trailingContent = {
-                            Icon(painterResource(R.drawable.ic_chevron), contentDescription = null)
-                        },
-                    )
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val wide = maxWidth >= 650.dp && maxWidth > maxHeight
+        val bannerHeight = (maxHeight * 0.39f).coerceIn(210.dp, 390.dp)
+        Column(
+            Modifier.widthIn(max = if (wide) 980.dp else 560.dp)
+                .fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.app_name),
+                    Modifier.weight(1f),
+                    fontSize = 24.sp, letterSpacing = (-0.8).sp, fontWeight = FontWeight.Bold,
+                )
+                IconButton(onClick = { open(SETTINGS) }) {
+                    Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.settings))
                 }
             }
+            Spacer(Modifier.height(16.dp))
+            if (wide) {
+                Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TrainingBanner(skin, Modifier.weight(1f).height(248.dp))
+                    HomeActions(open, Modifier.weight(1f))
+                }
+            } else {
+                TrainingBanner(skin, Modifier.fillMaxWidth().height(bannerHeight))
+                Spacer(Modifier.height(24.dp))
+                HomeActions(open, Modifier.fillMaxWidth())
+            }
+            Text(
+                "仅供训练使用，请遵守比赛规则",
+                Modifier.align(Alignment.CenterHorizontally).padding(vertical = 24.dp),
+                color = colors.onSurfaceVariant, fontSize = 12.sp,
+            )
         }
     }
 }
 
 @Composable
-private fun TrainingBanner(skin: Skin) {
+private fun HomeActions(open: (String) -> Unit, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
-    Surface(
-        shape = MaterialTheme.shapes.extraLarge,
-        color = colors.primaryContainer,
-        contentColor = colors.onPrimaryContainer,
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f).padding(vertical = 20.dp)) {
-                Text(
-                    stringResource(R.string.home_title),
-                    modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    stringResource(R.string.home_subtitle),
-                    Modifier.padding(top = 4.dp),
-                    color = if (skin == Skin.Graphite) colors.onSurfaceVariant else colors.onPrimaryContainer,
-                )
-                Text(
-                    stringResource(R.string.preview),
-                    modifier = Modifier.padding(top = 16.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (skin == Skin.Graphite) colors.onSurfaceVariant else colors.primary,
-                )
-            }
-            Box(Modifier.size(120.dp), contentAlignment = Alignment.Center) {
-                if (skin == Skin.Felt) {
-                    Box(Modifier.align(Alignment.TopStart).size(44.dp).background(colors.onSurface, CircleShape))
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        @Composable
+        fun action(title: Int, caption: String, icon: Int, route: String) {
+            val primary = route == SCAN
+            Surface(
+                onClick = { open(route) },
+                shape = RoundedCornerShape(20.dp),
+                color = if (primary) colors.primary else colors.surface,
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    Icon(painterResource(icon), null, Modifier.size(26.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(title), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Text(caption, fontSize = 12.sp, color = LocalContentColor.current.copy(alpha = 0.71f))
+                    }
+                    Icon(painterResource(R.drawable.ic_chevron), null, Modifier.size(18.dp))
                 }
-                EightBall(skin, Modifier.size(108.dp))
             }
+        }
+        action(R.string.scan, "取景与辅助标定", R.drawable.ic_scan, SCAN)
+        action(R.string.practice, "生成一局，随时练习", R.drawable.ic_manual, PRACTICE)
+        action(R.string.history, "回看球局和录像", R.drawable.ic_history, HISTORY)
+    }
+}
+
+@Composable
+private fun TrainingBanner(skin: Skin, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val felt = skin == Skin.Felt
+    Box(
+        modifier.clip(RoundedCornerShape(26.dp)).background(
+            Brush.linearGradient(
+                listOf(colors.primaryContainer, if (felt) Color(0xFF0C3227) else Color(0xFF0C0D0F)),
+            ),
+        ),
+    ) {
+        Canvas(Modifier.matchParentSize()) {
+            val focal = Offset(size.width * 0.83f, size.height * 0.46f)
+            val radius = size.minDimension * 0.4f
+            val ink = colors.primary.copy(alpha = 0.18f)
+            drawCircle(Brush.radialGradient(listOf(ink, Color.Transparent), focal, radius * 1.6f), radius * 1.6f, focal)
+            for (i in 1..3) drawCircle(ink, radius * (1f + 0.175f * i), focal, style = Stroke(1.dp.toPx()))
+            drawLine(ink, focal - Offset(size.width, -size.height * 0.75f), focal, 1.dp.toPx())
+            for (i in -5..5) {
+                val x = size.width * 0.38f + i * size.width * 0.026f
+                drawLine(ink, Offset(x, 0f), Offset(x, if (i == 0) 15.dp.toPx() else 6.dp.toPx()), 1.dp.toPx())
+            }
+            drawCircle(Color.Black.copy(alpha = .45f), radius, focal + Offset(0f, radius * .08f))
+            drawCircle(
+                Brush.radialGradient(
+                    0f to Color(0xFF82888F), .3f to Color(0xFF303339), .7f to Color(0xFF030405),
+                    .91f to Color(0xFF0E0F11), 1f to Color(0xFF45484F),
+                    center = focal - Offset(radius * .35f, radius * .53f), radius = radius * 1.64f,
+                ),
+                radius, focal,
+            )
+            drawCircle(ink, radius, focal, style = Stroke(1.dp.toPx()))
+            val label = focal - Offset(radius * .2f, radius * .12f)
+            drawCircle(Color(0xFFE6E7E8), radius * .43f, label)
+            rotate(24f, label) {
+                for (i in listOf(-1, 1)) {
+                    drawCircle(
+                        Color(0xFF161619), radius * if (i < 0) .109f else .126f,
+                        label + Offset(0f, radius * .114f * i), style = Stroke(radius * .07f),
+                    )
+                }
+            }
+            drawArc(
+                Color.White.copy(.35f), 213f, 56f, false, focal - Offset(radius, radius) * .86f,
+                Size(radius * 1.72f, radius * 1.72f), style = Stroke(radius * .037f, cap = StrokeCap.Round),
+            )
+        }
+        Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 20.dp)) {
+            Text("TRAINING   /   08", letterSpacing = 1.2.sp, fontSize = 11.sp, color = colors.primary)
+            Spacer(Modifier.height(9.dp))
+            Text(
+                stringResource(R.string.home_title),
+                Modifier.semantics { heading() },
+                fontWeight = FontWeight.Bold, fontSize = 29.sp,
+            )
+            Text("九尺台  ·  辅助训练", fontSize = 13.sp, color = colors.onPrimaryContainer.copy(.76f))
         }
     }
 }
@@ -211,21 +219,14 @@ internal fun EightBall(skin: Skin, modifier: Modifier) {
 }
 
 @Composable
-private fun FeatureInfo(feature: Feature, back: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
+private fun FeatureInfo(title: Int, description: Int, back: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         TextButton(onClick = back) { Text(stringResource(R.string.back_home)) }
-        Icon(painterResource(feature.icon), contentDescription = null, Modifier.size(36.dp), tint = colors.primary)
-        Text(
-            stringResource(feature.title),
-            modifier = Modifier.semantics { heading() },
-            style = MaterialTheme.typography.headlineMedium,
-            color = colors.onSurface,
-        )
-        Text(stringResource(R.string.unavailable), color = colors.primary)
-        Text(stringResource(feature.description), color = colors.onSurfaceVariant)
+        Text(stringResource(title), style = MaterialTheme.typography.headlineMedium)
+        Text(stringResource(R.string.unavailable))
+        Text(stringResource(description))
     }
 }

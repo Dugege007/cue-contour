@@ -1,13 +1,11 @@
 package io.github.dugege007.cuecontour
 
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotSelected
-import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,11 +16,8 @@ class NavigationTest {
     val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun trainingEntriesShowUnavailableNoticeAndReturnHome() {
-        val entries = listOf(
-            R.string.scan, R.string.manual, R.string.confirm,
-            R.string.analysis, R.string.history,
-        )
+    fun pendingEntriesStaySeparateFromPractice() {
+        val entries = listOf(R.string.scan, R.string.history)
         val home = compose.activity.getString(R.string.home_title)
         val unavailable = compose.activity.getString(R.string.unavailable)
         val back = compose.activity.getString(R.string.back_home)
@@ -44,7 +39,7 @@ class NavigationTest {
         val green = compose.activity.getString(R.string.skin_felt)
         val back = compose.activity.getString(R.string.back_home)
         val home = compose.activity.getString(R.string.home_title)
-        compose.onNodeWithText(settings).performScrollTo().performClick()
+        compose.onNodeWithContentDescription(settings).performScrollTo().performClick()
         compose.onNodeWithText(green).performScrollTo().performClick().assertIsSelected()
         compose.onNodeWithText(black).assertIsNotSelected()
         compose.activityRule.scenario.recreate()
@@ -55,16 +50,38 @@ class NavigationTest {
         compose.onNodeWithText(home).performScrollTo().assertIsDisplayed()
     }
 
+    private fun detail() = compose.onNodeWithTag("detail").fetchSemanticsNode()
+        .config[SemanticsProperties.Text].single().text
+
     @Test
-    fun routeSurvivesActivityRecreationAndSystemBack() {
-        val analysis = compose.activity.getString(R.string.analysis)
-        val description = compose.activity.getString(R.string.analysis_description)
-        val home = compose.activity.getString(R.string.home_title)
-        compose.onNodeWithText(analysis).performScrollTo().performClick()
-        compose.onNodeWithText(description).performScrollTo().assertIsDisplayed()
+    fun practiceCanRecreateWithoutResamplingOrRequiringCamera() {
+        listOf("手动摆球", "球局确认", "球路分析").forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+        compose.onNodeWithText("随机练习").performScrollTo().performClick()
+        val initial = detail()
+        compose.onNodeWithText("换一局").performClick()
+        val next = detail()
+        assertNotEquals(initial, next)
         compose.activityRule.scenario.recreate()
-        compose.onNodeWithText(description).performScrollTo().assertIsDisplayed()
+        assertEquals(next, detail())
+        compose.onNodeWithTag("table").assertIsDisplayed()
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        compose.onNodeWithText(home).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("中式八球").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("扫描球桌").performScrollTo().performClick()
+        compose.onNodeWithTag("table").assertDoesNotExist()
+    }
+
+    @Test
+    fun editRejectsMissingCueAndUndoRestoresSnapshot() {
+        fun click(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()
+        click("随机练习")
+        click("调整球位")
+        click("下一颗")
+        click("移除")
+        compose.onNodeWithText("缺少母球").assertIsDisplayed()
+        compose.onNodeWithText("确认球位").assertIsNotEnabled()
+        compose.activityRule.scenario.recreate()
+        click("撤销")
+        click("确认球位")
+        compose.onNodeWithText("球位已确认", substring = true).assertIsDisplayed()
     }
 }

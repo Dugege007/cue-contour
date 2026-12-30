@@ -28,6 +28,9 @@ class CoreContractTest {
                 Ball(id, BallKind.valueOf(kind), TablePoint(x.toDouble(), y.toDouble()))
             }.toList()
         val layout = ConfirmedLayout(table, balls)
+        val overlap = LayoutDraft(table, balls).edit("solid-a", cue.center)
+        assertFailsWith<IllegalArgumentException> { overlap.confirm() }
+        assertEquals(balls, overlap.undo().confirm().balls)
         assertEquals(4, layout.balls.size)
         assertEquals(cue, layout.balls.single { it.kind == BallKind.CUE })
         assertEquals(TablePoint(750.0, 600.0), layout.balls.single { it.id == "stripe-a" }.center)

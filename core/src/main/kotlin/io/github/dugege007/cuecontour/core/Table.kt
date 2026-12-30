@@ -15,16 +15,18 @@ data class Pocket(val entry: TablePoint, val openingMm: Double) {
     }
 }
 
-/** 竖向摆放球桌，两只中袋在左右长边。尺寸和有效入袋点均由配置提供。 */
+/** 竖向摆放，两只中袋在左右长边。entry 只是袋口的内沿参考点，不是瞄准点。 */
 class TableSpec(
     val widthMm: Double,
     val heightMm: Double,
     val ballDiameterMm: Double,
     pockets: Map<PocketId, Pocket>,
+    val revision: String = "fixture",
 ) {
     val pockets = pockets.toMap()
 
     init {
+        require(revision.isNotBlank())
         require(widthMm.isFinite() && heightMm.isFinite())
         require(ballDiameterMm > 0 && ballDiameterMm < minOf(widthMm, heightMm))
         require(this.pockets.keys == PocketId.entries.toSet()) { "需要六个袋口的配置" }
@@ -41,17 +43,11 @@ data class Ball(val id: String, val kind: BallKind, val center: TablePoint) {
     }
 }
 
-/** 进入推荐流程前的结构校验。未识别、待纠正的球应保留在估计结果中。 */
+/** 确认入口与编辑界面共享校验。失败的草稿保留原球位。 */
 class ConfirmedLayout(val table: TableSpec, balls: List<Ball>) {
     val balls = balls.toList()
 
     init {
-        require(this.balls.map { it.id }.distinct().size == this.balls.size) { "球体标识重复" }
-        require(this.balls.count { it.kind == BallKind.CUE } == 1) { "需要一颗母球" }
-        require(this.balls.count { it.kind == BallKind.EIGHT } <= 1) { "黑八重复" }
-        require(this.balls.none { it.kind == BallKind.UNKNOWN }) { "仍有球体类别待确认" }
-        require(this.balls.all {
-            it.center.xMm in 0.0..table.widthMm && it.center.yMm in 0.0..table.heightMm
-        }) { "球心超出台面范围" }
+        table.issue(this.balls)?.let { throw IllegalArgumentException(it.message) }
     }
 }

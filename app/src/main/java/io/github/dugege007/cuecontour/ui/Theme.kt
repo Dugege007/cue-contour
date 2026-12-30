@@ -8,7 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import io.github.dugege007.cuecontour.R
 
-internal enum class Skin(val id: String, @StringRes val label: Int, val colors: ColorScheme) {
+internal enum class Skin(val id: String, @param:StringRes val label: Int, val colors: ColorScheme) {
     Graphite(
         "graphite",
         R.string.skin_graphite,
@@ -17,6 +17,12 @@ internal enum class Skin(val id: String, @StringRes val label: Int, val colors: 
             onPrimary = Color.Black,
             primaryContainer = Color(0xFF18191C),
             onPrimaryContainer = Color(0xFFF6F6F7),
+            secondaryContainer = Color(0xFF303137),
+            onSecondaryContainer = Color(0xFFF5F6F8),
+            surfaceContainer = Color(0xFF1B1C1F),
+            surfaceContainerHigh = Color(0xFF212226),
+            surfaceVariant = Color(0xFF212226),
+            outline = Color(0xFF565960),
             background = Color(0xFF070708),
             surface = Color(0xFF111113),
             onSurface = Color(0xFFF3F3F4),
@@ -32,6 +38,12 @@ internal enum class Skin(val id: String, @StringRes val label: Int, val colors: 
             onPrimary = Color(0xFF003827),
             primaryContainer = Color(0xFF115946),
             onPrimaryContainer = Color(0xFFF3FFF9),
+            secondaryContainer = Color(0xFF225244),
+            onSecondaryContainer = Color(0xFFE5FFF5),
+            surfaceContainer = Color(0xFF142824),
+            surfaceContainerHigh = Color(0xFF1D3530),
+            surfaceVariant = Color(0xFF233B35),
+            outline = Color(0xFF52776D),
             background = Color(0xFF0C1716),
             surface = Color(0xFF162624),
             onSurface = Color(0xFFF1F8F4),
@@ -47,5 +59,7 @@ internal enum class Skin(val id: String, @StringRes val label: Int, val colors: 
 
 @Composable
 internal fun CueContourTheme(skin: Skin, content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = skin.colors, content = content)
+    MaterialTheme(colorScheme = skin.colors) {
+        androidx.compose.material3.Surface(color = skin.colors.background, content = content)
+    }
 }

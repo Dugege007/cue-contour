@@ -1,0 +1,376 @@
+package io.github.dugege007.cuecontour.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.dugege007.cuecontour.R
+import io.github.dugege007.cuecontour.capture.*
+import io.github.dugege007.cuecontour.core.*
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.hardware.display.DisplayManager
+import android.net.Uri
+import android.provider.Settings
+import android.view.Surface as SurfaceRotation
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.view.PreviewView
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
+
+@Composable
+internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanState = viewModel()) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    val profile = scan.custom ?: default
+    val latest by rememberUpdatedState(profile)
+    var chooseTable by remember { mutableStateOf(false) }
+    var permission by remember { mutableStateOf(context.hasCameraAccess()) }
+    var denied by rememberSaveable { mutableStateOf(false) }
+    var attempts by remember { mutableIntStateOf(0) }
+    val grant = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        permission = it
+        denied = !it
+    }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scan.load(latest) { FrozenFrame.read(context.contentResolver, uri) }
+    }
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) permission = context.hasCameraAccess()
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    val image = scan.frame
+    val session = scan.session
+    val pose = scan.camera
+    val useCamera = permission && image == null
+    val feed = remember(useCamera, attempts, owner) { if (useCamera) CameraFeed(context) else null }
+    val preview = remember(feed) {
+        if (feed != null) PreviewView(context).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FIT_CENTER
+        } else null
+    }
+    val live = image == null
+    val moving = phoneMotion(live && feed != null)
+    val reset = { scan.nextRound() }
+    var pending by remember { mutableStateOf<String?>(null) }
+    fun exitStage(action: String) {
+        when (action) {
+            "标定" -> scan.corners(scan.points)
+            "重扫" -> reset()
+            else -> back()
+        }
+    }
+    fun leave(action: String) {
+        if (session != null && (session.confirmed || session.editCount > 0)) pending = action
+        else exitStage(action)
+    }
+    BackHandler(enabled = !live || scan.status != null) {
+        when {
+            scan.status != null -> scan.cancel()
+            session != null -> leave("标定")
+            else -> reset()
+        }
+    }
+    pending?.let { action ->
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text("重新标定".takeIf { action == "标定" } ?: action) },
+            text = { Text("离开会放弃当前未保存的球位调整。") },
+            confirmButton = {
+                TextButton({
+                    pending = null
+                    exitStage(action)
+                }) { Text("继续") }
+            },
+            dismissButton = { TextButton({ pending = null }) { Text("取消") } },
+        )
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        if (feed != null && preview != null) {
+            AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize().testTag("preview"))
+            DisposableEffect(feed, owner) {
+                val manager = context.getSystemService(DisplayManager::class.java)
+                fun rotate() = feed.rotate(preview.display?.rotation ?: SurfaceRotation.ROTATION_0)
+                val listener = object : DisplayManager.DisplayListener {
+                    override fun onDisplayAdded(displayId: Int) = Unit
+                    override fun onDisplayRemoved(displayId: Int) = Unit
+                    override fun onDisplayChanged(displayId: Int) = rotate()
+                }
+                manager.registerDisplayListener(listener, null)
+                rotate()
+                feed.bind(owner, preview) { ticket, frozen -> scan.accept(ticket, frozen, latest) }
+                onDispose {
+                    manager.unregisterDisplayListener(listener)
+                    feed.close()
+                }
+            }
+        }
+        if (live) {
+            LiveScan(
+                feed, moving, profile, scan, denied, back,
+                table = { chooseTable = true },
+                grant = { grant.launch(Manifest.permission.CAMERA) },
+                settings = {
+                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", context.packageName, null)))
+                },
+                retry = { attempts++ },
+                gallery = {
+                    try { pick.launch(arrayOf("image/*")) }
+                    catch (_: ActivityNotFoundException) { scan.problem = "设备没有图片选择器" }
+                },
+            )
+        } else {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                if (session == null || pose == null) {
+                    CalibrationScreen(scan, requireNotNull(image), profile, reset, { chooseTable = true })
+                } else {
+                    TrainingBoard(
+                        session, { scan.session = it }, { leave("返回首页") }, scan.problem,
+                        "定格分析", "${profile.table.widthMm.toInt()} mm · ${session.origin.label}",
+                        scene = FrozenScene(requireNotNull(image), pose),
+                        actions = {
+                            TextButton({ leave("标定") }) { Text("标定") }
+                            TextButton({ leave("重扫") }) { Text("重扫") }
+                        },
+                    )
+                }
+            }
+        }
+        if (scan.status != null) {
+            Surface(
+                Modifier.fillMaxSize().pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                    }
+                },
+                color = Color.Black.copy(alpha = .55f),
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator(Modifier.size(38.dp))
+                    Text(scan.status.orEmpty(), Modifier.padding(14.dp))
+                    TextButton(scan::cancel) { Text("取消") }
+                }
+            }
+        }
+    }
+    if (chooseTable) {
+        var choice by remember { mutableStateOf(scan.custom) }
+        AlertDialog(
+            onDismissRequest = { chooseTable = false },
+            title = { Text("当前球桌") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("不能仅凭画面分辨相近桌宽。默认跟随设置，可为本次扫描手动锁定。")
+                    TextButton({ choice = null }) { Text("恢复跟随设置") }
+                    TableSelector(choice ?: default) { choice = it }
+                    Text(
+                        if (choice == null) "跟随设置 · ${default.title}" else "已选 · ${choice?.title}",
+                        Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            },
+            confirmButton = { TextButton({ scan.setProfile(choice); chooseTable = false }) { Text("应用") } },
+            dismissButton = { TextButton({ chooseTable = false }) { Text("取消") } },
+        )
+    }
+}
+
+private fun Context.hasCameraAccess() =
+    ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+@Composable
+private fun LiveScan(
+    feed: CameraFeed?, moving: Boolean?, profile: TableProfiles, scan: ScanState, denied: Boolean,
+    back: () -> Unit, table: () -> Unit, grant: () -> Unit, settings: () -> Unit,
+    retry: () -> Unit, gallery: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val error = scan.problem ?: feed?.problem
+    val ready = feed?.ready == true && feed.problem == null
+    val status = when {
+        feed == null -> "定格辅助"
+        feed.problem != null -> "相机不可用"
+        !ready -> "正在连接"
+        moving == true -> "移动较快 · 请稍停"
+        moving == null -> "取景中 · 请保持稳定"
+        else -> "取景中 · 定格辅助"
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth > maxHeight
+        Column(
+            Modifier.align(Alignment.TopCenter).background(
+                Brush.verticalGradient(0f to Color.Black.copy(.9f), .67f to Color.Black.copy(.62f), 1f to Color.Transparent),
+            ).padding(bottom = 24.dp),
+        ) {
+            ScreenHeader(stringResource(R.string.scan), status, back) {
+                TextButton(table) { Text(if (scan.custom == null) profile.title else "锁定 · ${profile.table.widthMm.toInt()}") }
+            }
+        }
+        if (feed == null || feed.problem != null) {
+            Column(
+                Modifier.align(Alignment.Center).widthIn(max = 440.dp).padding(24.dp)
+                    .heightIn(max = maxHeight * .61f).verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Icon(painterResource(R.drawable.ic_scan), null, Modifier.size(44.dp))
+                Text(if (feed == null) "拍下完整球桌" else "相机暂不可用",
+                    fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
+                Text(
+                    error ?: if (denied) "未获相机权限。可以选择一张已有照片，练习与历史不受影响。"
+                    else "让四个库边内角都在画面内。照片只在本机处理，不会自动录制。",
+                    color = colors.onSurfaceVariant, fontSize = 14.sp,
+                )
+                Button(if (feed == null) grant else retry, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text(if (feed == null) "开启相机" else "重新连接")
+                }
+                if (denied) TextButton(settings) { Text("前往权限设置") }
+            }
+        }
+        Column(
+            Modifier.fillMaxWidth().align(Alignment.BottomCenter).background(
+                Brush.verticalGradient(0f to Color.Transparent, .26f to Color.Black.copy(.65f), 1f to Color.Black.copy(.90f)),
+            ).padding(horizontal = 16.dp).padding(top = 24.dp, bottom = if (wide) 6.dp else 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (feed != null && feed.problem == null) {
+                val label = if (ready) "保持台面静止，四角完整入镜" else "正在等待相机画面"
+                Text(error ?: label, Modifier.padding(6.dp), color = if (error == null) Color.White else colors.error)
+            }
+            Row(
+                Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                TextButton(gallery, enabled = scan.status == null) { Text("选择照片") }
+                if (feed != null && feed.problem == null) {
+                    Button(
+                        onClick = { feed.freeze(scan.askForFrame()) },
+                        modifier = Modifier.heightIn(min = 54.dp),
+                        enabled = ready && scan.status == null,
+                    ) { Text("定格识别", fontWeight = FontWeight.SemiBold) }
+                    Spacer(Modifier.width(88.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CalibrationScreen(
+    scan: ScanState, image: FrozenFrame, profile: TableProfiles, reset: () -> Unit, table: () -> Unit,
+) {
+    val points = scan.points
+    val message = when {
+        scan.problem != null -> scan.problem!!
+        points.isEmpty() -> "请补拍全桌，或从一条短边起，顺时针点四个库边内沿交点。"
+        points.size == 1 -> "点同一条短边的另一个内角，随后按顺时针继续。"
+        points.size < 4 -> "继续沿顺时针点第 ${points.size + 1} 个内沿交点。"
+        scan.suggested -> "已建议四角。拖动圆点对齐内沿交点，金色线应为短边。"
+        else -> "请核对四角。金色为短边，按住圆点可微调。球心高度按估算校正。"
+    }
+    @Composable
+    fun controls(modifier: Modifier) {
+        Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp)) {
+            Text(message, Modifier.testTag("guidance"), fontSize = 13.sp, lineHeight = 19.sp,
+                color = if (scan.problem == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                TextButton({ scan.corners(emptyList()) }) { Text("重选") }
+                TextButton({ scan.corners(points.dropLast(1)) }, enabled = points.isNotEmpty()) { Text("撤回") }
+                TextButton({ scan.corners(points.drop(1) + points.first()) }, enabled = points.size == 4) { Text("换短边") }
+                TextButton(reset) { Text("重扫") }
+            }
+            Button(
+                { scan.locate(profile) }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                enabled = points.size == 4 && scan.status == null,
+            ) { Text("检查球位") }
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader("四点标定", "${image.origin.label} · ${image.info.widthPx} × ${image.info.heightPx}", reset, backLabel = "返回取景") {
+            TextButton(table) { Text(profile.title) }
+        }
+        BoxWithConstraints(Modifier.weight(1f)) {
+            if (maxWidth > maxHeight && maxWidth >= 500.dp) {
+                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                    CornerCanvas(image, points, scan::corners, Modifier.weight(1f).fillMaxHeight())
+                    controls(Modifier.width(290.dp))
+                }
+            } else {
+                val limit = maxHeight * .47f
+                Column(Modifier.fillMaxSize()) {
+                    CornerCanvas(image, points, scan::corners, Modifier.weight(1f).fillMaxWidth())
+                    controls(Modifier.fillMaxWidth().heightIn(max = limit))
+                }
+            }
+        }
+    }
+}
+
+/** 只提示当前角运动。无传感器时用显示方向布局，不把角速度当握持方向或跟踪结果。 */
+@Composable
+private fun phoneMotion(active: Boolean): Boolean? {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var moving by remember(active) { mutableStateOf<Boolean?>(null) }
+    DisposableEffect(context, active, lifecycle) {
+        val sensors = context.getSystemService(SensorManager::class.java)
+        val gyro = sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+        val listener = object : SensorEventListener {
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+            override fun onSensorChanged(event: SensorEvent) {
+                val (x,y,z) = event.values
+                moving = x*x + y*y + z*z > .12f
+            }
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            if (active && gyro != null && event == Lifecycle.Event.ON_RESUME) {
+                sensors.registerListener(listener, gyro, SensorManager.SENSOR_DELAY_UI)
+            }
+            if (event == Lifecycle.Event.ON_PAUSE) sensors.unregisterListener(listener)
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            sensors.unregisterListener(listener)
+        }
+    }
+    return moving
+}

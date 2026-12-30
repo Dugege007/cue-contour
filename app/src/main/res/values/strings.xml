@@ -6,7 +6,6 @@
     <string name="unavailable">尚未实现</string>
     <string name="back_home">返回首页</string>
     <string name="scan">扫描球桌</string>
-    <string name="scan_description">计划用手机环绕静止的球桌拍摄，辅助标定台面。当前页面不会调用摄像头。</string>
     <string name="history">历史记录</string>
     <string name="history_description">计划保存已确认的球局，供训练后回看。当前版本不会保存训练数据。</string>
     <string name="settings">设置</string>

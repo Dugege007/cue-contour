@@ -1,0 +1,130 @@
+package io.github.dugege007.cuecontour
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dugege007.cuecontour.capture.*
+import io.github.dugege007.cuecontour.core.*
+import io.github.dugege007.cuecontour.ui.ScanScreen
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ScanScreenTest {
+    @get:Rule val ui = createComposeRule()
+    private val scan = ScanState()
+    private val profile = TableProfiles.STUDY
+
+    private fun testImage(): FrozenFrame {
+        val bitmap = Bitmap.createBitmap(720, 1280, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint()
+        paint.color = 0xff228757.toInt()
+        canvas.drawRect(80f, 80f, 640f, 1200f, paint)
+        for ((x, y, color) in listOf(
+            Triple(190f, 420f, 0xfffafafa), Triple(480f, 640f, 0xff151515),
+            Triple(320f, 870f, 0xffe33b39), Triple(375f, 230f, 0xfff09d1c),
+        )) {
+            paint.color = color.toInt()
+            canvas.drawCircle(x, y, 13f, paint)
+        }
+        return FrozenFrame(bitmap, FrameInfo(91L, 720, 1280), Origin.IMPORT)
+    }
+
+    private fun click(text: String) = ui.onNodeWithText(text).performScrollTo().performClick()
+
+    @Test
+    fun staleFramesCannotCrossCancelTableChangeOrRound() {
+        val frame = testImage()
+        ui.runOnIdle {
+            val initial = scan.round
+            val a = scan.askForFrame()
+            scan.cancel()
+            scan.accept(a, frame, profile)
+            val b = scan.askForFrame()
+            scan.setProfile(TableProfiles.HUACAI)
+            scan.accept(b, frame, profile)
+            val c = scan.askForFrame()
+            scan.nextRound()
+            scan.accept(c, frame, profile)
+            assertNull(scan.status)
+            assertNull(scan.frame)
+            assertNull(scan.camera)
+            assertNull(scan.session)
+            assertEquals(initial.copy(number = initial.number + 1), scan.round)
+            assertEquals(TableProfiles.HUACAI, scan.custom)
+            scan.accept(scan.askForFrame(), null, profile)
+            assertNotNull(scan.problem)
+            scan.setProfile(null)
+            assertNull(scan.custom)
+            scan.load(profile) { error("模拟读取失败") }
+        }
+        ui.waitUntil(6000) { scan.status == null }
+        assertNotNull(scan.problem)
+        assertNull(scan.frame)
+    }
+
+    @Test
+    fun fourCornersEditChooseGroupThenInvalidateCalibrationWithoutOverwritingSnapshot() {
+        ui.runOnIdle { scan.load(profile) { testImage() } }
+        ui.waitUntil(12000) { scan.status == null }
+        assertEquals(4, scan.points.size)
+        val corners = scan.points
+        ui.setContent { ScanScreen(profile, {}, scan) }
+        ui.onNodeWithText("放大").performClick()
+        ui.onNodeWithText("全图").performClick()
+        click("换短边")
+        click("检查球位")
+        ui.onNodeWithText("比例", substring = true).assertExists()
+        ui.runOnIdle { scan.corners(corners) }
+        click("检查球位")
+        ui.waitUntil(12000) { scan.session != null }
+        ui.onNodeWithTag("photoBalls").assertIsDisplayed().performTouchInput {
+            down(0, center - Offset(18f, 0f))
+            down(1, center + Offset(18f, 0f))
+            moveTo(0, center - Offset(72f, 0f))
+            moveTo(1, center + Offset(72f, 0f))
+            up(1)
+            up(0)
+        }
+        ui.onNodeWithText("全图").performClick()
+        val initial = requireNotNull(scan.session)
+        assertEquals(4, initial.initialCandidates)
+        assertEquals(Origin.IMPORT, initial.origin)
+        click("下一颗")
+        click("移除")
+        assertEquals(3, scan.session!!.draft.balls.size)
+        click("撤销")
+        click("看球位")
+        ui.onNodeWithTag("table").assertIsDisplayed()
+        click("确认球位")
+        click("花色")
+        val snapshot = requireNotNull(scan.session)
+        assertEquals(BallGroup.STRIPE, snapshot.group)
+        assertTrue(snapshot.confirmed)
+        assertEquals(initial.draft.balls, snapshot.draft.balls)
+        ui.onNodeWithText("定格球位已确认", substring = true).assertExists()
+        ui.onNodeWithTag("shotStats").assertDoesNotExist()
+        ui.onNodeWithText("标定").performClick()
+        ui.onNodeWithText("取消").performClick()
+        assertSame(snapshot, scan.session)
+        ui.onNodeWithText("标定").performClick()
+        ui.onNodeWithText("继续").performClick()
+        ui.onNodeWithText(profile.title).performClick()
+        click(TableProfiles.HUACAI.title)
+        ui.onNodeWithText("应用").performClick()
+        assertNull(scan.camera)
+        assertNull(scan.session)
+        click("检查球位")
+        ui.waitUntil(12000) { scan.session != null }
+        assertEquals(TableProfiles.HUACAI.table, scan.session!!.draft.table)
+        assertEquals(profile.table, snapshot.draft.table)
+        assertFalse(scan.session!!.confirmed)
+    }
+}

@@ -1,0 +1,150 @@
+package io.github.dugege007.cuecontour.capture
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.compose.runtime.*
+import io.github.dugege007.cuecontour.core.*
+import io.github.dugege007.cuecontour.ui.TrainingSession
+import java.util.UUID
+import kotlinx.coroutines.*
+
+internal data class ScanRound(val session: String, val number: Int)
+
+/** 帧只驻留于此导航项。异步结果带递增票号，切桌、重扫、重拍均作废旧票号。 */
+internal class ScanState : ViewModel() {
+    var round by mutableStateOf(ScanRound(UUID.randomUUID().toString(), 1))
+        private set
+    var custom by mutableStateOf<TableProfiles?>(null)
+        private set
+    var frame by mutableStateOf<FrozenFrame?>(null)
+        private set
+    var points by mutableStateOf(emptyList<ImagePoint>())
+        private set
+    var suggested by mutableStateOf(false)
+        private set
+    var camera by mutableStateOf<CameraCalibration?>(null)
+        private set
+    var session by mutableStateOf<TrainingSession?>(null)
+    var problem by mutableStateOf<String?>(null)
+    var status by mutableStateOf<String?>(null)
+        private set
+    private var serial = 0L
+    private var job: Job? = null
+
+    fun nextRound() {
+        cancel()
+        round = round.copy(number = round.number + 1)
+        frame = null
+        points = emptyList()
+        suggested = false
+        camera = null
+        session = null
+        problem = null
+    }
+
+    fun cancel() {
+        serial++
+        job?.cancel()
+        status = null
+    }
+
+    fun setProfile(choice: TableProfiles?) {
+        cancel()
+        custom = choice
+        camera = null
+        session = null
+        problem = null
+        suggested = false
+    }
+
+    fun askForFrame(): Long {
+        cancel()
+        val ticket = serial
+        problem = null
+        status = "正在定格"
+        job = viewModelScope.launch {
+            delay(5000)
+            if (serial == ticket) {
+                cancelFrame("相机没有返回可用画面，请重试")
+            }
+        }
+        return ticket
+    }
+
+    private fun cancelFrame(message: String) {
+        cancel()
+        problem = message
+    }
+
+    fun accept(ticket: Long, image: FrozenFrame?, profile: TableProfiles) {
+        if (ticket != serial) return
+        if (image == null) cancelFrame("未能读取图像，请重新拍摄")
+        else load(profile) { image }
+    }
+
+    fun load(profile: TableProfiles, read: () -> FrozenFrame) {
+        cancel()
+        val ticket = serial
+        problem = null
+        status = "正在寻找台面"
+        job = viewModelScope.launch {
+            try {
+                val shot = withContext(Dispatchers.IO) { read() }
+                val corners = withContext(Dispatchers.Default) { ClothAssist.corners(shot.photo(), profile.table) }
+                if (serial != ticket) return@launch
+                frame = shot
+                session = null
+                camera = null
+                suggested = corners.size == 4
+                points = corners
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (serial == ticket) problem = "无法读取这张照片，请换一张清晰的全桌图"
+            } finally {
+                if (serial == ticket) status = null
+            }
+        }
+    }
+
+    fun corners(next: List<ImagePoint>) {
+        cancel()
+        require(next.size <= 4)
+        suggested = false
+        problem = null
+        points = next
+        camera = null
+        session = null
+    }
+
+    fun locate(profile: TableProfiles) {
+        val shot = frame ?: return
+        cancel()
+        val ticket = serial
+        val input = points.toList()
+        problem = null
+        val calibration = try {
+            CameraCalibration.fit(profile.table, shot.info, input)
+        } catch (e: IllegalArgumentException) {
+            problem = e.message
+            return
+        }
+        status = "正在检查球位"
+        job = viewModelScope.launch {
+            try {
+                val found = withContext(Dispatchers.Default) { ClothAssist.locate(shot.photo(), calibration) }
+                if (serial != ticket) return@launch
+                val balls = found.mapIndexed { i, b -> Ball("found-$i", b.observation.kind, b.center) }
+                camera = calibration
+                session = TrainingSession(LayoutDraft(profile.table, balls), null, confirmed = false,
+                    origin = shot.origin, initialCandidates = balls.size)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (serial == ticket) problem = "未能还原球位，请核对四个内沿交点或补拍"
+            } finally {
+                if (serial == ticket) status = null
+            }
+        }
+    }
+}

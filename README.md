@@ -4,6 +4,8 @@
 
 Android 训练预览版正在开发。进入「随机练习」即可点球换组、查看直进路线和出杆方向的等径瞄准示意。双指缩放，点「调整球位」纠错。点顶部局号可输入数字并调整每组球数。设置可换桌和切换极简黑、台呢绿。当前球路仅用于合成练习，见[几何依据](docs/TABLE_GEOMETRY.md)和[CC-005](docs/tasks/CC-005.md)。
 
+「扫描球桌」可拍下静止全桌或选择一张照片。核对金线为短边，顺时针标记四角后点「检查球位」。可双指缩放、拖动、补球、改类别、撤销，确认后切换球组。照片与相机定格都需要人工核对，未开启实拍推荐与实时 AR。见[采集验证](docs/tasks/CC-006.md)。
+
 ## 快速开始
 
 使用 JDK 21（推荐，CI 选择 Temurin 21）、Android SDK 和 Python 3.9+。Python 仅用于环境脚本。可用 Android Studio 打开仓库根目录，或仅安装 [Android 命令行工具](https://developer.android.com/studio#command-tools)。无需全局 Gradle。

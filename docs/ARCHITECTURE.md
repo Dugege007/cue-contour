@@ -13,7 +13,7 @@
 | Kotlin/JVM 核心 + Android 应用 | JVM 测试可直接读合成夹具。暂不引入多平台构建和原生工具链。未来移植仍需选择 Kotlin Multiplatform、平台实现或绑定方案，并用同一组输入比较结果 |
 | Compose 单 Activity + Navigation Compose | 首页只分流扫描、随机练习、历史和设置。确认、纠错和推荐在当前会话中完成。导航和训练数据分别保存 |
 | Android 最低 API 26，编译和目标 API 36，JVM 字节码 17 | 初始开发基线，可在确定真实设备范围后调整。版本组合集中在构建文件与版本目录 |
-| 相机与识别按需接入 | 本轮不打包未使用的相机、视觉或 AR 库，不请求相机权限。实际采集时再核对帧率、内存与权限成本 |
+| CameraX 同版本组合，单帧先行 | 仅扫描请求相机权限。相机缺失或被拒绝时，用系统文件选择器选一张图片即可校准。不打包 OpenCV、ARCore 或推理模型。录像用例不兼容时退回预览与分析 |
 
 ## 3. 模块、契约和时序
 
@@ -26,6 +26,8 @@
 | [Table.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/Table.kt) | `TableSpec` 配置台面、球径和六个袋口的内沿参考点及开口宽度。`Ball.id` 是局内关联标识，球号非必需。`BallGroup` 与球类别分开 |
 | [TableProfiles.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/TableProfiles.kt) | 训练模板按修订和尺寸匹配。`TableGeometry` 生成六条直库与双侧相切弧。渲染读取无偏置弧，球路读取一次偏置后的球心通道。见[数据及限制](TABLE_GEOMETRY.md) |
 | [Vision.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/Vision.kt) | `FrameDetector.detect` 将单帧转成像素观测。`LayoutEstimator.estimate` 接收同一球局的观测与球桌配置，输出毫米候选、覆盖率、置信度和补扫需求 |
+| [CameraCalibration.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/CameraCalibration.kt) | 校验四个内沿交点，通过平面映射估计焦距和高出半径的球心位置。主点、焦距和畸变均有误差，输出需人工确认。FitFrame 保证触点和叠层使用同一套缩放、平移及留白参数 |
+| [ClothAssist.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/ClothAssist.kt) | P0 单张台布区域和球形前景候选。适合整桌静止、背景与台布有色差的图。边缘截断不强行补全，反光、同色和密集球堆可误识，回到手调或重扫 |
 | [ShotPlanner.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/ShotPlanner.kt) | `ShotPlanner.recommend` 只接收 `ConfirmedLayout` 和本方球组。输出按分数降序排列的 `ShotPlan`，无解为空列表。`DirectPlanner.analyze` 同时给出逐球状态、阻挡段、障碍 ID、球组、桌型、清组确认和请求号。只允许合成练习打开示意。未确认清组不开放黑八 |
 | [CueAim.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/CueAim.kt) | 以母球到假想球为观察方向，球员右向为其顺时针旋转 90°。沿该轴投影目标球与球面接触点，以球径归一。桌面和顶部等径球形共享同一解。合成练习的台面渐隐带按毫米构造，球心虚线用同一对中心点 |
 
@@ -35,17 +37,17 @@
 - 图像转正后用 `ImagePoint` 表达左上原点的像素点。四角按桌面方位标注。斜视标定需要区分桌面与球心高出半径的平面，后续估计器应验证所需相机参数，不能直接套用平面映射。
 - 覆盖率、置信度和厚度使用 0～1。切角以度表示，切向以从母球看向假想球的球员为准。评分仅作局内排序。
 
-**后续数据流**
+**数据流与扩展边界**
 
-1. Android 相机适配层用 CameraX 控制生命周期、旋转、裁剪和背压，释放每个 `ImageProxy`。传入紧密排列的 RGBA8888 与纳秒时间戳。同步借用期间缓冲区只读，返回后不可持有。实际性能以真机分析为准。
+1. `CameraFeed` 绑定当前导航项，用 `KEEP_ONLY_LATEST` 控制背压。逐帧只统计时间，请求定格后才复制、裁剪、转正，始终及时释放 `ImageProxy`。`ScanState` 持有当前局、帧与草稿，异步校准和识别用票号隔离。导入只解码所选的一张照片，按 EXIF 转正，不保留文件名、路径或位置。`TablePhoto` 接收独立 ARGB 像素数组，区别于下阶段 `FrameDetector` 的借用缓冲。
 2. OpenCV 适配器可实现 `FrameDetector`，把原生矩阵和资源释放留在实现内部。四角、袋口和球观测可缺项。辅助标定允许人工补点，多视角融合必须限于同一静止球局。
-3. `LayoutEstimate` 可含未知球。扫描结果或随机练习草稿经人工核对后构造 `ConfirmedLayout`。结构校验拒绝未知类别、重复标识、母球数量错误、重复黑八和球心越界。它不判定漏检、重叠、库边或规则合法性，后续确认流程须单独验证。
+3. 扫描或练习草稿可含未知球。人工核对后构造 `ConfirmedLayout`，检查类别、数量、标识、球间距离和整球边界。确认不能排除漏球、分组错误或错误标定。首次确认保留候选数和手动调整次数，未实测的照片不能推送球路。
 4. 选定球组后，推荐器按[产品需求](PRODUCT_REQUIREMENTS.md)检查合法性、假想球与两段通路。实景标记与顶部正交投影共用同一球局和选中方案。球局、配置或球组变化时丢弃旧结果，迟到帧不得改写确认值。
 5. Android 层负责本地历史与设备能力。实景 AR 需要持续跟踪桌面与相机的相对位姿。ARCore 是可选的位姿来源，不能代替球桌配准。沿出杆线的正交投影不依赖 AR 或实时相机。
 
 ## 4. 范围边界
 
-当前提供契约、输入校验、主题、导航和测试。`MainActivity` 仅在应用私有的 SharedPreferences 中保存 `appearance/skin`，有效值为 `graphite` 和 `felt`。首次启动或读取未知值时使用极简黑。更新主题保留当前导航位置。回退到单一主题时可忽略该键，无需迁移。未提供默认真实球桌参数、相机采集、识别、物理计算、瞄准投影、球局持久化或跨平台产物。
+设置保存主题、桌型等本地偏好，首次启动或未知主题使用极简黑，切换时保留当前导航位置。取景、定格、照片校正、合成球路和示意需分别验证。采集期间陀螺仪只提示移动过快，界面依据窗口和系统显示方向排布。无陀螺仪时仍可定格。尚未具备自动判定型号、镜头畸变校正、多帧融合、实景 AR 或跨平台产物。
 
 ## 5. 分阶段落地
 

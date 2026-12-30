@@ -34,11 +34,32 @@ data class FrameCrop(val left: Int, val top: Int, val width: Int, val height: In
     }
 }
 
-class FitFrame(width: Int, height: Int, viewWidth: Int, viewHeight: Int) {
-    init { require(minOf(width, height, viewWidth, viewHeight) > 0) }
-    val scale = min(viewWidth.toDouble() / width, viewHeight.toDouble() / height)
-    val left = (viewWidth - width * scale) / 2
-    val top = (viewHeight - height * scale) / 2
+/** 图片适应窗口后可围绕触点缩放。仅超出窗口的方向允许平移。 */
+class FitFrame(
+    private val width: Int, private val height: Int,
+    private val viewWidth: Int, private val viewHeight: Int,
+    val zoom: Double = 1.0, offsetX: Double = 0.0, offsetY: Double = 0.0,
+) {
+    init {
+        require(minOf(width, height, viewWidth, viewHeight) > 0)
+        require(zoom in 1.0..8.0 && offsetX.isFinite() && offsetY.isFinite())
+    }
+    val scale = min(viewWidth.toDouble() / width, viewHeight.toDouble() / height) * zoom
+    private fun origin(length: Int, extent: Int, offset: Double): Double {
+        val pad = (extent - length * scale) / 2
+        return if (pad >= 0) pad else pad + offset.coerceIn(pad, -pad)
+    }
+    val left = origin(width, viewWidth, offsetX)
+    val top = origin(height, viewHeight, offsetY)
+
+    fun transform(from: ImagePoint, to: ImagePoint, factor: Double): FitFrame {
+        val next = (zoom * factor).coerceIn(1.0, 8.0)
+        val pixel = image(from)
+        return FitFrame(width, height, viewWidth, viewHeight, next,
+            to.xPx - viewWidth * .5 - (pixel.xPx - width * .5) * scale * (next / zoom),
+            to.yPx - viewHeight * .5 - (pixel.yPx - height * .5) * scale * (next / zoom))
+    }
+
     fun screen(p: ImagePoint) = ImagePoint(left + p.xPx * scale, top + p.yPx * scale)
     fun image(p: ImagePoint) = ImagePoint((p.xPx - left) / scale, (p.yPx - top) / scale)
 }

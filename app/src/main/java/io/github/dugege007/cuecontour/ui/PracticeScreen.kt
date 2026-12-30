@@ -91,6 +91,7 @@ internal fun ScreenHeader(
     detail: String,
     back: () -> Unit,
     onDetail: (() -> Unit)? = null,
+    backLabel: String = stringResource(R.string.back_home),
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
@@ -98,7 +99,7 @@ internal fun ScreenHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = back) {
-            Icon(painterResource(R.drawable.ic_chevron), stringResource(R.string.back_home), Modifier.rotate(180f))
+            Icon(painterResource(R.drawable.ic_chevron), backLabel, Modifier.rotate(180f))
         }
         Column(Modifier.weight(1f).padding(start = 4.dp)) {
             Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
@@ -122,13 +123,17 @@ internal fun TrainingBoard(
     problem: String?,
     title: String,
     detail: String,
+    scene: FrozenScene? = null,
     onDetail: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val draft = session.draft
     val editing = !session.confirmed
     val display = rememberShotDisplay(session)
-    var selected by rememberSaveable(session.seed, editing) { mutableStateOf<String?>(null) }
+    var showTable by rememberSaveable(session.origin) { mutableStateOf(false) }
+    var selected by rememberSaveable(session.seed, editing) {
+        mutableStateOf(if (editing && scene != null) draft.issue?.ids?.firstOrNull() else null)
+    }
     var adding by rememberSaveable(session.seed, editing) { mutableStateOf(false) }
     fun change(next: LayoutDraft) {
         onChange(session.withEdit(next))
@@ -138,32 +143,36 @@ internal fun TrainingBoard(
 
     @Composable
     fun board(modifier: Modifier) {
-        TableCanvas(
-            draft, selected, editing,
-            onTap = { hit, point ->
-                if (editing) {
-                    when {
-                        adding && draft.balls.size < 16 -> {
-                            val next = draft.add(point, BallKind.UNKNOWN)
-                            selected = next.balls.last().id
-                            change(next)
-                        }
-                        hit != null -> selected = hit.id
-                        ball != null -> change(draft.edit(ball.id, center = point))
+        val tap = { hit: Ball?, point: TablePoint ->
+            if (editing) {
+                when {
+                    adding && draft.balls.size < 16 -> {
+                        val next = draft.add(point, BallKind.UNKNOWN)
+                        selected = next.balls.last().id
+                        change(next)
                     }
-                } else {
-                    val next = session.tap(hit?.kind)
-                    if (next !== session) onChange(next)
+                    hit != null -> selected = hit.id
+                    ball != null -> change(draft.edit(ball.id, center = point))
                 }
-            },
-            onMove = { id, point ->
-                selected = id
-                change(draft.edit(id, point))
-            },
-            modifier.padding(6.dp),
-            under = { map -> if (!editing) drawRoutes(display, map) },
-            over = { map -> if (!editing) drawHints(display, map) },
-        )
+            } else {
+                val next = session.tap(hit?.kind)
+                if (next !== session) onChange(next)
+            }
+            Unit
+        }
+        val move = { id: String, point: TablePoint ->
+            selected = id
+            change(draft.edit(id, point))
+        }
+        if (scene != null && !showTable) {
+            BallCanvas(scene, draft, selected, editing, tap, move, modifier)
+        } else {
+            TableCanvas(
+                draft, selected, editing, tap, move, modifier.padding(6.dp),
+                under = { map -> if (!editing) drawRoutes(display, map) },
+                over = { map -> if (!editing) drawHints(display, map) },
+            )
+        }
     }
 
     @Composable
@@ -173,9 +182,18 @@ internal fun TrainingBoard(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (problem != null) Text(problem, color = MaterialTheme.colorScheme.error)
+            if (scene != null) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "初检 ${session.initialCandidates} 颗 · 当前 ${draft.balls.size} 颗",
+                        Modifier.weight(1f), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton({ showTable = !showTable }) { Text(if (showTable) "看照片" else "看球位") }
+                }
+            }
             if (editing) {
                 EditControls(
-                    draft, ball, adding,
+                    draft, ball, adding, scene != null && !showTable,
                     add = { adding = !adding; selected = null },
                     select = { selected = it; adding = false },
                     update = { change(it) },
@@ -188,7 +206,7 @@ internal fun TrainingBoard(
     }
 
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader(title, detail, back, onDetail, actions)
+        ScreenHeader(title, detail, back, onDetail, actions = actions)
         BoxWithConstraints(Modifier.weight(1f)) {
             if (maxWidth > maxHeight * 1.15f && maxWidth >= 500.dp) {
                 val panelWidth = (maxWidth * .39f).coerceIn(258.dp, 370.dp)
@@ -220,6 +238,7 @@ private fun EditControls(
     draft: LayoutDraft,
     selected: Ball?,
     adding: Boolean,
+    onPhoto: Boolean,
     add: () -> Unit,
     select: (String?) -> Unit,
     update: (LayoutDraft) -> Unit,
@@ -229,11 +248,18 @@ private fun EditControls(
     val colors = MaterialTheme.colorScheme
     val hint = when {
         adding -> "点台面放球，再选类别"
+        onPhoto && selected == null -> "双指放大，拖动球心，逐颗核对"
         selected == null -> "双指缩放，点选或拖动球调整"
-        else -> "${selected.kind.label}  ·  ${selected.center.xMm.roundToInt()}, ${selected.center.yMm.roundToInt()} mm"
+        else -> "第 ${draft.balls.indexOf(selected) + 1} 颗 · ${selected.kind.label} · ${selected.center.xMm.roundToInt()}, ${selected.center.yMm.roundToInt()} mm"
     }
     Text(
-        if (adding) hint else issue?.message ?: hint,
+        when {
+            adding -> hint
+            draft.balls.isEmpty() -> "未发现候选球，请补拍或补球"
+            issue == null -> hint
+            selected == null -> issue.message
+            else -> "${issue.message}\n$hint"
+        },
         color = if (issue == null || adding) colors.onSurfaceVariant else colors.error,
         fontSize = 13.sp, lineHeight = 18.sp,
     )

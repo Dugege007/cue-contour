@@ -1,6 +1,7 @@
 package io.github.dugege007.cuecontour.ui
 
 import androidx.compose.runtime.saveable.Saver
+import io.github.dugege007.cuecontour.capture.Origin
 import io.github.dugege007.cuecontour.core.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -14,12 +15,20 @@ internal data class TrainingSession(
     val clearConfirmed: Boolean = false,
     val planIndex: Int = 0,
     val ballsPerGroup: Int = 3,
+    val origin: Origin = if (seed != null) Origin.PRACTICE else Origin.STILL,
+    val initialCandidates: Int? = null,
+    val editCount: Int = 0,
 ) {
     init {
+        require((seed != null) == (origin == Origin.PRACTICE))
+        require(editCount >= 0 && (initialCandidates == null || initialCandidates in 0..16))
         if (confirmed) draft.confirm()
     }
 
-    fun withEdit(next: LayoutDraft) = copy(draft = next, confirmed = false, clearConfirmed = false, planIndex = 0)
+    fun withEdit(next: LayoutDraft) = copy(
+        draft = next, confirmed = false, clearConfirmed = false, planIndex = 0,
+        editCount = editCount + if (next.balls == draft.balls) 0 else 1,
+    )
 
     fun choose(next: BallGroup) = if (next == group) this else
         copy(group = next, clearConfirmed = false, planIndex = 0)
@@ -40,6 +49,9 @@ internal data class TrainingSession(
             save = { session ->
                 JSONObject().apply {
                     put("table", session.draft.table.revision)
+                    put("origin", session.origin.name)
+                    put("candidates", session.initialCandidates)
+                    put("edits", session.editCount)
                     put("balls", session.draft.balls.toJson())
                     put("undo", JSONArray().apply { session.draft.previous.forEach { put(it.toJson()) } })
                     put("seed", session.seed)
@@ -61,6 +73,8 @@ internal data class TrainingSession(
                     json.getBoolean("confirmed"),
                     BallGroup.valueOf(json.getString("group")),
                     json.optBoolean("clear"), json.optInt("plan"), json.optInt("count", 3),
+                    Origin.valueOf(json.getString("origin")),
+                    if (json.has("candidates")) json.getInt("candidates") else null, json.optInt("edits"),
                 )
             },
         )

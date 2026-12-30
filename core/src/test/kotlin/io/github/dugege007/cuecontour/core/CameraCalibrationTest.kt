@@ -21,6 +21,21 @@ class CameraCalibrationTest {
     private val points = vertices.map { pin(it) }
 
     @Test
+    fun pinchKeepsFocusAndConstrainedPanCanReturnToFit() {
+        val fit = FitFrame(1920, 1080, 960, 640)
+        val focus = ImagePoint(360.0, 420.0)
+        val moved = ImagePoint(345.0, 395.0)
+        val close = fit.transform(focus, moved, 3.0)
+        assertEquals(fit.image(focus), close.image(moved))
+        val edge = close.transform(moved, ImagePoint(50000.0, -50000.0), 7.0)
+        assertEquals(8.0, edge.zoom)
+        assertEquals(0.0, edge.left)
+        assertEquals(640.0 - 1080 * edge.scale, edge.top)
+        assertEquals(fit.image(focus), edge.transform(moved, focus, .01).image(focus))
+        assertFailsWith<IllegalArgumentException> { FitFrame(100, 100, 100, 100, Double.NaN) }
+    }
+
+    @Test
     fun inverseHeightUsesIndependentCameraNotClothIntersection() {
         val auto = CameraCalibration.fit(table, info, points)
         assertEquals(CameraCalibration.Optics.VANISHING_POINTS, auto.optics)

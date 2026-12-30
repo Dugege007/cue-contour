@@ -18,7 +18,7 @@ class NavigationTest {
 
     @Test
     fun pendingEntriesStaySeparateFromPractice() {
-        val entries = listOf(R.string.scan, R.string.history)
+        val entries = listOf(R.string.history)
         val home = compose.activity.getString(R.string.home_title)
         val unavailable = compose.activity.getString(R.string.unavailable)
         val back = compose.activity.getString(R.string.back_home)
@@ -115,6 +115,10 @@ class NavigationTest {
         compose.onNodeWithText("中式八球").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("扫描球桌").performScrollTo().performClick()
         compose.onNodeWithTag("table").assertDoesNotExist()
+        compose.onNodeWithText("选择照片").assertIsDisplayed()
+        compose.onNodeWithText("随机练习").assertDoesNotExist()
+        compose.onNodeWithContentDescription("返回首页").performClick()
+        compose.onNodeWithText("中式八球").performScrollTo().assertIsDisplayed()
     }
 
     @Test

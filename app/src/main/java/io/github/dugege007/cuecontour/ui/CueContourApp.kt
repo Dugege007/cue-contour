@@ -62,7 +62,7 @@ internal fun CueContourApp(
             }
             composable(SETTINGS) { SettingsScreen(currentSkin, changeSkin, currentProfile, changeProfile, home) }
             composable(PRACTICE) { PracticeScreen(currentProfile, home) }
-            composable(SCAN) { FeatureInfo(R.string.scan, R.string.scan_description, home) }
+            composable(SCAN) { ScanScreen(currentProfile, home) }
             composable(HISTORY) { FeatureInfo(R.string.history, R.string.history_description, home) }
         }
     }

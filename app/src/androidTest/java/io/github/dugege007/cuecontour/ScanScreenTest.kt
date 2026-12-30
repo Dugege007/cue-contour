@@ -3,6 +3,7 @@ package io.github.dugege007.cuecontour
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -10,6 +11,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dugege007.cuecontour.capture.*
 import io.github.dugege007.cuecontour.core.*
 import io.github.dugege007.cuecontour.ui.ScanScreen
+import io.github.dugege007.cuecontour.ui.TrainingBoard
+import io.github.dugege007.cuecontour.ui.TrainingSession
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -38,6 +41,45 @@ class ScanScreenTest {
     }
 
     private fun click(text: String) = ui.onNodeWithText(text).performScrollTo().performClick()
+
+    @Test
+    fun sameTotalDoesNotHideIncorrectGroupsAndProblemSelectionCycles() {
+        val layout = Practice.generate(123, solids = 1, stripes = 1).getOrThrow()
+        val draft = LayoutDraft(layout.table, layout.balls)
+            .edit("1", kind = BallKind.UNKNOWN).edit("9", kind = BallKind.UNKNOWN)
+        val current = mutableStateOf(
+            TrainingSession(draft, null, false, origin = Origin.IMPORT, initialCandidates = 4),
+        )
+        ui.setContent {
+            TrainingBoard(current.value, { current.value = it }, {}, null, "复核", "")
+        }
+        fun tally(solid: Int, stripe: Int, unknown: Int) {
+            ui.onNodeWithTag("ballTally").assertTextEquals(
+                "全色 $solid  花色 $stripe  母球 1  黑八 1  待定 $unknown",
+            )
+            ui.onNodeWithText("初检 4 颗 · 当前 4 颗").assertExists()
+        }
+        tally(0, 0, 2)
+        ui.onNodeWithText("确认球位").assertIsNotEnabled()
+        for (i in listOf(3, 4, 3)) {
+            click("找问题")
+            ui.onNodeWithText("第 $i 颗", substring = true).assertExists()
+        }
+        click("全色")
+        tally(1, 0, 1)
+        click("撤销")
+        tally(0, 0, 2)
+        click("找问题")
+        click("全色")
+        click("找问题")
+        click("花色")
+        tally(1, 1, 0)
+        ui.onNodeWithText("找问题").assertDoesNotExist()
+        click("确认球位")
+        tally(1, 1, 0)
+        ui.onNodeWithTag("shotStats").assertDoesNotExist()
+        assertEquals(layout.balls, current.value.draft.balls)
+    }
 
     @Test
     fun staleFramesCannotCrossCancelTableChangeOrRound() {
@@ -96,6 +138,7 @@ class ScanScreenTest {
         ui.onNodeWithText("全图").performClick()
         val initial = requireNotNull(scan.session)
         assertEquals(4, initial.initialCandidates)
+        ui.onNodeWithTag("ballTally").assertTextContains("母球 1", substring = true)
         assertEquals(Origin.IMPORT, initial.origin)
         click("下一颗")
         click("移除")

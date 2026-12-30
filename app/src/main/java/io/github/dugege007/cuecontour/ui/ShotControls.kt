@@ -10,11 +10,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -24,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import java.util.Locale
@@ -52,7 +50,7 @@ private val ShotPlan.level get() = when {
 }
 
 @Composable
-internal fun GroupChooser(group: BallGroup, select: (BallGroup) -> Unit) {
+internal fun GroupChooser(group: BallGroup, compact: Boolean = false, select: (BallGroup) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.background(colors.surfaceVariant, RoundedCornerShape(26.dp))
@@ -67,10 +65,10 @@ internal fun GroupChooser(group: BallGroup, select: (BallGroup) -> Unit) {
             ) {
                 Box(
                     Modifier.selectable(selected = active, role = Role.RadioButton, onClick = { select(option) })
-                        .heightIn(min = 42.dp).padding(horizontal = 16.dp),
+                        .heightIn(min = 42.dp).padding(horizontal = if (compact) 7.dp else 16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(if (option == BallGroup.SOLID) "全色" else "花色", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text(if (option == BallGroup.SOLID) "全色" else "花色", fontSize = if (compact) 13.sp else 14.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -83,6 +81,31 @@ internal fun ShotControls(
     update: (TrainingSession) -> Unit,
     display: ShotDisplay,
 ) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val density = LocalDensity.current
+        val textWidth = maxWidth / density.fontScale
+        val narrow = textWidth < 242.dp
+        // 切组会依次经历计算、无解或有解。保持控件区的最小高度，避免改变台面尺寸和缩放。
+        val minHeight = if (session.seed == null) 0.dp else {
+            val stats = with(density) { (if (narrow) 61.sp else 40.sp).toDp() }
+            val chips = if (display.options.experimental) 54.dp else 0.dp
+            // 组别行、读数或下一条按钮、路线操作行，含间距和像素取整余量。
+            48.dp + maxOf(48.dp, stats) + 48.dp + 20.dp + chips
+        }
+        Column(Modifier.heightIn(min = minHeight), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ShotDetails(session, update, display, textWidth < 290.dp, narrow)
+        }
+    }
+}
+
+@Composable
+private fun ShotDetails(
+    session: TrainingSession,
+    update: (TrainingSession) -> Unit,
+    display: ShotDisplay,
+    compact: Boolean,
+    narrow: Boolean,
+) {
     val colors = MaterialTheme.colorScheme
     val result = display.analysis
     val plan = display.plan
@@ -92,18 +115,21 @@ internal fun ShotControls(
     val real = session.seed == null
     val available = TableProfiles.forTable(session.draft.table) != null
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
     ) {
-        GroupChooser(session.group) { update(session.choose(it)) }
-        Spacer(Modifier.width(6.dp))
-        if (!real && available) TextButton({ view = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-            Text("视图")
-        }
+        GroupChooser(session.group, compact) { update(session.choose(it)) }
+        Spacer(Modifier.width(if (compact) 4.dp else 6.dp))
+        val padding = PaddingValues(horizontal = if (compact) 0.dp else 8.dp)
+        val font = if (narrow) 12.sp else 14.sp
+        if (!real && available) TextButton(
+            { view = true }, modifier = if (compact) Modifier.weight(.72f) else Modifier,
+            contentPadding = padding,
+        ) { Text("视图", fontSize = font) }
         TextButton(
             { update(session.withEdit(session.draft)) },
-            contentPadding = PaddingValues(horizontal = 8.dp),
-        ) { Text("调整球位") }
+            modifier = if (compact) Modifier.weight(1.18f) else Modifier,
+            contentPadding = padding,
+        ) { Text("调整球位", fontSize = font) }
     }
     if (!available) {
         Text("缺少原桌型轮廓，保留原尺寸与球位，暂停球路推荐。", color = colors.onSurfaceVariant)
@@ -128,19 +154,23 @@ internal fun ShotControls(
         Row(
             Modifier.fillMaxWidth().padding(vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (narrow) 4.dp else 10.dp),
         ) {
-            Canvas(Modifier.size(34.dp)) { drawBall(focused.kind, center, size.minDimension * .45f, focused.id) }
+            Canvas(Modifier.size(if (narrow) 26.dp else 34.dp)) { drawBall(focused.kind, center, size.minDimension * .45f, focused.id) }
             Column(Modifier.weight(1f)) {
                 val label = if (index == 0) "推荐" else "方案 ${index + 1}"
                 val detail = if (display.shoulder != null) "擦肩试验" else plan.level
                 Text(
-                    "$label · ${plan.pocketId.label} · $detail", fontSize = 13.sp,
+                    if (narrow) "${plan.pocketId.label} · $detail" else "$label · ${plan.pocketId.label} · $detail",
+                    fontSize = if (narrow) 12.sp else 13.sp,
                     color = colors.onSurfaceVariant, lineHeight = 19.sp,
                 )
+                val angle = "${aim.direction.label} ${degrees(aim.cutAngleDeg)}"
+                val thickness = "厚度 ${(aim.thickness * 100).roundToInt()}%"
                 Text(
-                    "${aim.direction.label} ${degrees(aim.cutAngleDeg)}   厚度 ${(aim.thickness * 100).roundToInt()}%",
-                    Modifier.testTag("shotStats"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+                    if (narrow) "$angle\n$thickness" else "$angle   $thickness",
+                    Modifier.testTag("shotStats"), fontSize = if (compact) 16.sp else 18.sp,
+                    lineHeight = 21.sp, fontWeight = FontWeight.SemiBold,
                 )
             }
             if (result.plans.size > 1) {
@@ -191,7 +221,15 @@ private fun NoPlan(result: ShotAnalysis, confirm: () -> Unit) {
         else -> "当前没有本组球或黑八，请核对球位或换组。"
     }
     Text(message, style = MaterialTheme.typography.bodyMedium)
-    if (result.canConfirmClear) Button(confirm) { Text("确认已清组") }
+    if (result.canConfirmClear) {
+        Button(confirm) { Text("确认已清组") }
+    } else {
+        val other = if (result.group == BallGroup.SOLID) BallKind.STRIPE else BallKind.SOLID
+        if (result.layout.balls.any { it.kind == other }) {
+            Text("可点桌上的${other.label}球换组查看。", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }
 
 @Composable

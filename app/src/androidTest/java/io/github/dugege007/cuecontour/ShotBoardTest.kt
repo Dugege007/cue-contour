@@ -2,6 +2,7 @@ package io.github.dugege007.cuecontour
 
 import android.content.res.Configuration
 import androidx.compose.runtime.*
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -75,6 +76,36 @@ class ShotBoardTest {
         click("瞄准示意")
         rule.onNodeWithText("收起瞄准").assertExists()
         click("调整球位")
+        rule.onNodeWithTag("shotStats").assertDoesNotExist()
+    }
+
+    @Test
+    fun switchingBlockedGroupKeepsZoomAndTablePosition() {
+        state = TrainingSession.random(Drill.BLOCKED.seed).getOrThrow()
+        launch()
+        fun waitForBlocked() = rule.waitUntil(6000) {
+            rule.onAllNodesWithText("被挡住", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        waitForBlocked()
+        val table = rule.onNodeWithTag("table")
+        table.performTouchInput {
+            down(0, center - Offset(18f, 0f))
+            down(1, center + Offset(18f, 0f))
+            moveTo(0, center - Offset(72f, 0f))
+            moveTo(1, center + Offset(72f, 0f))
+            up(1)
+            up(0)
+        }
+        rule.onNodeWithText("全桌").assertIsDisplayed()
+        val bounds = table.fetchSemanticsNode().boundsInRoot
+        click("花色")
+        stats()
+        assertEquals(bounds, table.fetchSemanticsNode().boundsInRoot)
+        rule.onNodeWithText("全桌").assertIsDisplayed()
+        click("全色")
+        waitForBlocked()
+        assertEquals(bounds, table.fetchSemanticsNode().boundsInRoot)
+        rule.onNodeWithText("全桌").assertIsDisplayed()
         rule.onNodeWithTag("shotStats").assertDoesNotExist()
     }
 

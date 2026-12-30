@@ -1,18 +1,12 @@
 package io.github.dugege007.cuecontour.ui
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -64,7 +58,10 @@ internal fun PracticeScreen(profile: TableProfiles, back: () -> Unit) {
             title = { Text("练习局号") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("同一桌型、局号和球数可复现初始球位。重新生成会替换本局的调整。")
+                    DrillPicker(value, count) { selected ->
+                        count = 3
+                        value = selected.toString()
+                    }
                     OutlinedTextField(
                         value, { if (it.length <= 6 && it.all { c -> c in '0'..'9' }) value = it },
                         Modifier.testTag("seed"),
@@ -76,6 +73,8 @@ internal fun PracticeScreen(profile: TableProfiles, back: () -> Unit) {
                         value = count.toFloat(), onValueChange = { count = it.roundToInt() },
                         valueRange = 1f..7f, steps = 5,
                     )
+                    Text("同一桌型、局号和球数可复现初始球位。生成会替换本局调整。",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             confirmButton = {
@@ -103,7 +102,7 @@ internal fun ScreenHeader(
             Icon(painterResource(R.drawable.ic_chevron), backLabel, Modifier.rotate(180f))
         }
         Column(Modifier.weight(1f).padding(start = 4.dp)) {
-            Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text(title, fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
             if (detail.isNotEmpty()) Text(
                 detail, Modifier.testTag("detail").then(
                     if (onDetail != null) Modifier.clickable(onClickLabel = "选择练习局号", onClick = onDetail)
@@ -138,6 +137,7 @@ internal fun TrainingBoard(
         mutableStateOf(if (editing && scene != null) draft.issue?.ids?.firstOrNull() else null)
     }
     var adding by rememberSaveable(session.seed, editing) { mutableStateOf(false) }
+    var focusRequest by remember { mutableIntStateOf(0) }
     fun change(next: LayoutDraft) {
         onChange(session.withEdit(next))
         adding = false
@@ -168,10 +168,10 @@ internal fun TrainingBoard(
             change(draft.edit(id, point))
         }
         if (scene != null && !showTable) {
-            BallCanvas(scene, draft, selected, editing, tap, move, modifier)
+            BallCanvas(scene, draft, selected, editing, tap, move, modifier, focusRequest)
         } else {
             TableCanvas(
-                draft, selected, editing, tap, move, modifier.padding(6.dp),
+                draft, selected, editing, tap, move, modifier.padding(6.dp), focusRequest,
                 under = { map -> if (!editing) drawRoutes(display, map) },
                 over = { map -> if (!editing) drawHints(display, map) },
             )
@@ -185,20 +185,33 @@ internal fun TrainingBoard(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (problem != null) Text(problem, color = MaterialTheme.colorScheme.error)
-            if (scene != null) {
+            if (session.initialCandidates != null) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "初检 ${session.initialCandidates} 颗 · 当前 ${draft.balls.size} 颗",
-                        Modifier.weight(1f), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton({ showTable = !showTable }) { Text(if (showTable) "看照片" else "看球位") }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "初检 ${session.initialCandidates} 颗 · 当前 ${draft.balls.size} 颗",
+                            fontSize = 13.sp, lineHeight = 19.sp,
+                        )
+                        // 漏检与误报可能互相抵消，总数相同也要逐组复核。
+                        val tally = remember(draft.balls) { draft.balls.groupingBy { it.kind }.eachCount() }
+                        fun count(kind: BallKind) = tally[kind] ?: 0
+                        Text(
+                            "全色 ${count(BallKind.SOLID)}  花色 ${count(BallKind.STRIPE)}  " +
+                                "母球 ${count(BallKind.CUE)}  黑八 ${count(BallKind.EIGHT)}  待定 ${count(BallKind.UNKNOWN)}",
+                            Modifier.testTag("ballTally"), fontSize = 12.sp, lineHeight = 18.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (scene != null) {
+                        TextButton({ showTable = !showTable }) { Text(if (showTable) "看照片" else "看球位") }
+                    }
                 }
             }
             if (editing) {
                 EditControls(
                     draft, ball, adding, scene != null && !showTable,
                     add = { adding = !adding; selected = null },
-                    select = { selected = it; adding = false },
+                    select = { selected = it; adding = false; focusRequest++ },
                     update = { change(it) },
                     confirm = { onChange(session.copy(confirmed = true)) },
                 )
@@ -214,14 +227,14 @@ internal fun TrainingBoard(
             actions()
         }
         BoxWithConstraints(Modifier.weight(1f)) {
-            if (maxWidth > maxHeight * 1.15f && maxWidth >= 500.dp) {
-                val panelWidth = (maxWidth * .39f).coerceIn(258.dp, 370.dp)
+            if (maxWidth > maxHeight * 1.15f && maxWidth >= 440.dp) {
+                val panelWidth = (maxWidth * .39f).coerceIn(240.dp, 370.dp)
                 Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                     board(Modifier.weight(1f).fillMaxHeight())
                     controls(Modifier.width(panelWidth))
                 }
             } else {
-                val cap = maxHeight * .46f
+                val cap = maxHeight * if (maxHeight < 515.dp) .54f else .46f
                 Column(Modifier.fillMaxSize()) {
                     board(Modifier.weight(1f).fillMaxWidth())
                     controls(Modifier.fillMaxWidth().heightIn(max = cap))
@@ -258,17 +271,33 @@ private fun EditControls(
         selected == null -> "双指缩放，点选或拖动球调整"
         else -> "第 ${draft.balls.indexOf(selected) + 1} 颗 · ${selected.kind.label} · ${selected.center.xMm.roundToInt()}, ${selected.center.yMm.roundToInt()} mm"
     }
-    Text(
-        when {
-            adding -> hint
-            draft.balls.isEmpty() -> "未发现候选球，请补拍或补球"
-            issue == null -> hint
-            selected == null -> issue.message
-            else -> "${issue.message}\n$hint"
-        },
-        color = if (issue == null || adding) colors.onSurfaceVariant else colors.error,
-        fontSize = 13.sp, lineHeight = 18.sp,
-    )
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            when {
+                adding -> hint
+                draft.balls.isEmpty() -> "未发现候选球，请补拍或补球"
+                issue == null -> hint
+                selected == null -> issue.message
+                else -> "${issue.message}\n$hint"
+            },
+            Modifier.weight(1f), minLines = 2,
+            color = if (issue == null || adding) colors.onSurfaceVariant else colors.error,
+            fontSize = 13.sp, lineHeight = 18.sp,
+        )
+        if (!adding && issue != null && issue.ids.isNotEmpty()) {
+            TextButton(
+                onClick = {
+                    val targets = issue.ids.toList()
+                    val current = targets.indexOfFirst { it == selected?.id }
+                    select(targets[(current + 1) % targets.size])
+                },
+                contentPadding = PaddingValues(horizontal = 4.dp),
+            ) { Text("找问题", fontSize = 13.sp) }
+        }
+    }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
         TextButton(onClick = add, enabled = draft.balls.size < 16) { Text(if (adding) "取消补球" else "补球") }
         TextButton(onClick = {

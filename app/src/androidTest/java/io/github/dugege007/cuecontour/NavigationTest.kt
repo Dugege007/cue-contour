@@ -59,6 +59,25 @@ class NavigationTest {
     }
 
     @Test
+    fun selectingHalfBallDrillCanBeCancelledAndReplayed() {
+        compose.onNodeWithText("随机练习").performScrollTo().performClick()
+        val initial = detail()
+        compose.onNodeWithTag("detail").performClick()
+        compose.onNodeWithText("半球切").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithText("取消").performClick()
+        assertEquals(initial, detail())
+        compose.onNodeWithTag("detail").performClick()
+        compose.onNodeWithText("半球切").performScrollTo().performClick()
+        compose.onNodeWithText("生成球局").performClick()
+        assertEquals("123", detail().substringAfter('#').substringBefore(' '))
+        compose.waitUntil(9000) { compose.onAllNodesWithTag("shotStats").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("厚度 50%", substring = true).assertExists()
+        compose.onNodeWithText("全色").assertIsSelected()
+        compose.onNodeWithText("花色").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithText("厚度 50%", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun tableSelectionIsExclusiveAndPinchCanReset() {
         fun settings() = compose.onNodeWithContentDescription("设置").performScrollTo().performClick()
         fun click(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()

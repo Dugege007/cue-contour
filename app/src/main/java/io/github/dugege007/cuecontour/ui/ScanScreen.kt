@@ -1,16 +1,13 @@
 package io.github.dugege007.cuecontour.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
@@ -265,63 +262,81 @@ private fun LiveScan(
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth > maxHeight
-        Column(
-            Modifier.align(Alignment.TopCenter).background(
-                Brush.verticalGradient(0f to Color.Black.copy(.9f), .67f to Color.Black.copy(.62f), 1f to Color.Transparent),
-            ).padding(bottom = 24.dp),
-        ) {
+        @Composable
+        fun header() {
             ScreenHeader(stringResource(R.string.scan), status, back) {
                 TextButton(table) { Text(if (scan.custom == null) profile.title else "锁定 · ${profile.table.widthMm.toInt()}") }
             }
         }
         if (feed == null || feed.problem != null) {
             Column(
-                Modifier.align(Alignment.Center).widthIn(max = 440.dp).padding(24.dp)
-                    .heightIn(max = maxHeight * .61f).verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp),
+                Modifier.fillMaxSize().background(Color.Black),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Icon(painterResource(R.drawable.ic_scan), null, Modifier.size(44.dp))
-                Text(if (feed == null) "拍下完整球桌" else "相机暂不可用",
-                    fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
-                Text(
-                    error ?: if (denied) "未获相机权限。可以选择一张已有照片，练习与历史不受影响。"
-                    else "让四个库边内角都在画面内。照片只在本机处理，不会自动录制。",
-                    color = colors.onSurfaceVariant, fontSize = 14.sp,
-                )
-                Button(if (feed == null) grant else retry, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text(if (feed == null) "开启相机" else "重新连接")
+                header()
+                Column(
+                    Modifier.weight(1f).widthIn(max = 460.dp).verticalScroll(rememberScrollState())
+                        .padding(horizontal = 22.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                ) {
+                    if (!wide) {
+                        Icon(painterResource(R.drawable.ic_scan), null, Modifier.size(44.dp))
+                        Text(if (feed == null) "拍下完整球桌" else "相机暂不可用",
+                            fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
+                    }
+                    Text(
+                        error ?: if (denied) "未获相机权限。仍可选择一张照片，练习和历史不受影响。"
+                        else "让四个库边内角都在画面内。照片只在本机处理，不会自动录制。",
+                        color = colors.onSurfaceVariant, fontSize = 14.sp, lineHeight = 21.sp,
+                    )
+                    if (denied) TextButton(settings) { Text("前往权限设置") }
                 }
-                if (denied) TextButton(settings) { Text("前往权限设置") }
+                Row(
+                    Modifier.widthIn(max = 460.dp).fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = if (wide) 6.dp else 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val button = Modifier.weight(1f).heightIn(min = 50.dp)
+                    OutlinedButton(gallery, button, enabled = scan.status == null && !record.active,
+                        contentPadding = PaddingValues(6.dp)) { Text("选择照片") }
+                    Button(if (feed == null) grant else retry, button, contentPadding = PaddingValues(6.dp)) {
+                        Text(if (feed == null) "开启相机" else "重新连接")
+                    }
+                }
             }
+            return@BoxWithConstraints
         }
+        Column(
+            Modifier.align(Alignment.TopCenter).background(
+                Brush.verticalGradient(0f to Color.Black.copy(.9f), .67f to Color.Black.copy(.73f), 1f to Color.Transparent),
+            ).padding(bottom = 24.dp),
+        ) { header() }
         Column(
             Modifier.fillMaxWidth().align(Alignment.BottomCenter).background(
                 Brush.verticalGradient(0f to Color.Transparent, .26f to Color.Black.copy(.65f), 1f to Color.Black.copy(.90f)),
             ).padding(horizontal = 16.dp).padding(top = 24.dp, bottom = if (wide) 6.dp else 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (feed != null && feed.problem == null) {
-                val label = if (ready) "保持台面静止，四角完整入镜" else "正在等待相机画面"
-                if (!record.active || error != null) {
-                    Text(error ?: label, Modifier.padding(4.dp), color = if (error == null) Color.White else colors.error)
-                }
-                RecordingStatus(record, Modifier.padding(bottom = 5.dp))
+            val label = if (ready) "保持台面静止，四角完整入镜" else "正在等待相机画面"
+            if (!record.active || error != null) {
+                Text(error ?: label, Modifier.padding(4.dp), color = if (error == null) Color.White else colors.error)
             }
+            RecordingStatus(record, Modifier.padding(bottom = 5.dp))
             Row(
                 Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 TextButton(gallery, enabled = scan.status == null && !record.active,
                     contentPadding = PaddingValues(horizontal = 6.dp)) { Text("选择照片") }
-                if (feed != null && feed.problem == null) {
-                    Button(
-                        onClick = { feed.freeze(scan.askForFrame()) },
-                        modifier = Modifier.heightIn(min = 54.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        enabled = ready && scan.status == null,
-                    ) { Text("定格识别", fontWeight = FontWeight.SemiBold) }
-                    RecordButton(record)
-                }
+                Button(
+                    onClick = { feed.freeze(scan.askForFrame()) },
+                    modifier = Modifier.heightIn(min = 54.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    enabled = ready && scan.status == null,
+                ) { Text("定格识别", fontWeight = FontWeight.SemiBold) }
+                RecordButton(record)
             }
         }
     }
@@ -362,10 +377,11 @@ internal fun CalibrationScreen(
             TextButton(table) { Text(profile.title) }
         }
         BoxWithConstraints(Modifier.weight(1f)) {
-            if (maxWidth > maxHeight && maxWidth >= 500.dp) {
+            if (maxWidth > maxHeight && maxWidth >= 440.dp) {
+                val panel = minOf(290.dp, maxWidth * .49f)
                 Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                     CornerCanvas(image, points, scan::corners, Modifier.weight(1f).fillMaxHeight())
-                    controls(Modifier.width(290.dp))
+                    controls(Modifier.width(panel))
                 }
             } else {
                 val limit = maxHeight * .47f

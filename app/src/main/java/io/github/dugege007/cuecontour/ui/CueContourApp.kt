@@ -72,12 +72,15 @@ internal fun CueContourApp(
 private fun Home(skin: Skin, open: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val wide = maxWidth >= 650.dp && maxWidth > maxHeight
-        val bannerHeight = (maxHeight * 0.39f).coerceIn(210.dp, 390.dp)
+        val wide = maxWidth >= 440.dp && maxWidth > maxHeight
+        val compact = if (wide) maxHeight < 370.dp || maxWidth < 660.dp else maxHeight < 670.dp || maxWidth < 360.dp
+        val bannerHeight = if (compact) {
+            if (wide) 178.dp else (maxHeight * .28f).coerceIn(124.dp, 190.dp)
+        } else (maxHeight * 0.39f).coerceIn(210.dp, 390.dp)
         Column(
             Modifier.widthIn(max = if (wide) 980.dp else 560.dp)
                 .fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = 22.dp, vertical = 12.dp),
+                .padding(horizontal = if (compact) 14.dp else 22.dp, vertical = if (compact) 4.dp else 12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -89,20 +92,20 @@ private fun Home(skin: Skin, open: (String) -> Unit) {
                     Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.settings))
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
             if (wide) {
-                Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TrainingBanner(skin, Modifier.weight(1f).height(248.dp))
-                    HomeActions(open, Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TrainingBanner(skin, Modifier.weight(1f).height(if (compact) bannerHeight else 248.dp), compact)
+                    HomeActions(open, Modifier.weight(1f), compact)
                 }
             } else {
-                TrainingBanner(skin, Modifier.fillMaxWidth().height(bannerHeight))
-                Spacer(Modifier.height(24.dp))
-                HomeActions(open, Modifier.fillMaxWidth())
+                TrainingBanner(skin, Modifier.fillMaxWidth().height(bannerHeight), compact)
+                Spacer(Modifier.height(if (compact) 14.dp else 24.dp))
+                HomeActions(open, Modifier.fillMaxWidth(), compact)
             }
             Text(
                 "仅供训练使用，请遵守比赛规则",
-                Modifier.align(Alignment.CenterHorizontally).padding(vertical = 24.dp),
+                Modifier.align(Alignment.CenterHorizontally).padding(vertical = if (compact) 10.dp else 24.dp),
                 color = colors.onSurfaceVariant, fontSize = 12.sp,
             )
         }
@@ -110,9 +113,9 @@ private fun Home(skin: Skin, open: (String) -> Unit) {
 }
 
 @Composable
-private fun HomeActions(open: (String) -> Unit, modifier: Modifier) {
+private fun HomeActions(open: (String) -> Unit, modifier: Modifier, compact: Boolean) {
     val colors = MaterialTheme.colorScheme
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
         @Composable
         fun action(title: Int, caption: String, icon: Int, route: String) {
             val primary = route == SCAN
@@ -122,14 +125,16 @@ private fun HomeActions(open: (String) -> Unit, modifier: Modifier) {
                 color = if (primary) colors.primary else colors.surface,
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(
+                        horizontal = if (compact) 12.dp else 20.dp, vertical = if (compact) 9.dp else 16.dp,
+                    ),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 18.dp),
                 ) {
                     Icon(painterResource(icon), null, Modifier.size(26.dp))
                     Column(Modifier.weight(1f)) {
                         Text(stringResource(title), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        Text(caption, fontSize = 12.sp, color = LocalContentColor.current.copy(alpha = 0.71f))
+                        if (!compact) Text(caption, fontSize = 12.sp, color = LocalContentColor.current.copy(alpha = 0.71f))
                     }
                     Icon(painterResource(R.drawable.ic_chevron), null, Modifier.size(18.dp))
                 }
@@ -142,7 +147,7 @@ private fun HomeActions(open: (String) -> Unit, modifier: Modifier) {
 }
 
 @Composable
-private fun TrainingBanner(skin: Skin, modifier: Modifier) {
+private fun TrainingBanner(skin: Skin, modifier: Modifier, compact: Boolean) {
     val colors = MaterialTheme.colorScheme
     val felt = skin == Skin.Felt
     Box(
@@ -154,7 +159,7 @@ private fun TrainingBanner(skin: Skin, modifier: Modifier) {
     ) {
         Canvas(Modifier.matchParentSize()) {
             val focal = Offset(size.width * 0.83f, size.height * 0.46f)
-            val radius = size.minDimension * 0.4f
+            val radius = minOf(size.minDimension * 0.4f, size.width * if (compact) .235f else .4f)
             val ink = colors.primary.copy(alpha = 0.18f)
             drawCircle(Brush.radialGradient(listOf(ink, Color.Transparent), focal, radius * 1.6f), radius * 1.6f, focal)
             for (i in 1..3) drawCircle(ink, radius * (1f + 0.175f * i), focal, style = Stroke(1.dp.toPx()))
@@ -188,15 +193,15 @@ private fun TrainingBanner(skin: Skin, modifier: Modifier) {
                 Size(radius * 1.72f, radius * 1.72f), style = Stroke(radius * .037f, cap = StrokeCap.Round),
             )
         }
-        Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 20.dp)) {
-            Text("TRAINING   /   08", letterSpacing = 1.2.sp, fontSize = 11.sp, color = colors.primary)
+        Column(Modifier.align(Alignment.CenterStart).padding(horizontal = if (compact) 12.dp else 20.dp)) {
+            Text(if (compact) "TRAINING" else "TRAINING   /   08", letterSpacing = 1.2.sp, fontSize = if (compact) 10.sp else 11.sp, color = colors.primary)
             Spacer(Modifier.height(9.dp))
             Text(
                 stringResource(R.string.home_title),
                 Modifier.semantics { heading() },
-                fontWeight = FontWeight.Bold, fontSize = 29.sp,
+                fontWeight = FontWeight.Bold, fontSize = if (compact) 21.sp else 29.sp,
             )
-            Text("九尺台  ·  辅助训练", fontSize = 13.sp, color = colors.onPrimaryContainer.copy(.76f))
+            Text(if (compact) "辅助训练" else "九尺台  ·  辅助训练", fontSize = if (compact) 12.sp else 13.sp, color = colors.onPrimaryContainer.copy(.76f))
         }
     }
 }

@@ -1,11 +1,7 @@
 package io.github.dugege007.cuecontour.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -13,12 +9,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.dugege007.cuecontour.R
 import io.github.dugege007.cuecontour.core.*
 import android.content.res.Configuration
 import androidx.compose.foundation.gestures.*
@@ -38,7 +30,7 @@ import androidx.compose.ui.unit.toSize
 
 /** 纯比例变换。横屏把整桌顺时针旋转，局内坐标和左右切向不变。 */
 internal class TableMap(
-    val table: TableSpec, size: Size, private val wide: Boolean,
+    val table: TableSpec, private val size: Size, private val wide: Boolean,
     zoom: Float = 1f, pan: Offset = Offset.Zero,
 ) {
     private val center = size.center + pan
@@ -67,6 +59,15 @@ internal class TableMap(
         )
     }
 
+    /** 保持放大倍率，在不移出台边的前提下让选中球尽量居中。 */
+    fun focusPan(point: TablePoint): Offset {
+        val offset = center - at(point)
+        val full = bounds(margin).size
+        val limitX = ((full.width - size.width) / 2).coerceAtLeast(0f)
+        val limitY = ((full.height - size.height) / 2).coerceAtLeast(0f)
+        return Offset(offset.x.coerceIn(-limitX, limitX), offset.y.coerceIn(-limitY, limitY))
+    }
+
     fun bounds(pad: Float = 0f): Rect {
         val a = at(-pad, -pad)
         val b = at(width + pad, height + pad)
@@ -82,6 +83,7 @@ internal fun TableCanvas(
     onTap: (Ball?, TablePoint) -> Unit,
     onMove: (String, TablePoint) -> Unit,
     modifier: Modifier,
+    focusRequest: Int,
     under: DrawScope.(TableMap) -> Unit = {},
     over: DrawScope.(TableMap) -> Unit = {},
 ) {
@@ -98,6 +100,11 @@ internal fun TableCanvas(
     var pan by remember(measured, table, wide) { mutableStateOf(Offset.Zero) }
     val map = remember(table, measured, wide, zoom, pan) { TableMap(table, measured.toSize(), wide, zoom, pan) }
     val currentMap by rememberUpdatedState(map)
+    LaunchedEffect(focusRequest) {
+        if (focusRequest > 0 && editing && zoom > 1f) {
+            draft.balls.find { it.id == selected }?.let { pan = map.focusPan(it.center) }
+        }
+    }
     val invalid = remember(draft) { draft.issue?.ids.orEmpty() }
     val touch = with(LocalDensity.current) { 20.dp.toPx() }
     Box(modifier.clipToBounds()) {
@@ -170,11 +177,12 @@ internal fun TableCanvas(
                 val current = dragged?.takeIf { it.id == ball.id } ?: ball
                 val p = map.at(current.center)
                 val warning = ball.id in invalid
-                if (warning || current.id == (dragged?.id ?: selected)) {
-                    drawCircle(
-                        if (warning) colors.error else Color.White, map.radius + 4.dp.toPx(), p,
-                        style = Stroke(1.5.dp.toPx()),
-                    )
+                if (warning) {
+                    drawCircle(colors.error, map.radius + 4.dp.toPx(), p, style = Stroke(1.5.dp.toPx()))
+                }
+                if (current.id == (dragged?.id ?: selected)) {
+                    val gap = if (warning) 7.dp else 4.dp
+                    drawCircle(Color.White, map.radius + gap.toPx(), p, style = Stroke(1.5.dp.toPx()))
                 }
                 drawBall(current.kind, p, map.radius, current.id)
             }

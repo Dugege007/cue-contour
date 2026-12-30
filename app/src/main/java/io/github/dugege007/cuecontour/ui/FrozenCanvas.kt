@@ -3,22 +3,14 @@ package io.github.dugege007.cuecontour.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.dugege007.cuecontour.R
 import io.github.dugege007.cuecontour.capture.*
 import io.github.dugege007.cuecontour.core.*
 import androidx.compose.foundation.gestures.*
@@ -78,6 +70,7 @@ internal fun BallCanvas(
     onTap: (Ball?, TablePoint) -> Unit,
     onMove: (String, TablePoint) -> Unit,
     modifier: Modifier,
+    focusRequest: Int,
 ) {
     val pose = scene.camera
     val invalid = draft.issue?.ids.orEmpty()
@@ -96,7 +89,7 @@ internal fun BallCanvas(
         it.xMm in 0.0..draft.table.widthMm && it.yMm in 0.0..draft.table.heightMm
     }
     FrozenCanvas(
-        scene.image, marks, false, editing, modifier.testTag("photoBalls"),
+        scene.image, marks, false, editing, modifier.testTag("photoBalls"), focusRequest,
         tap = { index, pt ->
             val ball = index?.let { draft.balls.getOrNull(it) }
             val at = position(pt) ?: ball?.center
@@ -114,6 +107,7 @@ internal fun BallCanvas(
 private fun FrozenCanvas(
     frame: FrozenFrame, marks: List<Mark>, corners: Boolean, editing: Boolean,
     modifier: Modifier,
+    focusRequest: Int = 0,
     tap: (Int?, ImagePoint) -> Unit,
     move: (Int, ImagePoint) -> Unit,
 ) {
@@ -133,7 +127,7 @@ private fun FrozenCanvas(
     fun point(p: Offset) = mapping.image(p.px())
     val center = ImagePoint(measured.width * .5, measured.height * .5)
     val chosen = marks.indexOfFirst { it.selected }.takeIf { it >= 0 }
-    LaunchedEffect(chosen) {
+    LaunchedEffect(chosen, focusRequest) {
         if (chosen != null && mapping.zoom > 1) {
             mapping = mapping.transform(mapping.screen(marks[chosen].point), center, 1.0)
         }

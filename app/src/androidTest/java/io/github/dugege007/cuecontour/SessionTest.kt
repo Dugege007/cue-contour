@@ -1,6 +1,7 @@
 package io.github.dugege007.cuecontour
 
 import androidx.compose.runtime.saveable.SaverScope
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dugege007.cuecontour.core.*
@@ -22,6 +23,61 @@ class SessionTest {
             assertEquals(seed, actual.seed)
             assertEquals(draft.confirm().balls, actual.draft.confirm().balls)
             assertEquals(session.draft.balls, actual.draft.undo().balls)
+        }
+    }
+
+    @Test
+    fun trainingExamplesAreRecomputedOnEachSupportedTable() {
+        for (profile in listOf(TableProfiles.STUDY, TableProfiles.HUACAI)) {
+            for (example in Drill.entries) {
+                val session = TrainingSession.random(example.seed, profile.table, 3).getOrThrow()
+                val layout = session.draft.confirm()
+                assertEquals(8, layout.balls.size)
+                val first = DirectPlanner.analyze(layout, BallGroup.SOLID)
+                val statuses = first.reports.filter { it.id in listOf("1", "2", "3") }.map { it.status }
+                when (example) {
+                    Drill.STRAIGHT -> assertTrue(first.plans.first().cutAngleDeg < 1.0)
+                    Drill.HALF -> with(first.plans.first()) {
+                        assertEquals(30.0, cutAngleDeg, .2)
+                        assertEquals(.5, thickness, .003)
+                        assertEquals(CutDirection.RIGHT, direction)
+                        assertEquals(PocketId.TOP_RIGHT, pocketId)
+                    }
+                    Drill.THIN -> assertTrue(first.plans.first().thickness in 0.08..0.12)
+                    Drill.OBSTACLE -> assertEquals(
+                        listOf(BallStatus.CONTACT_ONLY, BallStatus.UNREACHABLE, BallStatus.DIRECT), statuses,
+                    )
+                    Drill.CONTACT -> {
+                        assertTrue(first.plans.isEmpty())
+                        assertTrue(statuses.all { it == BallStatus.CONTACT_ONLY })
+                    }
+                    Drill.BLOCKED -> {
+                        assertTrue(first.plans.isEmpty())
+                        assertTrue(statuses.all { it == BallStatus.UNREACHABLE })
+                    }
+                }
+                assertTrue(DirectPlanner.analyze(layout, BallGroup.STRIPE).plans.isNotEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun followingProblemsAtHighZoomRevealsEvenFarCushionsWithoutLosingScale() {
+        val t = Practice.table
+        for (wide in listOf(true, false)) {
+            val size = if (wide) Size(1400f, 650f) else Size(700f, 1500f)
+            var map = TableMap(t, size, wide, 4f, Offset(50f, -42f))
+            for (point in listOf(
+                TablePoint(30.0, 140.0), TablePoint(1230.0, 2350.0), TablePoint(630.0, 1270.0),
+            )) {
+                val next = TableMap(t, size, wide, 4f, map.focusPan(point))
+                assertEquals(map.scale, next.scale)
+                val p = next.at(point)
+                assertTrue(p.x in next.radius..(size.width - next.radius))
+                assertTrue(p.y in next.radius..(size.height - next.radius))
+                assertTrue(next.toTable(p).distanceTo(point) < .01)
+                map = next
+            }
         }
     }
 

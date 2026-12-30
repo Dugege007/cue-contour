@@ -26,7 +26,7 @@
 | [Table.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/Table.kt) | `TableSpec` 配置台面、球径和六个袋口的内沿参考点及开口宽度。`Ball.id` 是局内关联标识，球号非必需。`BallGroup` 与球类别分开 |
 | [TableProfiles.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/TableProfiles.kt) | 训练模板按修订和尺寸匹配。`TableGeometry` 生成六条直库与双侧相切弧。渲染读取无偏置弧，球路读取一次偏置后的球心通道。见[数据及限制](TABLE_GEOMETRY.md) |
 | [Vision.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/Vision.kt) | `FrameDetector.detect` 将单帧转成像素观测。`LayoutEstimator.estimate` 接收同一球局的观测与球桌配置，输出毫米候选、覆盖率、置信度和补扫需求 |
-| [ShotPlanner.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/ShotPlanner.kt) | `ShotPlanner.recommend` 只接收 `ConfirmedLayout` 和本方球组。输出按分数降序排列的 `ShotPlan`，无解为空列表。接口尚无算法实现 |
+| [ShotPlanner.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/ShotPlanner.kt) | `ShotPlanner.recommend` 只接收 `ConfirmedLayout` 和本方球组。输出按分数降序排列的 `ShotPlan`，无解为空列表。`DirectPlanner.analyze` 同时给出逐球状态、阻挡段、障碍 ID、球组、桌型、清组确认和请求号。只允许合成练习打开示意。未确认清组不开放黑八 |
 
 **坐标与单位**
 
@@ -68,7 +68,7 @@
 | --- | --- | --- |
 | 球局草稿 → 确认 | CC-002 定义校验和确认，CC-006 复用 | 标明随机练习、手工或相机来源。草稿允许未知，确认前检查整球边界、重叠与袋口。确认后保留不可变快照和修订号，不用随机种子代替编辑后的坐标 |
 | 桌型 → 分析 | CC-003 提供带版本和证据的实际或合成轮廓，CC-004 读取 | 旧 `TableSpec` 仅有袋口点与开口宽度。缺轮廓时允许查看球局，禁用相应精确推荐。实拍不得套用合成桌型 |
-| 分析 → 瞄准投影与 AR | CC-004 输出同一修订的逐球可达性、合法候选和无解原因，CC-005、CC-010 读取 | 现有 `ShotPlanner.recommend` 的空列表无法区分原因。扩展结果保留球局、桌型、球组、清组确认及请求序号。实景与瞄准投影复用同一条路线的直进角区间、中线、下球点、接触点和假想球 |
+| 分析 → 瞄准投影与 AR | CC-004 输出同一修订的逐球可达性、合法候选和无解原因，CC-005、CC-010 读取 | 兼容入口 `ShotPlanner.recommend` 的空列表无法区分原因。扩展结果 `ShotAnalysis` 保留球局、桌型、球组、清组确认及请求序号。实景与瞄准投影复用同一条路线的直进角区间、中线、下球点、接触点和假想球 |
 | 确认 → 历史 | CC-011 在 Android 私有存储中写入版本化快照，加载后走同一套校验 | 独立保存球位、类别、球组和桌型快照。恢复后按当前能力重算，不恢复旧相机位姿、上一杆建议或未完成请求 |
 | 录像 → 历史 | CC-006 管理唯一相机会话，CC-012 负责录制、文件完成和播放，CC-011 管理历史索引与列表 | 录像按会话、局次及片段 ID 关联，球局快照可空。一次成功回调只登记一次。回放不依赖相机、确认或实时跟踪。媒体文件和设备接口留在 Android 层 |
 

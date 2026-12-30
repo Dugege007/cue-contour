@@ -52,6 +52,21 @@ class NavigationTest {
     }
 
     @Test
+    fun practiceNumberCanBeReplayedAfterChangingTables() {
+        compose.onNodeWithText("随机练习").performScrollTo().performClick()
+        val code = detail().substringAfter('#').substringBefore(' ')
+        compose.onNodeWithText("换一局").performClick()
+        val changed = detail()
+        compose.onNodeWithTag("detail").performClick()
+        compose.onNodeWithTag("seed").performTextReplacement("")
+        compose.onNodeWithText("生成球局").assertIsNotEnabled()
+        compose.onNodeWithTag("seed").performTextReplacement(code)
+        compose.onNodeWithText("生成球局").performClick()
+        assertNotEquals(changed, detail())
+        compose.onNodeWithText("#$code", substring = true).assertExists()
+    }
+
+    @Test
     fun tableSelectionIsExclusiveAndPinchCanReset() {
         fun settings() = compose.onNodeWithContentDescription("设置").performScrollTo().performClick()
         fun click(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()
@@ -114,6 +129,7 @@ class NavigationTest {
         compose.activityRule.scenario.recreate()
         click("撤销")
         click("确认球位")
-        compose.onNodeWithText("球位已确认", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("调整球位").assertIsDisplayed()
+        compose.onNodeWithText("全色").assertIsSelected()
     }
 }

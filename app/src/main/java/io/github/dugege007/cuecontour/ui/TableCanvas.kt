@@ -287,7 +287,7 @@ private fun DrawScope.drawPocket(pocket: PocketModel, map: TableMap, cloth: Brus
     for (shoulder in shoulders) drawPath(shoulder, Color.Black.copy(.48f), style = Stroke(map.radius * .24f))
 }
 
-internal fun DrawScope.drawBall(kind: BallKind, pos: Offset, r: Float, id: String = "") {
+internal fun DrawScope.drawBall(kind: BallKind, pos: Offset, r: Float, id: String = "", shadow: Boolean = true) {
     if (r <= 0) return
     val tint = when (kind) {
         BallKind.CUE -> Color(0xFFFFF9EB)
@@ -305,7 +305,7 @@ internal fun DrawScope.drawBall(kind: BallKind, pos: Offset, r: Float, id: Strin
         }
     }
     val white = Color(0xFFFFFCF6)
-    drawCircle(Color.Black.copy(.42f), r * 1.04f, pos + Offset(r * .09f, r * .23f))
+    if (shadow) drawCircle(Color.Black.copy(.42f), r * 1.04f, pos + Offset(r * .09f, r * .23f))
     drawCircle(if (kind == BallKind.STRIPE) white else tint, r, pos)
     if (kind == BallKind.STRIPE) {
         rotate(-28f, pos) {

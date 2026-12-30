@@ -1,0 +1,116 @@
+package io.github.dugege007.cuecontour
+
+import android.content.res.Configuration
+import androidx.compose.runtime.*
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dugege007.cuecontour.core.*
+import io.github.dugege007.cuecontour.ui.*
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ShotBoardTest {
+    @get:Rule val rule = createComposeRule()
+
+    private val cue = Ball("cue", BallKind.CUE, TablePoint(630.0, 1400.0))
+    private val solid = Ball("1", BallKind.SOLID, TablePoint(330.0, 1290.0))
+    private val stripe = Ball("9", BallKind.STRIPE, TablePoint(930.0, 1300.0))
+    private val eight = Ball("8", BallKind.EIGHT, TablePoint(630.0, 450.0))
+    private val hidden = Ball("2", BallKind.SOLID, TablePoint(630.0, 200.0))
+    private var state by mutableStateOf(TrainingSession(
+        LayoutDraft(Practice.table, listOf(cue, solid, stripe, eight, hidden)), 17, true,
+    ))
+
+    private fun launch() {
+        rule.setContent {
+            CueContourTheme(Skin.Graphite) {
+                TrainingBoard(state, { state = it }, {}, null, "测试", "合成")
+            }
+        }
+    }
+
+    private fun click(text: String) = rule.onNodeWithText(text).performScrollTo().performClick()
+    private fun stats(): String {
+        rule.waitUntil(timeoutMillis = 6000) { rule.onAllNodesWithTag("shotStats").fetchSemanticsNodes().size == 1 }
+        return rule.onNodeWithTag("shotStats").fetchSemanticsNode().config[SemanticsProperties.Text].first().text
+    }
+    private fun tap(ball: Ball) {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val wide = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        rule.onNodeWithTag("table").performTouchInput {
+            val view = TableMap(Practice.table, Size(width.toFloat(), height.toFloat()), wide)
+            click(view.at(ball.center))
+        }
+    }
+
+    @Test
+    fun rapidGroupChangesAndTapOnBlockedBallSelectTheGroupNotTheTarget() {
+        launch()
+        val full = stats()
+        assertTrue(DirectPlanner.analyze(state.draft.confirm(), BallGroup.SOLID).reports
+            .any { it.id == hidden.id && it.status == BallStatus.UNREACHABLE })
+        tap(stripe)
+        rule.onNodeWithText("花色").assertIsSelected()
+        assertNotEquals(full, stats())
+        tap(cue)
+        tap(eight)
+        rule.onNodeWithText("花色").assertIsSelected()
+        tap(hidden)
+        rule.onNodeWithText("全色").assertIsSelected()
+        assertEquals(full, stats())
+        rule.runOnIdle {
+            state = state.choose(BallGroup.STRIPE)
+            state = state.choose(BallGroup.SOLID)
+            state = state.choose(BallGroup.STRIPE)
+        }
+        click("全色")
+        assertEquals(full, stats())
+        click("瞄准示意")
+        rule.onNodeWithText("收起瞄准").assertExists()
+        click("调整球位")
+        rule.onNodeWithTag("shotStats").assertDoesNotExist()
+    }
+
+    @Test
+    fun emptyGroupRequiresConfirmationAndChangingGroupRevokesIt() {
+        state = state.copy(draft = LayoutDraft(Practice.table, listOf(cue, stripe, eight)))
+        launch()
+        rule.waitUntil(6000) { rule.onAllNodesWithText("确认已清组").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("shotStats").assertDoesNotExist()
+        click("确认已清组")
+        assertTrue(state.clearConfirmed)
+        click("花色")
+        assertFalse(state.clearConfirmed)
+        click("全色")
+        rule.waitUntil(6000) { rule.onAllNodesWithText("确认已清组").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("shotStats").assertDoesNotExist()
+    }
+
+    @Test
+    fun viewOptionsNeverChangeSelectedPath() {
+        launch()
+        val text = stats()
+        click("视图")
+        val original = if (rule.onAllNodes(hasText("球心虚线") and isSelected()).fetchSemanticsNodes().isEmpty())
+            "台面渐隐带" else "球心虚线"
+        try {
+            click("球心虚线")
+            rule.onNodeWithText("球心虚线").assertIsSelected()
+            rule.onNodeWithText("台面渐隐带").assertIsNotSelected()
+            rule.onNodeWithText("单次擦肩试验").performScrollTo().performClick()
+            rule.onNodeWithText("完成").performClick()
+            assertEquals(text, stats())
+        } finally {
+            if (rule.onAllNodesWithText(original).fetchSemanticsNodes().isEmpty()) click("视图")
+            click(original)
+            rule.onNodeWithText("完成").performClick()
+        }
+    }
+}

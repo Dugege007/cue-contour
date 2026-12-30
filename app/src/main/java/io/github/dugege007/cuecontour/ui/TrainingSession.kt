@@ -11,17 +11,29 @@ internal data class TrainingSession(
     val seed: Int?,
     val confirmed: Boolean,
     val group: BallGroup = BallGroup.SOLID,
+    val clearConfirmed: Boolean = false,
+    val planIndex: Int = 0,
+    val ballsPerGroup: Int = 3,
 ) {
     init {
         if (confirmed) draft.confirm()
     }
 
-    fun withEdit(next: LayoutDraft) = copy(draft = next, confirmed = false)
+    fun withEdit(next: LayoutDraft) = copy(draft = next, confirmed = false, clearConfirmed = false, planIndex = 0)
+
+    fun choose(next: BallGroup) = if (next == group) this else
+        copy(group = next, clearConfirmed = false, planIndex = 0)
+
+    fun tap(kind: BallKind?) = when (kind) {
+        BallKind.SOLID -> choose(BallGroup.SOLID)
+        BallKind.STRIPE -> choose(BallGroup.STRIPE)
+        else -> this
+    }
 
     companion object {
-        fun random(seed: Int, table: TableSpec = Practice.table): Result<TrainingSession> =
-            Practice.generate(seed, table).map {
-                TrainingSession(LayoutDraft(table, it.balls), seed, confirmed = true)
+        fun random(seed: Int, table: TableSpec = Practice.table, count: Int = 3): Result<TrainingSession> =
+            Practice.generate(seed, table, count, count).map {
+                TrainingSession(LayoutDraft(table, it.balls), seed, confirmed = true, ballsPerGroup = count)
             }
 
         val saver = Saver<TrainingSession, String>(
@@ -31,8 +43,11 @@ internal data class TrainingSession(
                     put("balls", session.draft.balls.toJson())
                     put("undo", JSONArray().apply { session.draft.previous.forEach { put(it.toJson()) } })
                     put("seed", session.seed)
+                    put("count", session.ballsPerGroup)
                     put("confirmed", session.confirmed)
                     put("group", session.group.name)
+                    put("clear", session.clearConfirmed)
+                    put("plan", session.planIndex)
                 }.toString()
             },
             restore = { data ->
@@ -45,6 +60,7 @@ internal data class TrainingSession(
                     if (json.has("seed")) json.getInt("seed") else null,
                     json.getBoolean("confirmed"),
                     BallGroup.valueOf(json.getString("group")),
+                    json.optBoolean("clear"), json.optInt("plan"), json.optInt("count", 3),
                 )
             },
         )

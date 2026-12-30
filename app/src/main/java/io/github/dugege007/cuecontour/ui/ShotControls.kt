@@ -1,0 +1,275 @@
+package io.github.dugege007.cuecontour.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.dugege007.cuecontour.R
+import io.github.dugege007.cuecontour.core.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import java.util.Locale
+import kotlin.math.roundToInt
+
+internal val PocketId.label get() = when (this) {
+    PocketId.TOP_LEFT -> "左上角袋"
+    PocketId.TOP_RIGHT -> "右上角袋"
+    PocketId.MIDDLE_LEFT -> "左中袋"
+    PocketId.MIDDLE_RIGHT -> "右中袋"
+    PocketId.BOTTOM_LEFT -> "左下角袋"
+    PocketId.BOTTOM_RIGHT -> "右下角袋"
+}
+
+private val CutDirection.label get() = when (this) {
+    CutDirection.LEFT -> "左切"
+    CutDirection.RIGHT -> "右切"
+    CutDirection.STRAIGHT -> "直球"
+}
+
+private fun degrees(value: Double) = String.format(Locale.ROOT, "%.1f°", value)
+private val ShotPlan.level get() = when {
+    score > .70 -> "较易"
+    score > .51 -> "适中"
+    else -> "较难"
+}
+
+@Composable
+internal fun GroupChooser(group: BallGroup, select: (BallGroup) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.background(colors.surfaceVariant, RoundedCornerShape(26.dp))
+            .padding(horizontal = 3.dp, vertical = 2.dp).selectableGroup(),
+    ) {
+        for (option in BallGroup.entries) {
+            val active = group == option
+            Surface(
+                color = if (active) colors.primary else Color.Transparent,
+                contentColor = if (active) colors.onPrimary else colors.onSurfaceVariant,
+                shape = RoundedCornerShape(23.dp),
+            ) {
+                Box(
+                    Modifier.selectable(selected = active, role = Role.RadioButton, onClick = { select(option) })
+                        .heightIn(min = 42.dp).padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(if (option == BallGroup.SOLID) "全色" else "花色", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ShotControls(
+    session: TrainingSession,
+    update: (TrainingSession) -> Unit,
+    display: ShotDisplay,
+) {
+    val colors = MaterialTheme.colorScheme
+    val result = display.analysis
+    val plan = display.plan
+    val aim = display.aim
+    var routes by remember { mutableStateOf(false) }
+    var view by remember { mutableStateOf(false) }
+    val real = session.seed == null
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GroupChooser(session.group) { update(session.choose(it)) }
+        Spacer(Modifier.width(6.dp))
+        if (!real) TextButton({ view = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+            Text("视图")
+        }
+        TextButton(
+            { update(session.withEdit(session.draft)) },
+            contentPadding = PaddingValues(horizontal = 8.dp),
+        ) { Text("调整球位") }
+    }
+    if (real) {
+        Text(
+            "定格球位已确认 · 桌型未经实测，暂不推荐实拍球路",
+            color = colors.onSurfaceVariant, fontSize = 13.sp,
+        )
+        return
+    }
+    if (result == null) {
+        Text("正在计算直进路线", color = colors.onSurfaceVariant)
+        return
+    }
+    if (plan == null || aim == null) {
+        NoPlan(result) { update(session.copy(clearConfirmed = true, planIndex = 0)) }
+    } else {
+        val index = result.plans.indexOf(plan)
+        val focused = requireNotNull(display.ball)
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Canvas(Modifier.size(34.dp)) { drawBall(focused.kind, center, size.minDimension * .45f, focused.id) }
+            Column(Modifier.weight(1f)) {
+                val label = if (index == 0) "推荐" else "方案 ${index + 1}"
+                val detail = if (display.shoulder != null) "擦肩试验" else plan.level
+                Text(
+                    "$label · ${plan.pocketId.label} · $detail", fontSize = 13.sp,
+                    color = colors.onSurfaceVariant, lineHeight = 19.sp,
+                )
+                Text(
+                    "${aim.direction.label} ${degrees(aim.cutAngleDeg)}   厚度 ${(aim.thickness * 100).roundToInt()}%",
+                    Modifier.testTag("shotStats"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+                )
+            }
+            if (result.plans.size > 1) {
+                IconButton({ update(session.copy(planIndex = (index + 1) % result.plans.size)) }) {
+                    Icon(painterResource(R.drawable.ic_chevron), "下一条路线")
+                }
+            }
+        }
+        if (display.options.experimental) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilterChip(display.shoulder == null, { display.preview(-1) }, label = { Text("直进") })
+                display.bands.forEachIndexed { i, band ->
+                    FilterChip(display.shoulder == band, { display.preview(i) }, label = {
+                        Text(if (band.sample.side < 0) "左肩试验" else "右肩试验")
+                    })
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+                { routes = true }, Modifier.weight(1f).heightIn(min = 48.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp),
+            ) { Text("路线 ${index + 1} / ${result.plans.size}") }
+            Button(
+                display.toggleAim, Modifier.weight(1f).heightIn(min = 48.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp),
+            ) { Text(if (display.showAim) "收起瞄准" else "瞄准示意") }
+        }
+    }
+    if (view) ViewDialog(display.options) { view = false }
+    if (routes) RouteDialog(result, plan, { routes = false }) { i ->
+        update(session.copy(planIndex = i))
+        routes = false
+    }
+}
+
+@Composable
+private fun NoPlan(result: ShotAnalysis, confirm: () -> Unit) {
+    val message = when {
+        result.canConfirmClear -> "本组已无目标球，确认清组后才能推荐黑八。"
+        result.reports.any { it.status == BallStatus.CONTACT_ONLY } -> "能碰到本组球，当前没有可用的直进路线。"
+        result.reports.any { it.status == BallStatus.TOUCHING } -> "母球已贴住目标，请核对球位。"
+        result.reports.any { it.status == BallStatus.UNREACHABLE } -> "红色标记的球被挡住，母球无法直接先碰。"
+        result.reports.any { it.status == BallStatus.UNCALIBRATED } -> "这张桌缺少已知几何，已关闭推荐。"
+        else -> "当前没有本组球或黑八，请核对球位或换组。"
+    }
+    Text(message, style = MaterialTheme.typography.bodyMedium)
+    if (result.canConfirmClear) Button(confirm) { Text("确认已清组") }
+}
+
+@Composable
+private fun ViewDialog(options: ViewOptions, close: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("球路视图") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { options.toggleContact() },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("显示击球点", Modifier.weight(1f))
+                    Switch(options.contact, onCheckedChange = { options.toggleContact() })
+                }
+                Text("标出目标球的接触点、假想母球和引导线。", style = MaterialTheme.typography.bodySmall)
+                HorizontalDivider(Modifier.padding(vertical = 14.dp))
+                Text("母球引导线", fontWeight = FontWeight.Bold)
+                Column(Modifier.selectableGroup()) {
+                    for (style in LineStyle.entries) {
+                        val active = style == options.style
+                        Row(
+                            Modifier.fillMaxWidth().selectable(active, role = Role.RadioButton) { options.choose(style) }
+                                .heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(style.label, Modifier.weight(1f))
+                            RadioButton(active, null, Modifier.padding(end = 10.dp))
+                        }
+                    }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 14.dp))
+                Row(
+                    Modifier.fillMaxWidth().clickable { options.experimental = !options.experimental },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("单次擦肩试验", Modifier.weight(1f))
+                    Switch(options.experimental, { options.experimental = it })
+                }
+                Text(
+                    "浅色区只演示一次反弹。袋肩和碰撞系数未经实测，直进中线保持不变。",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        },
+        confirmButton = { TextButton(close) { Text("完成") } },
+    )
+}
+
+@Composable
+private fun RouteDialog(result: ShotAnalysis, selected: ShotPlan?, close: () -> Unit, choose: (Int) -> Unit) {
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("直进路线") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "按切角、距离和容错排序。金色为当前方案，红圈斜线表示碰不到。方向以桌面竖放为准。",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                result.plans.forEachIndexed { i, item ->
+                    val ball = result.layout.balls.single { it.id == item.targetBallId }
+                    Row(
+                        Modifier.fillMaxWidth().selectable(item == selected, role = Role.RadioButton) { choose(i) }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Canvas(Modifier.size(25.dp)) { drawBall(ball.kind, center, size.minDimension * .46f, ball.id) }
+                        Column(Modifier.weight(1f)) {
+                            Text("${item.pocketId.label} · ${item.level}", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "${item.direction.label} ${degrees(item.cutAngleDeg)} · 厚度 ${(item.thickness * 100).roundToInt()}%",
+                                fontSize = 12.sp,
+                            )
+                        }
+                        RadioButton(item == selected, null)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(close) { Text("返回") } },
+    )
+}

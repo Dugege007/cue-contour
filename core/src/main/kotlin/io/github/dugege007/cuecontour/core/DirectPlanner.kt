@@ -122,30 +122,24 @@ internal class ShotQuery(layout: ConfirmedLayout, val ball: Ball) {
     private fun makePlan(pocket: PocketModel, window: AngleBand): ShotPlan? {
         val heading = pocket.forward.ray(window.middle)
         val drop = pocket.dropPoint(target, window.middle)
-        val ghost = target - heading * diameter
+        val aim = CueAim.solve(cue, target, drop, diameter) ?: return null
+        val ghost = aim.ghost
         val incoming = ghost - cue
         if (cueBlock(heading, pocket.id) != null) return null
-        val cross = incoming.unit.cross(heading).coerceIn(-1.0, 1.0)
-        val angle = atan2(abs(cross), incoming.unit.dot(heading))
-        val direction = when {
-            abs(cross) < EPS -> CutDirection.STRAIGHT
-            cross > 0 -> CutDirection.RIGHT
-            else -> CutDirection.LEFT
-        }
         // 净空仅指其他球与两条有限路径的间隙，袋口容错单独以角宽计。
         val margin = others.minOfOrNull {
             min(distanceToLeg(cue, ghost, it.center), distanceToLeg(target, drop, it.center)) - diameter
         } ?: table.heightMm
         if (margin < -EPS) return null
         val distance = target.distanceTo(drop)
-        val thickness = 1 - abs(cross)
+        val thickness = aim.thickness
         val score = .36 * thickness +
             .17 / (1 + incoming.length / 800) + .17 / (1 + distance / 800) +
             .12 * (margin / diameter).coerceIn(0.0, 1.0) +
             .18 * (window.width / (5 * PI / 180)).coerceAtMost(1.0)
         return ShotPlan(
-            ball.id, pocket.id, ghost, direction, angle * 180 / PI, thickness, score,
-            target - heading * r, drop, window,
+            ball.id, pocket.id, ghost, aim.direction, aim.cutAngleDeg, thickness, score,
+            aim.contact, drop, window,
             pocket.dropPoint(target, window.from), pocket.dropPoint(target, window.to),
             incoming.length, distance, margin.coerceAtLeast(0.0),
         )

@@ -27,6 +27,7 @@
 | [TableProfiles.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/TableProfiles.kt) | 训练模板按修订和尺寸匹配。`TableGeometry` 生成六条直库与双侧相切弧。渲染读取无偏置弧，球路读取一次偏置后的球心通道。见[数据及限制](TABLE_GEOMETRY.md) |
 | [Vision.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/Vision.kt) | `FrameDetector.detect` 将单帧转成像素观测。`LayoutEstimator.estimate` 接收同一球局的观测与球桌配置，输出毫米候选、覆盖率、置信度和补扫需求 |
 | [ShotPlanner.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/ShotPlanner.kt) | `ShotPlanner.recommend` 只接收 `ConfirmedLayout` 和本方球组。输出按分数降序排列的 `ShotPlan`，无解为空列表。`DirectPlanner.analyze` 同时给出逐球状态、阻挡段、障碍 ID、球组、桌型、清组确认和请求号。只允许合成练习打开示意。未确认清组不开放黑八 |
+| [CueAim.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/CueAim.kt) | 以母球到假想球为观察方向，球员右向为其顺时针旋转 90°。沿该轴投影目标球与球面接触点，以球径归一。桌面和顶部等径球形共享同一解。合成练习的台面渐隐带按毫米构造，球心虚线用同一对中心点 |
 
 **坐标与单位**
 

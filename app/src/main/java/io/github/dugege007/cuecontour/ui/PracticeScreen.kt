@@ -26,6 +26,9 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
 import kotlin.math.roundToInt
 import kotlin.random.Random
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 
 @Composable
 internal fun PracticeScreen(profile: TableProfiles, back: () -> Unit) {
@@ -33,19 +36,53 @@ internal fun PracticeScreen(profile: TableProfiles, back: () -> Unit) {
         mutableStateOf(TrainingSession.random(Random.nextInt(100000, 1000000), profile.table).getOrThrow())
     }
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
+    var chooseSeed by rememberSaveable { mutableStateOf<Int?>(null) }
+    fun load(seed: Int, count: Int) {
+        TrainingSession.random(seed, session.draft.table, count).fold(
+            onSuccess = { session = it; problem = null; chooseSeed = null },
+            onFailure = { problem = it.message; chooseSeed = null },
+        )
+    }
     TrainingBoard(
         session, { session = it; problem = null }, back, problem,
-        title = stringResource(R.string.practice), detail = "合成 · ${session.draft.table.widthMm.toInt()} mm · #${session.seed}",
+        title = stringResource(R.string.practice),
+        detail = "合成 · ${session.draft.table.widthMm.toInt()} mm · #${session.seed}  ⌄",
+        onDetail = { chooseSeed = session.seed },
         actions = {
             TextButton(onClick = {
-                val seed = (requireNotNull(session.seed) - 100000 + Random.nextInt(1, 900000)) % 900000 + 100000
-                TrainingSession.random(seed, session.draft.table).fold(
-                    onSuccess = { session = it; problem = null },
-                    onFailure = { problem = it.message },
-                )
+                val seed = (requireNotNull(session.seed) + Random.nextInt(1, 1000000)) % 1000000
+                if (session.draft.previous.isNotEmpty()) chooseSeed = seed else load(seed, session.ballsPerGroup)
             }) { Text("换一局") }
         },
     )
+    chooseSeed?.let { seed ->
+        var count by rememberSaveable(seed) { mutableIntStateOf(session.ballsPerGroup) }
+        var value by rememberSaveable(seed) { mutableStateOf(seed.toString()) }
+        AlertDialog(
+            onDismissRequest = { chooseSeed = null },
+            title = { Text("练习局号") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("同一桌型、局号和球数可复现初始球位。重新生成会替换本局的调整。")
+                    OutlinedTextField(
+                        value, { if (it.length <= 6 && it.all { c -> c in '0'..'9' }) value = it },
+                        Modifier.testTag("seed"),
+                        label = { Text("局号，最多六位") },
+                        singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    )
+                    Text("每组 ${count} 颗，含母球和黑八共 ${count * 2 + 2} 颗")
+                    Slider(
+                        value = count.toFloat(), onValueChange = { count = it.roundToInt() },
+                        valueRange = 1f..7f, steps = 5,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton({ load(value.toInt(), count) }, enabled = value.isNotEmpty()) { Text("生成球局") }
+            },
+            dismissButton = { TextButton({ chooseSeed = null }) { Text("取消") } },
+        )
+    }
 }
 
 @Composable
@@ -53,6 +90,7 @@ internal fun ScreenHeader(
     title: String,
     detail: String,
     back: () -> Unit,
+    onDetail: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
@@ -65,7 +103,10 @@ internal fun ScreenHeader(
         Column(Modifier.weight(1f).padding(start = 4.dp)) {
             Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             if (detail.isNotEmpty()) Text(
-                detail, Modifier.testTag("detail"), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                detail, Modifier.testTag("detail").then(
+                    if (onDetail != null) Modifier.clickable(onClickLabel = "选择练习局号", onClick = onDetail)
+                    else Modifier,
+                ), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp, lineHeight = 17.sp,
             )
         }
@@ -81,10 +122,12 @@ internal fun TrainingBoard(
     problem: String?,
     title: String,
     detail: String,
+    onDetail: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val draft = session.draft
     val editing = !session.confirmed
+    val display = rememberShotDisplay(session)
     var selected by rememberSaveable(session.seed, editing) { mutableStateOf<String?>(null) }
     var adding by rememberSaveable(session.seed, editing) { mutableStateOf(false) }
     fun change(next: LayoutDraft) {
@@ -108,6 +151,9 @@ internal fun TrainingBoard(
                         hit != null -> selected = hit.id
                         ball != null -> change(draft.edit(ball.id, center = point))
                     }
+                } else {
+                    val next = session.tap(hit?.kind)
+                    if (next !== session) onChange(next)
                 }
             },
             onMove = { id, point ->
@@ -115,6 +161,8 @@ internal fun TrainingBoard(
                 change(draft.edit(id, point))
             },
             modifier.padding(6.dp),
+            under = { map -> if (!editing) drawRoutes(display, map) },
+            over = { map -> if (!editing) drawHints(display, map) },
         )
     }
 
@@ -134,20 +182,13 @@ internal fun TrainingBoard(
                     confirm = { onChange(session.copy(confirmed = true)) },
                 )
             } else {
-                Text(
-                    "球位已确认  ·  ${draft.balls.size} 颗球",
-                    fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Button(
-                    { onChange(session.copy(confirmed = false)) },
-                    Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                ) { Text("调整球位") }
+                ShotControls(session, onChange, display)
             }
         }
     }
 
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader(title, detail, back, actions)
+        ScreenHeader(title, detail, back, onDetail, actions)
         BoxWithConstraints(Modifier.weight(1f)) {
             if (maxWidth > maxHeight * 1.15f && maxWidth >= 500.dp) {
                 val panelWidth = (maxWidth * .39f).coerceIn(258.dp, 370.dp)

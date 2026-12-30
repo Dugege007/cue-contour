@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">CueContour</string>
+    <string name="home_title">中式八球</string>
+    <string name="home_subtitle">辅助训练</string>
+    <string name="preview">工程预览</string>
+    <string name="preview_hint">仅供预览，训练暂未开放。</string>
+    <string name="unavailable">尚未实现</string>
+    <string name="back_home">返回首页</string>
+    <string name="scan">扫描球桌</string>
+    <string name="scan_description">计划用手机环绕静止的球桌拍摄，辅助标定台面。当前页面不会调用摄像头。</string>
+    <string name="manual">手动摆球</string>
+    <string name="manual_description">计划在俯视球桌上放置母球、黑八、全色球和花色球，手动还原球局。</string>
+    <string name="confirm">球局确认</string>
+    <string name="confirm_description">计划核对球的位置和类别，修正偏差，再选择本方球组。</string>
+    <string name="analysis">球路分析</string>
+    <string name="analysis_description">计划同步展示俯视球路和母球后方的瞄准视角，标明切球方向、角度与击球厚度。</string>
+    <string name="history">历史记录</string>
+    <string name="history_description">计划保存已确认的球局，供训练后回看。当前版本不会保存训练数据。</string>
+    <string name="settings">设置</string>
+    <string name="settings_description">计划按实际球桌设置台面尺寸、袋口几何与球径。</string>
+</resources>

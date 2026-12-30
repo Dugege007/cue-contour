@@ -1,0 +1,6 @@
+# Synthetic contract fixture only. No camera, player or measured table data.
+id,kind,xMm,yMm
+cue,CUE,500,1500
+solid-a,SOLID,250,800
+stripe-a,STRIPE,750,600
+eight,EIGHT,375,350

@@ -1,1 +1,44 @@
 # cue-contour
+
+**CueContour** 是面向中式八球初、中级玩家的手机训练辅助项目。规划从手持扫桌和手动摆球出发，用上下双视图解释下一杆的方向、角度与厚度。仅用于允许辅助的训练场景。
+
+当前为 Android 原生工程预览。可打开首页，在六个入口查看功能说明并返回。扫描、摆球、识别、推荐、双视图和历史保存尚未实现。工程不请求摄像头权限。阶段验证见 [CC-001](docs/tasks/CC-001.md)。
+
+## 快速开始
+
+使用 JDK 21（推荐，CI 选择 Temurin 21）、Android SDK 和 Python 3.9+。Python 仅用于环境脚本。可用 Android Studio 打开仓库根目录，或仅安装 [Android 命令行工具](https://developer.android.com/studio#command-tools)。无需全局 Gradle。
+
+1. 将 `JAVA_HOME` 指向 JDK，`ANDROID_HOME` 指向 SDK，按需将 `platform-tools` 加到 PATH。也可用 Android Studio 自动生成本机 `local.properties`。环境变量与本地路径应一致，切勿提交本机配置。
+2. 准备 `platforms;android-36`、`build-tools;35.0.0` 和 `platform-tools`。在已有 Command-line Tools 的 SDK 下可用下方脚本补齐。首次安装按提示阅读和接受所需许可。首次构建需联网访问 Gradle 分发及重定向地址、Google Maven、Maven Central 和插件仓库。
+3. 在仓库根目录执行对应命令。仅想检查环境时省略 `--install-sdk`。
+
+**Windows PowerShell**
+
+```powershell
+python scripts/check_env.py --install-sdk
+.\gradlew.bat :core:test :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+```
+
+**Linux、macOS 和云端**
+
+```sh
+python3 scripts/check_env.py --install-sdk
+./gradlew :core:test :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+```
+
+应用包输出到 `app/build/outputs/apk/debug/app-debug.apk`。单台已授权设备连接后可运行 `./gradlew :app:installDebug`，再从桌面打开 CueContour。Windows 使用 `.\gradlew.bat`。多设备选取、仪器测试与报告位置见[测试计划](docs/TEST_PLAN.md)。
+
+## 工程约定
+
+| 入口 | 用途 |
+| --- | --- |
+| [app](app/) | Kotlin、Jetpack Compose、Material 3、Navigation Compose，最低 Android 8.0（API 26），编译和目标 API 36 |
+| [core](core/) | Kotlin/JVM 模型与纯接口。单独执行 `./gradlew :core:test`，无需启动设备 |
+| [test-data](test-data/) | 可公开的合成样本与解释 |
+| [版本目录](gradle/libs.versions.toml) · [Wrapper](gradle/wrapper/gradle-wrapper.properties) | 固定插件、依赖与 Gradle 分发版本。按 [AGP](https://developer.android.com/build/releases/agp-8-13-0-release-notes)、[Kotlin](https://kotlinlang.org/docs/gradle-configure-project.html) 和 [Gradle](https://docs.gradle.org/current/userguide/compatibility.html) 兼容表联合核对升级 |
+| [环境检查](scripts/check_env.py) · [Android CI](.github/workflows/android.yml) | 校验 Wrapper JAR、JDK 和 SDK。面向 main 的 PR、main 推送和手动运行触发验证，仅手动运行保留 7 天 Debug APK |
+| [版本](VERSION) · [更新日志](CHANGELOG.md) | 开发基线与未发布变化，均不代表发布状态 |
+
+## 从仓库接续工作
+
+先读 [AGENTS.md](AGENTS.md) 和[协作流程](docs/DEVELOPMENT_WORKFLOW.md)，再按任务编号进入[任务卡](docs/tasks/)。产品范围见[产品需求](docs/PRODUCT_REQUIREMENTS.md)，模块边界见[架构](docs/ARCHITECTURE.md)，后续优先级见[路线图](docs/ROADMAP.md)。本地与云端使用独立任务分支，公开仓库不依赖个人工具或私有服务。

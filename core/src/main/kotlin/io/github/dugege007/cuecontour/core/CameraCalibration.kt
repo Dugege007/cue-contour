@@ -1,0 +1,170 @@
+package io.github.dugege007.cuecontour.core
+
+import kotlin.math.*
+
+/** 像素坐标以图片左上外缘为原点。裁剪、顺时针转正和适应窗口分别可逆。 */
+data class FrameCrop(val left: Int, val top: Int, val width: Int, val height: Int, val clockwise: Int) {
+    init {
+        require(left >= 0 && top >= 0 && width > 0 && height > 0)
+        require(clockwise in listOf(0, 90, 180, 270))
+    }
+    val uprightWidth get() = if (clockwise % 180 == 0) width else height
+    val uprightHeight get() = if (clockwise % 180 == 0) height else width
+    fun rotate(p: ImagePoint): ImagePoint {
+        val x = p.xPx - left
+        val y = p.yPx - top
+        return when (clockwise) {
+            90 -> ImagePoint(height - y, x)
+            180 -> ImagePoint(width - x, height - y)
+            270 -> ImagePoint(y, width - x)
+            else -> ImagePoint(x, y)
+        }
+    }
+
+    fun raw(p: ImagePoint): ImagePoint {
+        val x = p.xPx
+        val y = p.yPx
+        val pt = when (clockwise) {
+            90 -> ImagePoint(y, height - x)
+            180 -> ImagePoint(width - x, height - y)
+            270 -> ImagePoint(width - y, x)
+            else -> p
+        }
+        return ImagePoint(pt.xPx + left, pt.yPx + top)
+    }
+}
+
+class FitFrame(width: Int, height: Int, viewWidth: Int, viewHeight: Int) {
+    init { require(minOf(width, height, viewWidth, viewHeight) > 0) }
+    val scale = min(viewWidth.toDouble() / width, viewHeight.toDouble() / height)
+    val left = (viewWidth - width * scale) / 2
+    val top = (viewHeight - height * scale) / 2
+    fun screen(p: ImagePoint) = ImagePoint(left + p.xPx * scale, top + p.yPx * scale)
+    fun image(p: ImagePoint) = ImagePoint((p.xPx - left) / scale, (p.yPx - top) / scale)
+}
+
+/**
+ * 四点为内沿的左上、右上、右下、左下交点，均在台布平面。
+ * 针孔近似假定等焦距、主点在图像中心，未校正的镜头参数不能作为实测真值。
+ */
+class CameraCalibration private constructor(
+    val table: TableSpec,
+    val info: FrameInfo,
+    val focalPx: Double,
+    val optics: Optics,
+    private val h: DoubleArray,
+) {
+    enum class Optics { PROVIDED, VANISHING_POINTS, APPROXIMATE }
+
+    fun project(p: TablePoint, heightMm: Double = 0.0): ImagePoint {
+        val z = depth(p, heightMm)
+        require(z > 1e-7) { "球桌投影位于相机后方" }
+        return ImagePoint(
+            (h[0] * p.xMm + h[1] * p.yMm + h[2] + h[9] * heightMm) / z,
+            (h[3] * p.xMm + h[4] * p.yMm + h[5] + h[10] * heightMm) / z,
+        )
+    }
+
+    fun unproject(p: ImagePoint, heightMm: Double = 0.0): TablePoint? {
+        val u = p.xPx
+        val v = p.yPx
+        val a = h[0] - u * h[6]
+        val b = h[1] - u * h[7]
+        val c = h[3] - v * h[6]
+        val d = h[4] - v * h[7]
+        val e = u * (1 + h[11] * heightMm) - h[2] - h[9] * heightMm
+        val f = v * (1 + h[11] * heightMm) - h[5] - h[10] * heightMm
+        val det = a * d - b * c
+        if (abs(det) < 1e-10) return null
+        val pt = TablePoint((e * d - f * b) / det, (a * f - c * e) / det)
+        return pt.takeIf { depth(it, heightMm) > 1e-7 }
+    }
+
+    fun ballAt(p: ImagePoint) = unproject(p, table.ballDiameterMm / 2)
+    fun ballPixel(center: TablePoint) = project(center, table.ballDiameterMm / 2)
+    fun radiusPx(center: TablePoint): Double {
+        val r = table.ballDiameterMm / 2
+        return r * h[8] * focalPx / depth(center, r)
+    }
+
+    private fun depth(p: TablePoint, z: Double) = h[6] * p.xMm + h[7] * p.yMm + 1 + h[11] * z
+
+    companion object {
+        fun fit(
+            table: TableSpec,
+            info: FrameInfo,
+            corners: List<ImagePoint>,
+            suppliedFocalPx: Double? = null,
+        ): CameraCalibration {
+            require(corners.size == 4) { "请标出四个内沿交点" }
+            require(corners.all { it.xPx in 0.0..info.widthPx.toDouble() && it.yPx in 0.0..info.heightPx.toDouble() }) {
+                "四角须在画面内，请补拍全桌"
+            }
+            var area = 0.0
+            for (i in 0..3) {
+                val a = corners[i]
+                val b = corners[(i + 1) % 4]
+                val c = corners[(i + 2) % 4]
+                val dx = b.xPx - a.xPx
+                val dy = b.yPx - a.yPx
+                require(hypot(dx, dy) > 18 && dx * (c.yPx - b.yPx) - dy * (c.xPx - b.xPx) > 16) {
+                    "四点重合或顺序错误，请从短边开始顺时针标记"
+                }
+                area += a.xPx * b.yPx - a.yPx * b.xPx
+            }
+            require(area > info.widthPx * info.heightPx * .045) { "球桌太小，请靠近后补拍" }
+            val (p, q, r, s) = corners
+            val dx = q.xPx - r.xPx
+            val dy = q.yPx - r.yPx
+            val ex = s.xPx - r.xPx
+            val ey = s.yPx - r.yPx
+            val sx = p.xPx - q.xPx + r.xPx - s.xPx
+            val sy = p.yPx - q.yPx + r.yPx - s.yPx
+            val den = dx * ey - dy * ex
+            val gx = (sx * ey - sy * ex) / den
+            val gy = (dx * sy - dy * sx) / den
+            val w = table.widthMm
+            val l = table.heightMm
+            val m = doubleArrayOf(
+                (q.xPx * (1 + gx) - p.xPx) / w, (s.xPx * (1 + gy) - p.xPx) / l, p.xPx,
+                (q.yPx * (1 + gx) - p.yPx) / w, (s.yPx * (1 + gy) - p.yPx) / l, p.yPx,
+                gx / w, gy / l, 0.0, 0.0, 0.0, 0.0,
+            )
+            val depths = listOf(1.0, 1 + gx, 1 + gy, 1 + gx + gy)
+            require(depths.min() > .04 && depths.max() / depths.min() < 12) { "视角过低，请抬高手机" }
+            val cx = info.widthPx * .5
+            val cy = info.heightPx * .5
+            val maxSide = max(info.widthPx, info.heightPx).toDouble()
+            val a = Vec(m[0] - cx * m[6], m[3] - cy * m[6])
+            val b = Vec(m[1] - cx * m[7], m[4] - cy * m[7])
+            // 由平面两轴正交、单位长度相等联合求焦距平方。近俯拍退化时只做近似。
+            val v = Vec(2 * m[6] * m[7], m[6] * m[6] - m[7] * m[7])
+            val z = Vec(2 * a.dot(b), a.dot(a) - b.dot(b))
+            val estimate = sqrt(-v.dot(z) / v.dot(v))
+            val optics = when {
+                suppliedFocalPx != null -> Optics.PROVIDED
+                v.length * maxSide * maxSide > .00001 && estimate in maxSide * .3..maxSide * 3.5 ->
+                    Optics.VANISHING_POINTS
+                else -> Optics.APPROXIMATE
+            }
+            val f = suppliedFocalPx ?: if (optics == Optics.APPROXIMATE) .9 * maxSide else estimate
+            require(f.isFinite() && f > 0) { "相机焦距不可用" }
+            val lenX = hypot(a.length / f, m[6])
+            val lenY = hypot(b.length / f, m[7])
+            val cosine = (a.dot(b) / (f * f) + m[6] * m[7]) / (lenX * lenY)
+            require(lenX / lenY in .64..1.5625 && abs(cosine) < .42) {
+                "四角比例与球桌不符，请检查短边和内沿"
+            }
+            val upX = (m[6] * b.y - a.y * m[7]) / f
+            val upY = (a.x * m[7] - m[6] * b.x) / f
+            val upZ = -a.cross(b) / (f * f)
+            m[8] = (lenX + lenY) / 2
+            val factor = m[8] / hypot(hypot(upX, upY), upZ)
+            m[9] = (upX * f + upZ * cx) * factor
+            m[10] = (upY * f + upZ * cy) * factor
+            m[11] = upZ * factor
+            require(depths.min() + m[11] * table.ballDiameterMm > 0) { "请拍摄完整球桌" }
+            return CameraCalibration(table, info, f, optics, m)
+        }
+    }
+}

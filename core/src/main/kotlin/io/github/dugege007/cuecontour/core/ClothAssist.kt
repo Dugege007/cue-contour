@@ -1,0 +1,341 @@
+package io.github.dugege007.cuecontour.core
+
+import kotlin.math.*
+
+/** 已按相机或图片方向转正的 ARGB 像素。同步只读借用，不带平台 Bitmap。 */
+class TablePhoto(val info: FrameInfo, private val argb: IntArray) {
+    init {
+        require(info.widthPx.toLong() * info.heightPx == argb.size.toLong())
+    }
+
+    fun pixel(x: Int, y: Int) = argb[y * info.widthPx + x]
+}
+
+data class LocatedBall(val center: TablePoint, val observation: BallObservation)
+
+/**
+ * 单张静态照片的颜色辅助。需要用户确认内沿和球类，不能估计视频跟踪质量。
+ * 不认识的台呢不猜位置，返回空结果以便手动校正或补拍。
+ */
+object ClothAssist {
+    fun corners(photo: TablePhoto, table: TableSpec): List<ImagePoint> {
+        val image = Grid(photo, 384)
+        val felt = image.felt(null) ?: return emptyList()
+        val mask = BooleanArray(image.size) { felt.matches(image[it]) }
+        val area = image.largest(mask)
+        if (area.size < image.size / 16) return emptyList()
+        // 每行取两个极端点再计算凸包，降低大面积台布的计算开销。
+        val left = IntArray(image.h) { image.w }
+        val right = IntArray(image.h) { -1 }
+        for (i in area) {
+            val y = i / image.w
+            val x = i % image.w
+            left[y] = min(left[y], x)
+            right[y] = max(right[y], x)
+        }
+        val contour = buildList {
+            for (y in left.indices) {
+                if (right[y] <= left[y]) continue
+                add(image.point(y * image.w + left[y]))
+                add(image.point(y * image.w + right[y]))
+            }
+        }
+        if (contour.size < 4) return emptyList()
+        val hull = hull(contour)
+        if (hull.size < 4) return emptyList()
+        val candidates = quad(hull)
+        // 一角贴住图像边界时最大四边形可能只是裁剪框，改请用户补拍或手选。
+        if (candidates.isEmpty() || candidates.any {
+            min(it.xPx, photo.info.widthPx - it.xPx) < photo.info.widthPx * .005 ||
+                min(it.yPx, photo.info.heightPx - it.yPx) < photo.info.heightPx * .005
+        }) return emptyList()
+        val first = candidates.indices.minBy { candidates[it].xPx + candidates[it].yPx }
+        for (shift in 0..1) {
+            val order = List(4) { candidates[(first + shift + it) % 4] }
+            val fit = runCatching { CameraCalibration.fit(table, photo.info, order) }.getOrNull() ?: continue
+            val refined = try {
+                refineEdges(photo, fit, felt)
+            } catch (_: IllegalArgumentException) {
+                return order
+            }
+            return if (runCatching { CameraCalibration.fit(table, photo.info, refined) }.isSuccess) refined else order
+        }
+        return emptyList()
+    }
+
+    /** 在四条长直段上分别找靠台布侧的颜色变化，避开角袋与中袋。 */
+    private fun refineEdges(photo: TablePhoto, fit: CameraCalibration, cloth: Cloth): List<ImagePoint> {
+        val w = fit.table.widthMm
+        val h = fit.table.heightMm
+        val bounds = listOf(TablePoint(.0,.0), TablePoint(w,.0), TablePoint(w,h), TablePoint(.0,h))
+        fun rgb(p: TablePoint): Int? {
+            val px = fit.project(p)
+            if (px.xPx !in 0.0..(photo.info.widthPx - 1.0) || px.yPx !in 0.0..(photo.info.heightPx - 1.0)) return null
+            return photo.pixel(px.xPx.toInt(), px.yPx.toInt())
+        }
+        fun List<Double>.mid() = sorted()[size / 2]
+        data class Line(val from: TablePoint, val direction: Vec)
+        val lines = bounds.indices.map { i ->
+            val a = bounds[i]
+            val along = bounds[(i + 1) % 4] - a
+            val normal = along.unit.right
+            val hits = mutableListOf<Vec>()
+            for (j in 4..36) {
+                if (j in 17..23) continue
+                val t = j / 40.0
+                val onEdge = a + along * t
+                val samples = (110..180 step 10).mapNotNull { rgb(onEdge + normal * it.toDouble()) }
+                    .filter { cloth.matches(it) }
+                if (samples.size < 5) continue
+                val light = samples.map { it.bright.toDouble() }.mid()
+                for (mm in 90 downTo -67 step 3) {
+                    val col = rgb(onEdge + normal * mm.toDouble()) ?: break
+                    if (!cloth.matches(col) || col.bright < light * .83 || col.bright > light * 1.24) {
+                        if (mm < 86) hits += Vec(t, mm + 1.5)
+                        break
+                    }
+                }
+            }
+            if (hits.size < 9) return@map Line(a, along)
+            val slopes = buildList {
+                for (u in hits) for (v in hits) if (v.x - u.x > .15) add((v.y - u.y) / (v.x - u.x))
+            }
+            if (slopes.isEmpty()) return@map Line(a, along)
+            val k = slopes.mid()
+            val b = hits.map { it.y - k * it.x }.mid()
+            if (abs(b) > 75 || abs(b + k) > 75) Line(a, along)
+            else Line(a + normal * b, along + normal * k)
+        }
+        return lines.indices.map { i ->
+            val before = lines[(i + 3) % 4]
+            val after = lines[i]
+            val t = (before.from - after.from).cross(before.direction) / after.direction.cross(before.direction)
+            fit.project(after.from + after.direction * t)
+        }
+    }
+
+    fun locate(photo: TablePhoto, camera: CameraCalibration): List<LocatedBall> {
+        require(photo.info == camera.info) { "标定与定格图不匹配" }
+        val table = camera.table
+        val d = table.ballDiameterMm
+        val image = Grid(photo, 1440)
+        val poly = listOf(
+            TablePoint(0.0, 0.0), TablePoint(table.widthMm, 0.0),
+            TablePoint(table.widthMm, table.heightMm), TablePoint(0.0, table.heightMm),
+        ).map { camera.ballPixel(it) }
+        val felt = image.felt(poly) ?: return emptyList()
+        val dist = image.distance(poly, felt)
+        val candidates = mutableListOf<LocatedBall>()
+        for (i in image.w + 1 until dist.size - image.w - 1) {
+            if (dist[i] < 6 || dist[i] < dist[i - 1] || dist[i] <= dist[i + 1] ||
+                dist[i] < dist[i - image.w] || dist[i] <= dist[i + image.w]) continue
+            val p = image.point(i)
+            val center = camera.ballAt(p) ?: continue
+            if (center.xMm !in 0.0..table.widthMm || center.yMm !in 0.0..table.heightMm) continue
+            val radius = camera.radiusPx(center) / image.step
+            if (radius < 2.4 || radius > 100.0) continue
+            val fit = dist[i] / (3 * radius)
+            if (fit !in .52..1.38) continue
+            val (ratio, kind) = image.appearance(i, radius, felt) ?: continue
+            val confidence = (.35 * (1 - abs(fit - 1)) + .65 * ratio).coerceIn(0.0, 1.0)
+            if (confidence >= .65) candidates += LocatedBall(center, BallObservation(p, kind, confidence))
+        }
+        val kept = mutableListOf<LocatedBall>()
+        for (candidate in candidates.sortedByDescending { it.observation.confidence }) {
+            if (kept.size == 16) break
+            if (kept.any { it.center.distanceTo(candidate.center) < d * .80 }) continue
+            val kind = candidate.observation.kind
+            val duplicate = kind in listOf(BallKind.CUE, BallKind.EIGHT) && kept.any { it.observation.kind == kind }
+            kept += if (duplicate) candidate.copy(observation = candidate.observation.copy(kind = BallKind.UNKNOWN))
+                else candidate
+        }
+        return kept
+    }
+
+    private fun hull(points: List<ImagePoint>): List<ImagePoint> {
+        val sorted = points.sortedWith(compareBy<ImagePoint> { it.xPx }.thenBy { it.yPx })
+        fun chain(input: List<ImagePoint>): List<ImagePoint> {
+            val acc = mutableListOf<ImagePoint>()
+            for (p in input) {
+                while (acc.size > 1 && cross(acc[acc.size - 2], acc.last(), p) <= 0) acc.removeAt(acc.lastIndex)
+                acc.add(p)
+            }
+            return acc.dropLast(1)
+        }
+        return chain(sorted) + chain(sorted.asReversed())
+    }
+
+    /** 枚举对角线，分别选两侧最大三角形。 */
+    private fun quad(hull: List<ImagePoint>): List<ImagePoint> {
+        var largest = 0.0
+        var points = emptyList<ImagePoint>()
+        for (i in hull.indices) for (j in i + 2 until hull.size) {
+            val a = hull[i]
+            val c = hull[j]
+            var low = 0.0
+            var high = 0.0
+            var b = a
+            var d = c
+            for (p in hull) {
+                val area = cross(a, c, p)
+                if (area < low) { low = area; b = p }
+                if (area > high) { high = area; d = p }
+            }
+            if (low < 0 && high > 0 && high - low > largest) {
+                points = listOf(a, b, c, d)
+                largest = high - low
+            }
+        }
+        return points
+    }
+}
+
+private fun cross(a: ImagePoint, b: ImagePoint, p: ImagePoint) =
+    (b.xPx - a.xPx) * (p.yPx - a.yPx) - (b.yPx - a.yPx) * (p.xPx - a.xPx)
+
+private fun inside(poly: List<ImagePoint>, p: ImagePoint): Boolean {
+    for (i in 0..3) if (cross(poly[i], poly[(i + 1) % 4], p) < 0) return false
+    return true
+}
+
+private val Int.red get() = this shr 16 and 255
+private val Int.green get() = this shr 8 and 255
+private val Int.blue get() = this and 255
+private val Int.bright get() = maxOf(red, green, blue)
+private val Int.chroma get() = bright - minOf(red, green, blue)
+
+// 六扇区色相，单位为 5 度。保留绿色、青色及蓝色为候选台呢。
+private fun hue(color: Int): Int {
+    val range = color.chroma
+    if (range < 12) return -1
+    val r = color.red
+    val g = color.green
+    val b = color.blue
+    return when (color.bright) {
+        g -> 24 + 12 * (b - r) / range
+        b -> 48 + 12 * (r - g) / range
+        else -> (72 + 12 * (g - b) / range) % 72
+    }
+}
+
+private class Cloth(val tone: Int, val level: Double, val saturation: Double) {
+    fun matches(color: Int): Boolean =
+        color.bright > level * .43 && color.chroma > max(14.0, saturation * .35) &&
+            abs(hue(color) - tone) <= 5
+}
+
+private class Grid(private val photo: TablePhoto, maxEdge: Int) {
+    val step = max(1.0, max(photo.info.widthPx, photo.info.heightPx).toDouble() / maxEdge)
+    val w = (photo.info.widthPx / step).toInt()
+    val h = (photo.info.heightPx / step).toInt()
+    val size = w * h
+
+    fun point(i: Int) = ImagePoint((i % w + .5) * step, (i / w + .5) * step)
+    operator fun get(i: Int) = photo.pixel(((i % w + .5) * step).toInt(), ((i / w + .5) * step).toInt())
+
+    fun felt(poly: List<ImagePoint>?): Cloth? {
+        val bins = IntArray(72)
+        val levels = DoubleArray(72)
+        val chromas = DoubleArray(72)
+        var samples = 0
+        for (y in h / 8 until h * 7 / 8 step 2) for (x in w / 8 until w * 7 / 8 step 2) {
+            val i = y * w + x
+            if (poly != null && !inside(poly, point(i))) continue
+            samples++
+            val color = get(i)
+            val tone = hue(color)
+            if (tone !in 15..49 || color.bright < 47 || color.chroma < 27) continue
+            val weight = if (poly == null && x in w * 3 / 8..w * 5 / 8 && y in h * 3 / 8..h * 6 / 8) 6 else 1
+            bins[tone] += weight
+            levels[tone] += color.bright * weight
+            chromas[tone] += color.chroma * weight
+        }
+        val best = (15..49).maxBy { bins[it] * 2 + bins[it - 1] + bins[it + 1] }
+        val count = bins[best]
+        if (count < 12 || count < samples * .047) return null
+        return Cloth(best, levels[best] / count, chromas[best] / count)
+    }
+
+    fun largest(mask: BooleanArray): IntArray {
+        var best = IntArray(0)
+        val queue = IntArray(size)
+        for (i in mask.indices) {
+            if (!mask[i]) continue
+            var head = 0
+            var tail = 1
+            queue[0] = i
+            mask[i] = false
+            fun visit(n: Int) {
+                if (n in mask.indices && mask[n]) {
+                    queue[tail++] = n
+                    mask[n] = false
+                }
+            }
+            while (tail > head) {
+                val j = queue[head++]
+                if (j % w != 0) visit(j - 1)
+                if (j % w < w - 1) visit(j + 1)
+                visit(j + w)
+                visit(j - w)
+            }
+            if (tail > best.size) best = queue.copyOf(tail)
+        }
+        return best
+    }
+
+    /** 3-4 倒角距离，两遍得到非台呢区域到边界的距离，紧邻的球也可能保留不同峰值。 */
+    fun distance(poly: List<ImagePoint>, felt: Cloth): IntArray {
+        val d = IntArray(size)
+        for (y in 1 until h - 1) for (x in 1 until w - 1) {
+            val i = y * w + x
+            if (felt.matches(get(i)) || !inside(poly, point(i))) continue
+            d[i] = min(3 + min(d[i - 1], d[i - w]), 4 + min(d[i - w - 1], d[i - w + 1]))
+        }
+        for (y in h - 2 downTo 1) for (x in w - 2 downTo 1) {
+            val i = y * w + x
+            d[i] = minOf(d[i], 3 + min(d[i + 1], d[i + w]), 4 + min(d[i + w - 1], d[i + w + 1]))
+        }
+        return d
+    }
+
+    fun appearance(i: Int, radius: Double, felt: Cloth): Pair<Double, BallKind>? {
+        val x = i % w
+        val y = i / w
+        val reach = ceil(radius * 1.55).toInt()
+        var white = 0
+        var dark = 0
+        var color = 0
+        var count = 0
+        var outer = 0
+        var cloth = 0
+        for (dy in -reach..reach) for (dx in -reach..reach) {
+            if (y + dy !in 0 until h || x + dx !in 0 until w) continue
+            val dist = (dx * dx + dy * dy) / (radius * radius)
+            if (dist > 2.35 || (dist > .76 && dist < 1.57)) continue
+            val rgb = get(i + dy * w + dx)
+            if (dist > 1.5) {
+                outer++
+                if (felt.matches(rgb)) cloth++
+            } else {
+                count++
+                when {
+                    felt.matches(rgb) -> Unit
+                    rgb.bright < 83 -> dark++
+                    rgb.chroma < rgb.bright * .22 && rgb.bright > 130 -> white++
+                    rgb.chroma >= 38 -> color++
+                }
+            }
+        }
+        if (count < 9 || outer < 5 || cloth < outer * .50) return null
+        val coverage = (color + white + dark).toDouble() / count
+        if (coverage < .62) return null
+        val kind = when {
+            white > count * .68 -> BallKind.CUE
+            dark > count * .60 && color < count * .18 -> BallKind.EIGHT
+            color > count * .17 && white > count * .23 -> BallKind.STRIPE
+            color > count * .48 -> BallKind.SOLID
+            else -> BallKind.UNKNOWN
+        }
+        return (.62 * coverage + .38 * cloth / outer) to kind
+    }
+}

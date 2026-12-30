@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="564" viewBox="0 0 1000 564" role="img" aria-labelledby="title desc">
+<title id="title">中袋石板截线的单圆弧假设</title>
+<desc id="desc">弦长120，弓高40，半径65。圆心在石板外25。台内方向朝上，内沿距石板外边50。单位毫米。</desc>
+<defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#374964"/></marker>
+  <style>
+    text{font-family:'Segoe UI','Microsoft YaHei',sans-serif;font-size:19px;fill:#172534}
+    .h{font-size:26px;font-weight:bold}.dim{marker-start:url(#arrow);marker-end:url(#arrow);stroke:#374964;stroke-width:1.6}
+    .dot{fill:#153a4d}.ext{stroke:#799199;stroke-width:1.3;stroke-dasharray:6 5}.note{font-size:16px;fill:#41586d}
+  </style>
+</defs>
+<rect width="1000" height="564" fill="#fafafa"/>
+<text x="40" y="46" class="h">中袋 · 石板切口</text><text x="957" y="44" text-anchor="end" class="note">单圆弧推导　 /　 毫米</text>
+<path d="M40 88H670V336H590 A260 260 0 0 0 110 336 H40Z" fill="#d4ebe3"/>
+<path d="M40 136H670" stroke="#4c786a" stroke-width="2" stroke-dasharray="10 6"/>
+<text x="58" y="120">台内 ↑</text><text x="653" y="121" text-anchor="end">库鼻内沿投影</text>
+<path d="M40 336H110 A260 260 0 0 1 590 336 H670" stroke="#007467" stroke-width="5" fill="none"/>
+<path d="M110 336V510M590 336V510M350 80V455M110 336H590M350 176H498M350 436H498" class="ext" fill="none"/>
+<path d="M350 436L110 336M350 436L590 336" stroke="#b4641f" stroke-width="2.6"/>
+<path d="M350 336v-12h12v12" stroke="#374964" stroke-width="1.6" fill="none"/>
+<path d="M110 493H590M424 176V336M424 336V436M310 136V176" class="dim"/>
+<g class="dot"><circle cx="110" cy="336" r="5"/><circle cx="590" cy="336" r="5"/><circle cx="350" cy="436" r="5"/><circle cx="350" cy="176" r="5"/><circle cx="350" cy="336" r="4"/></g>
+<text x="267" y="163">10</text><text x="289" y="210">弧顶</text>
+<text x="61" y="370">石板外边</text><text x="438" y="268">40</text><text x="438" y="384">25</text>
+<text x="180" y="399" transform="rotate(22.62 180 399)">R 65</text>
+<text x="350" y="467" text-anchor="middle">O 圆心</text><text x="350" y="526" text-anchor="middle">弦长 120</text>
+<g transform="translate(710 128)">
+<text y="0" class="h">截线尺寸</text>
+<text y="53">半弦 60　 弓高 40</text>
+<text y="95">60² + (R − 40)² = R²</text>
+<text y="139" style="font-weight:bold;fill:#007467">R = 65 mm</text>
+<text y="187">圆心在弦外 25 mm</text>
+<text y="240" class="note">按石板单侧外伸 50 推导，</text>
+<text y="267" class="note">弧顶在库鼻投影外 10 mm。</text>
+<text y="323" class="note">图中省略其他加工层。</text>
+<text y="350" class="note">胶边的袋肩半径需另测。</text>
+</g>
+</svg>

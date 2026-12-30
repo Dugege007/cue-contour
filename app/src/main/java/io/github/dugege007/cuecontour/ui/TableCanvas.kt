@@ -218,8 +218,12 @@ private fun DrawScope.drawTable(map: TableMap, green: Boolean) {
     drawRoundRect(Color.White.copy(.16f), rail.topLeft, rail.size, CornerRadius(r * 1.9f), style = Stroke(1f))
     val inner = map.bounds(33f)
     drawRect(soft, inner.topLeft, inner.size)
-    drawRect(Brush.radialGradient(listOf(soft, cloth), center, bed.maxDimension * .67f), bed.topLeft, bed.size)
-    drawRect(Color.Black.copy(.48f), bed.topLeft, bed.size, style = Stroke(r * .24f))
+    val surface = Brush.radialGradient(listOf(soft, cloth), center, bed.maxDimension * .67f)
+    drawRect(surface, bed.topLeft, bed.size)
+    val geometry = TableProfiles.forTable(table)?.geometry ?: return
+    for (cushion in geometry.cushions) {
+        drawLine(Color.Black.copy(.48f), map.at(cushion.a), map.at(cushion.b), r * .24f)
+    }
     val w = table.widthMm.toFloat()
     val h = table.heightMm.toFloat()
     for (side in listOf(-59f, w + 59f)) {
@@ -230,12 +234,57 @@ private fun DrawScope.drawTable(map: TableMap, green: Boolean) {
     }
     drawLine(Color.White.copy(.24f), map.at(0f, h * .75f), map.at(w, h * .75f), 1.dp.toPx())
     drawCircle(Color.White.copy(.4f), r * .18f, map.at(w / 2, h * .25f))
-    for (pocket in table.pockets.values) {
-        val p = map.at(pocket.entry)
-        val hole = pocket.openingMm.toFloat() * map.scale / 2
-        drawCircle(Color(0xFF16191A), hole * 1.19f, p)
-        drawCircle(Color(0xFF020304), hole, p)
+    for (pocket in geometry.pockets.values) drawPocket(pocket, map, surface, soft)
+}
+
+/** 库鼻沿计算弧线画到袋内。台布切线、后沿和阴影仅作示意，绝不参与碰撞。 */
+private fun DrawScope.drawPocket(pocket: PocketModel, map: TableMap, cloth: Brush, edge: Color) {
+    val corners = pocket.corner
+    val steps = 36
+    val left = List(steps + 1) { map.at(pocket.lip(-1, it.toDouble() / steps)) }
+    val right = List(steps + 1) { map.at(pocket.lip(1, it.toDouble() / steps)) }
+    val mouth = if (corners) 22 else 31
+    val lip = if (corners) 18 else 16
+    val aperture = Path().apply {
+        moveTo(left[lip].x, left[lip].y)
+        for (i in lip + 1..mouth) lineTo(left[i].x, left[i].y)
+        fun arc(to: Offset, index: Int, depth: Double) {
+            val z = pocket.local(pocket.lip(1, index.toDouble() / steps)).y
+            val control = map.at(pocket.world(0.0, 2 * depth - z))
+            quadraticTo(control.x, control.y, to.x, to.y)
+        }
+        arc(right[mouth], mouth, if (corners) 64.0 else 74.0)
+        for (i in mouth - 1 downTo lip) lineTo(right[i].x, right[i].y)
+        arc(left[lip], lip, if (corners) -19.0 else 10.0)
+        close()
     }
+    // 从直库切点之间补齐台布，肩部仅向栏杆一侧加厚。
+    val bed = Path().apply {
+        moveTo(left[0].x, left[0].y)
+        for (i in 1..mouth) lineTo(left[i].x, left[i].y)
+        for (i in mouth downTo 0) lineTo(right[i].x, right[i].y)
+        close()
+    }
+    drawPath(bed, cloth)
+    val shoulders = listOf(left, right).map { points ->
+        Path().apply {
+            moveTo(points.first().x, points.first().y)
+            for (i in 1..mouth) lineTo(points[i].x, points[i].y)
+        }
+    }
+    shoulders.forEachIndexed { index, shoulder ->
+        val band = Path().apply {
+            addPath(shoulder)
+            for (i in mouth downTo 0) {
+                val p = map.at(pocket.lip(if (index == 0) -1 else 1, i.toDouble() / steps, 28.0))
+                lineTo(p.x, p.y)
+            }
+            close()
+        }
+        drawPath(band, edge)
+    }
+    drawPath(aperture, Color(0xFF08090A))
+    for (shoulder in shoulders) drawPath(shoulder, Color.Black.copy(.48f), style = Stroke(map.radius * .24f))
 }
 
 internal fun DrawScope.drawBall(kind: BallKind, pos: Offset, r: Float, id: String = "") {

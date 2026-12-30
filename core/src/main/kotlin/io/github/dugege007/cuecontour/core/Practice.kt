@@ -5,18 +5,7 @@ import kotlin.math.hypot
 /** 九尺研究样本。内沿和球径有公开依据，净宽为合成假设。 */
 object Practice {
     const val VERSION = 1
-    val table = TableSpec(
-        1260.0, 2540.0, 57.15,
-        mapOf(
-            PocketId.TOP_LEFT to Pocket(TablePoint(0.0, 0.0), 84.0),
-            PocketId.TOP_RIGHT to Pocket(TablePoint(1260.0, 0.0), 84.0),
-            PocketId.MIDDLE_LEFT to Pocket(TablePoint(0.0, 1270.0), 86.0),
-            PocketId.MIDDLE_RIGHT to Pocket(TablePoint(1260.0, 1270.0), 86.0),
-            PocketId.BOTTOM_LEFT to Pocket(TablePoint(0.0, 2540.0), 84.0),
-            PocketId.BOTTOM_RIGHT to Pocket(TablePoint(1260.0, 2540.0), 84.0),
-        ),
-        revision = "study-1260-v1",
-    )
+    val table get() = TableProfiles.STUDY.table
 
     /** 版本 1 固定使用 32 位 LCG，取高 24 位。输入相同则跨平台可复现至 0.1 mm。 */
     fun generate(

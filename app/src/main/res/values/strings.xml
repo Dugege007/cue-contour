@@ -15,5 +15,5 @@
     <string name="skin_felt">台呢绿</string>
     <string name="appearance_hint">切换后立即生效，选择保存在本机。</string>
     <string name="table_settings">球桌配置</string>
-    <string name="settings_description">尚未实现。后续可设置台面尺寸、袋口几何与球径。</string>
+    <string name="settings_description">默认桌型只对新球局生效。球径均为 57.15 mm。袋肩弧线和落袋位置未经实桌标定，球路仅供合成练习参考。</string>
 </resources>

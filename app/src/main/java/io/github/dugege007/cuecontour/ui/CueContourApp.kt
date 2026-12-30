@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.dugege007.cuecontour.R
+import io.github.dugege007.cuecontour.core.TableProfiles
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
@@ -37,10 +38,17 @@ private const val SCAN = "scan"
 private const val HISTORY = "history"
 
 @Composable
-internal fun CueContourApp(skin: Skin, onSkinChange: (Skin) -> Unit) {
+internal fun CueContourApp(
+    skin: Skin,
+    profile: TableProfiles,
+    onSkinChange: (Skin) -> Unit,
+    onProfileChange: (TableProfiles) -> Unit,
+) {
     val controller = rememberNavController()
     val currentSkin by rememberUpdatedState(skin)
     val changeSkin by rememberUpdatedState(onSkinChange)
+    val currentProfile by rememberUpdatedState(profile)
+    val changeProfile by rememberUpdatedState(onProfileChange)
     val home = { controller.popBackStack("home", inclusive = false); Unit }
     Box(
         Modifier.fillMaxSize()
@@ -52,8 +60,8 @@ internal fun CueContourApp(skin: Skin, onSkinChange: (Skin) -> Unit) {
             composable("home") {
                 Home(currentSkin) { route -> controller.navigate(route) { launchSingleTop = true } }
             }
-            composable(SETTINGS) { SettingsScreen(currentSkin, changeSkin, home) }
-            composable(PRACTICE) { PracticeScreen(home) }
+            composable(SETTINGS) { SettingsScreen(currentSkin, changeSkin, currentProfile, changeProfile, home) }
+            composable(PRACTICE) { PracticeScreen(currentProfile, home) }
             composable(SCAN) { FeatureInfo(R.string.scan, R.string.scan_description, home) }
             composable(HISTORY) { FeatureInfo(R.string.history, R.string.history_description, home) }
         }

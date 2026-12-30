@@ -1,5 +1,6 @@
 package io.github.dugege007.cuecontour
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -48,6 +49,37 @@ class NavigationTest {
         compose.onNodeWithText(green).assertIsNotSelected()
         compose.onNodeWithText(back).performScrollTo().performClick()
         compose.onNodeWithText(home).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun tableSelectionIsExclusiveAndPinchCanReset() {
+        fun settings() = compose.onNodeWithContentDescription("设置").performScrollTo().performClick()
+        fun click(text: String) = compose.onNodeWithText(text).performScrollTo().performClick()
+        settings()
+        val original = if (compose.onAllNodes(isSelected() and hasText("九尺 · 1260"))
+                .fetchSemanticsNodes().isEmpty()) "华彩 · 1270" else "九尺 · 1260"
+        try {
+            click("华彩 · 1270")
+            compose.activityRule.scenario.recreate()
+            compose.onNodeWithText("华彩 · 1270").assertIsSelected()
+            click("返回首页")
+            click("随机练习")
+            compose.onNodeWithText("1270 mm", substring = true).assertIsDisplayed()
+            compose.onNodeWithTag("table").performTouchInput {
+                down(0, center - Offset(18f, 0f))
+                down(1, center + Offset(18f, 0f))
+                moveTo(0, center - Offset(72f, 0f))
+                moveTo(1, center + Offset(72f, 0f))
+                up(1)
+                up(0)
+            }
+            compose.onNodeWithText("全桌").performClick()
+            compose.onNodeWithText("全桌").assertDoesNotExist()
+        } finally {
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            settings()
+            click(original)
+        }
     }
 
     private fun detail() = compose.onNodeWithTag("detail").fetchSemanticsNode()

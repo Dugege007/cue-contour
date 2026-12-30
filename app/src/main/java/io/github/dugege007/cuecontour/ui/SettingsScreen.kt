@@ -26,9 +26,15 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.dugege007.cuecontour.R
+import io.github.dugege007.cuecontour.core.PocketId
+import io.github.dugege007.cuecontour.core.TableProfiles
 
 @Composable
-internal fun SettingsScreen(skin: Skin, select: (Skin) -> Unit, back: () -> Unit) {
+internal fun SettingsScreen(
+    skin: Skin, select: (Skin) -> Unit,
+    profile: TableProfiles, selectTable: (TableProfiles) -> Unit,
+    back: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -95,10 +101,44 @@ internal fun SettingsScreen(skin: Skin, select: (Skin) -> Unit, back: () -> Unit
             style = MaterialTheme.typography.titleMedium,
             color = colors.onSurface,
         )
+        TableSelector(profile, selectTable)
         Text(
             stringResource(R.string.settings_description),
             style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant,
         )
+    }
+}
+
+@Composable
+internal fun TableSelector(current: TableProfiles, select: (TableProfiles) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (profile in TableProfiles.entries) {
+            val selected = current == profile
+            val spec = profile.table
+            val corner = spec.pockets.getValue(PocketId.TOP_LEFT).openingMm.toInt()
+            val middle = spec.pockets.getValue(PocketId.MIDDLE_LEFT).openingMm.toInt()
+            Surface(
+                color = colors.surface, shape = MaterialTheme.shapes.large,
+                border = if (selected) BorderStroke(1.dp, colors.primary) else null,
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = { select(profile) })
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(profile.title, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "${spec.heightMm.toInt()} × ${spec.widthMm.toInt()} mm，角袋 $corner / 中袋 $middle",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Text(profile.source, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
+                    RadioButton(selected, null)
+                }
+            }
+        }
     }
 }

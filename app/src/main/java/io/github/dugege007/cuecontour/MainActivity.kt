@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
+import io.github.dugege007.cuecontour.core.TableProfiles
 import io.github.dugege007.cuecontour.ui.CueContourApp
 import io.github.dugege007.cuecontour.ui.CueContourTheme
 import io.github.dugege007.cuecontour.ui.Skin
@@ -27,11 +28,21 @@ class MainActivity : ComponentActivity() {
             var skin by remember {
                 mutableStateOf(Skin.fromId(preferences.getString("skin", null)))
             }
+            var profile by remember {
+                mutableStateOf(TableProfiles.find(preferences.getString("table", null)) ?: TableProfiles.STUDY)
+            }
             CueContourTheme(skin) {
-                CueContourApp(skin) { next ->
-                    skin = next
-                    preferences.edit { putString("skin", next.id) }
-                }
+                CueContourApp(
+                    skin, profile,
+                    onSkinChange = { next ->
+                        skin = next
+                        preferences.edit { putString("skin", next.id) }
+                    },
+                    onProfileChange = { next ->
+                        profile = next
+                        preferences.edit { putString("table", next.table.revision) }
+                    },
+                )
             }
         }
     }

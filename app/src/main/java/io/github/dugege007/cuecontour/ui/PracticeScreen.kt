@@ -28,14 +28,14 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 
 @Composable
-internal fun PracticeScreen(back: () -> Unit) {
+internal fun PracticeScreen(profile: TableProfiles, back: () -> Unit) {
     var session by rememberSaveable(stateSaver = TrainingSession.saver) {
-        mutableStateOf(TrainingSession.random(Random.nextInt(100000, 1000000)).getOrThrow())
+        mutableStateOf(TrainingSession.random(Random.nextInt(100000, 1000000), profile.table).getOrThrow())
     }
     var problem by rememberSaveable { mutableStateOf<String?>(null) }
     TrainingBoard(
         session, { session = it; problem = null }, back, problem,
-        title = stringResource(R.string.practice), detail = "合成球局 · #${session.seed}",
+        title = stringResource(R.string.practice), detail = "合成 · ${session.draft.table.widthMm.toInt()} mm · #${session.seed}",
         actions = {
             TextButton(onClick = {
                 val seed = (requireNotNull(session.seed) - 100000 + Random.nextInt(1, 900000)) % 900000 + 100000

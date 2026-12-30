@@ -37,8 +37,7 @@ internal data class TrainingSession(
             },
             restore = { data ->
                 val json = JSONObject(data)
-                val table = Practice.table
-                require(json.getString("table") == table.revision)
+                val table = requireNotNull(TableProfiles.find(json.getString("table"))).table
                 val previous = json.getJSONArray("undo")
                 TrainingSession(
                     LayoutDraft(table, json.getJSONArray("balls").readBalls(),

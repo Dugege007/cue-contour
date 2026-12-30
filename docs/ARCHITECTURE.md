@@ -24,6 +24,7 @@
 | [app](../app/src/main/) | `MainActivity` → `CueContourTheme` → `CueContourApp`。`TrainingSession` 保存本局快照、球组与确认状态，旋转不重新采样。`TableMap` 在旋转、平移、缩放后对触控使用同一个反变换 |
 | [Practice.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/Practice.kt) | 版本化合成采样，每球最多尝试 128 次。`LayoutDraft` 保留最多 20 次操作，重叠、越界、未知、球数异常不能创建 `ConfirmedLayout`。保存实际坐标，种子只描述合成来源 |
 | [Table.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/Table.kt) | `TableSpec` 配置台面、球径和六个袋口的内沿参考点及开口宽度。`Ball.id` 是局内关联标识，球号非必需。`BallGroup` 与球类别分开 |
+| [TableProfiles.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/TableProfiles.kt) | 训练模板按修订和尺寸匹配。`TableGeometry` 生成六条直库与双侧相切弧。渲染读取无偏置弧，球路读取一次偏置后的球心通道。见[数据及限制](TABLE_GEOMETRY.md) |
 | [Vision.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/Vision.kt) | `FrameDetector.detect` 将单帧转成像素观测。`LayoutEstimator.estimate` 接收同一球局的观测与球桌配置，输出毫米候选、覆盖率、置信度和补扫需求 |
 | [ShotPlanner.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/ShotPlanner.kt) | `ShotPlanner.recommend` 只接收 `ConfirmedLayout` 和本方球组。输出按分数降序排列的 `ShotPlan`，无解为空列表。接口尚无算法实现 |
 

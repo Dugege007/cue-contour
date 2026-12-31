@@ -5,6 +5,7 @@ import io.github.dugege007.cuecontour.core.*
 /** 用户逐张选择照片或逐次定格同一静止局面。仅保留数值观测，比较结果没有写回球局的接口。 */
 internal class PhotoReview private constructor(
     private val views: List<ScanView>, val report: FusionReport, val origin: Origin, val manualSupplements: Int = 0,
+    val lastSelection: CaptureRequest.Selection? = null,
 ) {
     val count get() = views.size
     val canAdd get() = count < 8
@@ -38,7 +39,8 @@ internal class PhotoReview private constructor(
         for (v in views) check(fusion.offer(v) in accepted)
         return when (fusion.offer(next)) {
             ViewDecision.ACCEPTED, ViewDecision.REVERSED -> Change(
-                PhotoReview(views + next, fusion.report(),origin,manualSupplements + if (points == null) 0 else 1), null)
+                PhotoReview(views + next, fusion.report(), origin,
+                    manualSupplements + if (points == null) 0 else 1, frame.selection), null)
             ViewDecision.REPEATED -> Change(this, "角度太接近，请换到球桌另一侧补拍。")
             ViewDecision.SYMMETRIC -> Change(this, "两端方向难以区分，请从侧面拍到母球和黑八。")
             ViewDecision.MOVED -> Change(null, "球位可能已变，已停止多图对照。当前草稿保留，请重新核对。")

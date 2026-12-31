@@ -13,10 +13,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.dugege007.cuecontour.capture.PhotoReview
 import io.github.dugege007.cuecontour.capture.Origin
+import io.github.dugege007.cuecontour.capture.CaptureRequest
 
 @Composable
 internal fun PhotoReviewPanel(
-    review: PhotoReview, preview: Boolean, toggle: () -> Unit, request: (manual: Boolean) -> Unit,
+    review: PhotoReview, preview: Boolean, toggle: () -> Unit, request: (manual: Boolean, choose: Boolean) -> Unit,
     recording: RecordControls? = null,
 ) {
     var explain by remember { mutableStateOf(false) }
@@ -32,6 +33,11 @@ internal fun PhotoReviewPanel(
     if (preview || review.count > 1 || report.zoneViews.containsValue(0)) PhotoCoverage(report)
     if (review.manualSupplements > 0) {
         Text("共 ${review.count} 张 · ${review.manualSupplements} 张补图经手动标定",
+            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+    }
+    review.lastSelection?.let {
+        val detail = if (it.eligible == 1) "仅 1 帧可用" else "从 ${it.eligible} 帧中选 1 张"
+        Text("上次补拍共 ${it.examined} 帧 · $detail", Modifier.testTag("lastFrameChoice"),
             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -53,6 +59,7 @@ internal fun PhotoReviewPanel(
     }
     if (explain) {
         var manual by remember { mutableStateOf(false) }
+        var choose by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { explain = false },
             title = {
@@ -75,9 +82,19 @@ internal fun PhotoReviewPanel(
                             contentDescription = "先核对补图四角"
                         })
                     }
+                    if (shooting) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("连拍选清晰帧", Modifier.weight(1f))
+                            Switch(choose, { choose = it }, Modifier.testTag("chooseFrame").semantics {
+                                contentDescription = "连拍选清晰帧"
+                            })
+                        }
+                        if (choose) Text("按下快门后请握稳。最多比较 ${CaptureRequest.LIMIT} 帧，只用 1 张。",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             },
-            confirmButton = { TextButton({ explain = false; request(manual) }) {
+            confirmButton = { TextButton({ explain = false; request(manual, choose) }) {
                 Text(if (shooting) "开始补拍" else "选择对照图")
             } },
             dismissButton = { TextButton({ explain = false }) { Text("取消") } },

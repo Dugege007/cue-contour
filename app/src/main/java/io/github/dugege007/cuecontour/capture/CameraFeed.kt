@@ -18,8 +18,8 @@ import androidx.compose.runtime.*
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
+import io.github.dugege007.cuecontour.core.FrameClarity
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicLong
 
 /** 一个取景页只持有自己的 CameraX 用例。逐帧只统计时间，不保留预览缓冲。 */
 internal class CameraFeed(context: Context) {
@@ -32,8 +32,7 @@ internal class CameraFeed(context: Context) {
     private var observed: Camera? = null
     private var preview: Preview? = null
     private var analysis: ImageAnalysis? = null
-    private var closed = false
-    private val request = AtomicLong(0)
+    @Volatile private var closed = false
     private var rotation = Surface.ROTATION_0
     private var previousTime = 0L
     private var frames = 0
@@ -65,15 +64,11 @@ internal class CameraFeed(context: Context) {
         // 录像方向由片段开始时固定，转屏时不重新绑定。
     }
 
-    fun freeze(token: Long) {
-        require(token > 0)
-        request.set(token)
-    }
-
     fun bind(
         owner: LifecycleOwner,
         view: PreviewView,
-        complete: (Long, FrozenFrame?) -> Unit,
+        request: () -> CaptureRequest?,
+        complete: (Long, FrozenFrame?, FrameClarity?) -> Unit,
     ) {
         future.addListener({
             if (closed) return@addListener
@@ -99,7 +94,8 @@ internal class CameraFeed(context: Context) {
                 analysis = still
                 live.setSurfaceProvider(view.surfaceProvider)
                 still.setAnalyzer(analyzer) { image ->
-                    try {
+                    val (shot, frozen) = try {
+                        if (closed) return@setAnalyzer
                         val now = image.imageInfo.timestamp
                         if (previousTime == 0L || now <= previousTime || now - previousTime > 3_000_000_000L) {
                             previousTime = now
@@ -111,14 +107,16 @@ internal class CameraFeed(context: Context) {
                             previousTime = now
                             frames = 0
                         } else frames++
-                        val ticket = request.getAndSet(0)
-                        if (ticket > 0) {
-                            val frozen = runCatching { FrozenFrame.capture(image) }.getOrNull()
-                            main.execute { if (!closed) complete(ticket, frozen) }
-                        }
+                        val next = request() ?: return@setAnalyzer
+                        next to runCatching { FrozenFrame.capture(image) }.getOrNull()
                     } finally {
                         image.close()
                     }
+                    // 相机缓冲先归还，随后才衡量本次拍摄的副本，不占用主线程。
+                    val clarity = if (!closed && shot.choose && frozen != null) {
+                        runCatching { FrameClarity.measure(frozen.photo()) }.getOrNull()
+                    } else null
+                    main.execute { if (!closed) complete(shot.ticket, frozen, clarity) }
                 }
                 val camera = try {
                     val quality = QualitySelector.fromOrderedList(
@@ -142,7 +140,6 @@ internal class CameraFeed(context: Context) {
 
     fun close() {
         closed = true
-        request.set(0)
         analysis?.clearAnalyzer()
         observed?.cameraInfo?.cameraState?.removeObserver(cameraState)
         val cases = listOfNotNull(preview, analysis, video)

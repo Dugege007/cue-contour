@@ -44,11 +44,13 @@ internal class ScanState : ViewModel() {
     )
     var supplement by mutableStateOf<Supplement?>(null)
         private set
-    private class Addition(val original: TrainingSession, val review: PhotoReview, val manual: Boolean)
+    private class Addition(
+        val original: TrainingSession, val review: PhotoReview, val manual: Boolean, val choose: Boolean,
+    )
     private var addition by mutableStateOf<Addition?>(null)
     val supplementLive get() = addition?.original?.origin == Origin.STILL
-    private class Exposure(val stream: PreviewStream?)
-    private var exposure: Exposure? = null
+    val choosingFrame get() = addition?.choose == true
+    @Volatile private var exposure: CaptureRequest? = null
     var camera by mutableStateOf<CameraCalibration?>(null)
         private set
     var session by mutableStateOf<TrainingSession?>(null)
@@ -123,6 +125,7 @@ internal class ScanState : ViewModel() {
         job = null
         status = null
         addition = null
+        exposure?.cancel()
         exposure = null
         supplement = null
     }
@@ -210,16 +213,33 @@ internal class ScanState : ViewModel() {
         return freeze(source)
     }
 
+    /** 只有绑定的分析器能取走当前请求。撤销后不再复制后续帧。 */
+    fun takeRequest(source: PreviewStream): CaptureRequest? =
+        exposure?.takeIf { it.stream === source && it.claim() }
+
     private fun freeze(source: PreviewStream?): Long {
         val ticket = serial
-        exposure = Exposure(source)
+        val request = CaptureRequest(source, ticket, choosingFrame)
+        exposure = request
         problem = null
-        status = if (supplementLive) "正在补拍" else "正在定格"
+        status = when {
+            request.choose -> "正在择帧，请保持稳定"
+            supplementLive -> "正在补拍"
+            else -> "正在定格"
+        }
         job = viewModelScope.launch {
-            delay(5000)
-            if (serial == ticket) {
-                cancelFrame("相机没有返回可用画面，请重试")
+            if (request.choose) {
+                delay(CaptureRequest.WINDOW_MS)
+                if (request !== exposure) return@launch
+                if (request.endWindow()) {
+                    finishSelection(request)
+                    return@launch
+                }
+                delay(5000 - CaptureRequest.WINDOW_MS)
+            } else {
+                delay(5000)
             }
+            if (request === exposure) cancelFrame("相机没有返回可用画面，请重试")
         }
         return ticket
     }
@@ -229,17 +249,30 @@ internal class ScanState : ViewModel() {
         problem = message
     }
 
-    fun accept(ticket: Long, image: FrozenFrame?, profile: TableProfiles, source: PreviewStream? = null) {
+    fun accept(
+        ticket: Long, image: FrozenFrame?, profile: TableProfiles, source: PreviewStream? = null,
+        clarity: FrameClarity? = null,
+    ) {
         val pending = exposure ?: return
         if (ticket != serial || pending.stream !== source) return
-        exposure = null
-        val current = addition
         when {
+            pending.choose -> if (pending.offer(image, clarity)) finishSelection(pending)
             image == null || image.origin != Origin.STILL -> cancelFrame("未能读取图像，请重新拍摄")
-            current == null -> load(profile) { image }
-            !supplementLive || session !== current.original || review !== current.review -> cancel()
-            else -> comparePhoto(current.original,current.review,current.manual,null) { image }
+            addition == null -> load(profile) { image }
+            else -> addStill(image)
         }
+    }
+
+    private fun finishSelection(pending: CaptureRequest) {
+        if (exposure !== pending) return
+        val chosen = pending.result()
+        if (chosen == null) cancelFrame(pending.reason()) else addStill(chosen)
+    }
+
+    private fun addStill(image: FrozenFrame) {
+        val current = addition
+        if (current == null || !supplementLive || session !== current.original || review !== current.review) cancel()
+        else comparePhoto(current.original, current.review, current.manual, null) { image }
     }
 
     fun load(profile: TableProfiles, read: () -> FrozenFrame) {
@@ -272,16 +305,17 @@ internal class ScanState : ViewModel() {
 
     fun requestComparison(manual: Boolean = false) = requestAddition(Origin.IMPORT,manual)
 
-    fun beginSupplementCapture(manual: Boolean) = requestAddition(Origin.STILL,manual) != null
+    fun beginSupplementCapture(manual: Boolean, choose: Boolean = false) =
+        requestAddition(Origin.STILL, manual, choose) != null
 
-    private fun requestAddition(origin: Origin, manual: Boolean): Long? {
+    private fun requestAddition(origin: Origin, manual: Boolean, choose: Boolean = false): Long? {
         val active = session ?: return null
         val prior = review ?: return null
         if (active.confirmed || active.origin != origin || prior.origin != origin || frame?.origin != origin ||
             !prior.canAdd || status != null || supplement != null || supplementLive) return null
         cancel()
         problem = null
-        addition = Addition(active,prior,manual)
+        addition = Addition(active, prior, manual, choose)
         return serial
     }
 

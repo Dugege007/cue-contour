@@ -174,7 +174,9 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                     rotate()
                     if (!bound) {
                         bound = true
-                        feed.bind(owner, preview) { ticket, frozen -> scan.accept(ticket, frozen, latest,feed.stream) }
+                        feed.bind(owner, preview, { scan.takeRequest(feed.stream) }) { ticket, frozen, clarity ->
+                            scan.accept(ticket, frozen, latest, feed.stream, clarity)
+                        }
                     }
                 }
                 // 横屏启动或配置重建时 AndroidView 可能还没有 Display。不能假定此时是竖屏。
@@ -239,9 +241,9 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                             afterConfirm = { RememberTable(scan, record.active) },
                             review = scan.review,
                             reviewRecording = record.takeIf { busyRecording },
-                            addPhoto = add@{ manual ->
+                            addPhoto = add@{ manual, choose ->
                                 if (session.origin == Origin.STILL) {
-                                    scan.beginSupplementCapture(manual)
+                                    scan.beginSupplementCapture(manual, choose)
                                     return@add
                                 }
                                 comparisonTicket = scan.requestComparison(manual)
@@ -468,6 +470,7 @@ private fun LiveScan(
         ) {
             val label = when {
                 !ready -> "正在等待相机画面"
+                scan.choosingFrame -> "拍全四角，连拍时保持手机稳定"
                 adding -> "保持球位不变，换个角度拍全四角"
                 scan.rebuilding -> "原档已保留，请拍全最近桌的四角"
                 scan.reference != null -> "手选 · ${scan.reference?.current?.name}，请重新核对四角"
@@ -485,13 +488,19 @@ private fun LiveScan(
                     contentPadding = PaddingValues(horizontal = 6.dp)) { Text(if (adding) "取消补拍" else "选择照片") }
                 Button(
                     onClick = {
-                        if (adding) scan.askForSupplement(feed.stream)?.let(feed::freeze)
-                        else if (scan.frame == null) feed.freeze(scan.askForFrame(feed.stream))
+                        if (adding) scan.askForSupplement(feed.stream)
+                        else if (scan.frame == null) scan.askForFrame(feed.stream)
                     },
                     modifier = Modifier.heightIn(min = 54.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp),
                     enabled = ready && scan.status == null,
-                ) { Text(if (adding) "定格补拍" else "定格识别", fontWeight = FontWeight.SemiBold) }
+                ) {
+                    Text(when {
+                        scan.choosingFrame -> "连拍择一"
+                        adding -> "定格补拍"
+                        else -> "定格识别"
+                    }, fontWeight = FontWeight.SemiBold)
+                }
                 RecordButton(record)
             }
         }

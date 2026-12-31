@@ -152,6 +152,82 @@ class PhotoReviewTest {
     }
 
     @Test
+    fun batchOptInFeedsOneObservationAndPreservesTheOriginalEvenWhenTheUserRetries() {
+        start(still = true)
+        val initial = scan.frame
+        val session = scan.session
+        val round = scan.round
+        val stream = PreviewStream()
+        val frames = (2L..4L).map { time ->
+            val other = render(time, 34.0).asStill()
+            other to FrameClarity.measure(other.photo())
+        }
+        assertTrue(frames.all { it.second is FrameClarity.Measured })
+        click("换角度补拍")
+        ui.onNodeWithTag("chooseFrame").performScrollTo().assertIsOff().performClick().assertIsOn()
+        ui.onNodeWithText("开始补拍").performClick()
+        ui.runOnIdle {
+            assertTrue(scan.choosingFrame)
+            val ticket = requireNotNull(scan.askForSupplement(stream))
+            for ((frame, grade) in frames) {
+                assertNull(scan.takeRequest(PreviewStream()))
+                val request = requireNotNull(scan.takeRequest(stream))
+                assertEquals(ticket,request.ticket)
+                assertNull(scan.takeRequest(stream))
+                scan.accept(ticket,frame,profile,stream,grade)
+            }
+            assertNull(scan.takeRequest(stream))
+        }
+        ui.waitUntil(15_000) { scan.status == null }
+        assertNull(scan.problem)
+        assertEquals(2,scan.review?.count)
+        assertSame(initial,scan.frame)
+        assertSame(session,scan.session)
+        assertSame(round,scan.round)
+        ui.onNodeWithTag("lastFrameChoice").assertTextContains("从 3 帧中选 1 张",substring = true)
+        click("再补拍")
+        ui.onNodeWithTag("chooseFrame").performScrollTo().assertIsOff()
+        ui.onNodeWithText("取消").performClick()
+        val known = scan.review
+        ui.runOnIdle {
+            assertTrue(scan.beginSupplementCapture(manual = false, choose = true))
+            val late = requireNotNull(scan.askForSupplement(stream))
+            assertNotNull(scan.takeRequest(stream))
+            scan.pause()
+            assertNull(scan.takeRequest(stream))
+            scan.accept(late,frames[0].first,profile,stream,frames[0].second)
+            assertSame(known,scan.review)
+            assertFalse(scan.supplementLive)
+            assertNull(scan.status)
+        }
+    }
+
+    @Test
+    fun slowCameraFinishesWithOneUsableFrameAndManualCornersRemainIndependent() {
+        start(still = true)
+        val first = scan.frame
+        val stream = PreviewStream()
+        val other = render(2,34.0).asStill()
+        val grade = FrameClarity.measure(other.photo())
+        ui.runOnIdle {
+            assertTrue(scan.beginSupplementCapture(manual = true, choose = true))
+            val ticket = requireNotNull(scan.askForSupplement(stream))
+            assertNotNull(scan.takeRequest(stream))
+            scan.accept(ticket,other,profile,stream,grade)
+        }
+        ui.waitUntil(15_000) { scan.status == null }
+        ui.onNodeWithText("补图标定").assertExists()
+        assertSame(first,scan.frame)
+        assertEquals(1,scan.review?.count)
+        assertNull(scan.takeRequest(stream))
+        click("加入对照")
+        ui.waitUntil(15_000) { scan.status == null }
+        assertEquals(1,scan.review?.manualSupplements)
+        assertEquals(2,scan.review?.count)
+        ui.onNodeWithTag("lastFrameChoice").assertTextContains("仅 1 帧可用",substring = true)
+    }
+
+    @Test
     fun cameraAddsOneViewFromTheCurrentStreamAndRetainsTheOriginalAndUndo() {
         start(still = true)
         ui.runOnIdle {
@@ -344,6 +420,7 @@ class PhotoReviewTest {
         start()
         click("补一张照片")
         ui.onNodeWithText("选择同一局的照片").assertExists()
+        ui.onNodeWithTag("chooseFrame").assertDoesNotExist()
         ui.onNodeWithText("取消").performClick()
         ui.runOnIdle {
             val session = requireNotNull(scan.session)

@@ -16,7 +16,10 @@ internal enum class Origin(val label: String) {
     PRACTICE("合成练习"), STILL("相机定格"), IMPORT("导入照片"),
 }
 
-internal class FrozenFrame(val bitmap: Bitmap, val info: FrameInfo, val origin: Origin) {
+internal class FrozenFrame(
+    val bitmap: Bitmap, val info: FrameInfo, val origin: Origin,
+    val crop: FrameCrop? = null, val selection: CaptureRequest.Selection? = null,
+) {
     init {
         require(info.widthPx == bitmap.width && info.heightPx == bitmap.height)
         require(origin != Origin.PRACTICE)
@@ -37,7 +40,7 @@ internal class FrozenFrame(val bitmap: Bitmap, val info: FrameInfo, val origin: 
             val matrix = Matrix().apply { setRotate(crop.clockwise.toFloat()) }
             val bitmap = Bitmap.createBitmap(raw, crop.left, crop.top, crop.width, crop.height, matrix, true)
             val info = FrameInfo(image.imageInfo.timestamp, crop.uprightWidth, crop.uprightHeight)
-            return FrozenFrame(bitmap, info, Origin.STILL)
+            return FrozenFrame(bitmap, info, Origin.STILL, crop)
         }
 
         /** 只读取用户单独选中的图片。不保留 URI、文件名、定位或 EXIF。 */

@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
@@ -19,6 +20,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dugege007.cuecontour.capture.*
 import io.github.dugege007.cuecontour.core.*
 import io.github.dugege007.cuecontour.ui.CameraPreviewSurface
+import io.github.dugege007.cuecontour.ui.PhotoReviewPanel
 import io.github.dugege007.cuecontour.ui.ScanScreen
 import io.github.dugege007.cuecontour.ui.previewTimedOut
 import org.junit.Assert.*
@@ -91,8 +93,9 @@ class PhotoReviewTest {
         }
         ui.waitUntil(12000) { scan.status == null }
         assertEquals(4, scan.points.size)
-        ui.runOnIdle { scan.locate(profile) }
-        ui.waitUntil(12000) { scan.status == null }
+        ui.onNodeWithText("核对四角与球位").assertExists()
+        ui.onNodeWithText("金线为短边", substring = true).assertExists()
+        assertFalse(requireNotNull(scan.session).confirmed)
         assertEquals(4, scan.session?.initialCandidates)
         assertEquals(1, scan.review?.count)
     }
@@ -152,7 +155,7 @@ class PhotoReviewTest {
     }
 
     @Test
-    fun batchOptInFeedsOneObservationAndPreservesTheOriginalEvenWhenTheUserRetries() {
+    fun oneTapBurstFeedsOneObservationAndPreservesTheOriginalEvenWhenTheUserRetries() {
         start(still = true)
         val initial = scan.frame
         val session = scan.session
@@ -164,8 +167,8 @@ class PhotoReviewTest {
         }
         assertTrue(frames.all { it.second is FrameClarity.Measured })
         click("换角度补拍")
-        ui.onNodeWithTag("chooseFrame").performScrollTo().assertIsOff().performClick().assertIsOn()
-        ui.onNodeWithText("开始补拍").performClick()
+        ui.onNodeWithText("开始补拍").assertDoesNotExist()
+        ui.onNodeWithText("补拍同一局").assertExists()
         ui.runOnIdle {
             assertTrue(scan.choosingFrame)
             val ticket = requireNotNull(scan.askForSupplement(stream))
@@ -186,7 +189,13 @@ class PhotoReviewTest {
         assertSame(round,scan.round)
         ui.onNodeWithTag("lastFrameChoice").assertTextContains("从 3 帧中选 1 张",substring = true)
         click("再补拍")
-        ui.onNodeWithTag("chooseFrame").performScrollTo().assertIsOff()
+        assertTrue(scan.choosingFrame)
+        ui.onNodeWithText("取消补拍").performClick()
+        click("补拍选项")
+        ui.onNodeWithTag("chooseFrame").performScrollTo().assertIsOn().performClick().assertIsOff()
+        ui.onNodeWithText("取消").performClick()
+        click("补拍选项")
+        ui.onNodeWithTag("chooseFrame").performScrollTo().assertIsOn()
         ui.onNodeWithText("取消").performClick()
         val known = scan.review
         ui.runOnIdle {
@@ -250,14 +259,15 @@ class PhotoReviewTest {
         val phase = ClipRecorder.phase
         ui.onNodeWithText("补一张照片").assertDoesNotExist()
         click("换角度补拍")
-        ui.onNodeWithText("开始补拍").performClick()
         ui.onNodeWithText("补拍同一局").assertExists()
         ui.onNodeWithText("选择照片").assertDoesNotExist()
         ui.onNodeWithText("取消补拍").performClick()
         assertSame(session,scan.session)
         assertFalse(scan.supplementLive)
-        click("换角度补拍")
+        click("补拍选项")
+        ui.onNodeWithTag("chooseFrame").performScrollTo().assertIsOn().performClick().assertIsOff()
         ui.onNodeWithText("开始补拍").performClick()
+        assertFalse(scan.choosingFrame)
         val shot = render(2,34.0).asStill()
         ui.runOnIdle {
             val stream = PreviewStream()
@@ -376,9 +386,31 @@ class PhotoReviewTest {
     }
 
     @Test
+    fun oneTapImportAndOptionalCornerReviewRequestOnePhotoWithoutBurst() {
+        val frame = render(1, .0)
+        ui.runOnIdle { scan.load(profile) { frame } }
+        ui.waitUntil(12000) { scan.status == null }
+        val first = requireNotNull(scan.review)
+        val actions = mutableListOf<Pair<Boolean, Boolean>>()
+        ui.setContent {
+            Column {
+                PhotoReviewPanel(first, false, {}, { manual, choose -> actions.add(manual to choose) })
+            }
+        }
+        ui.onNodeWithText("补一张照片").performClick()
+        ui.onNodeWithText("选择同一局的照片").assertDoesNotExist()
+        assertEquals(listOf(false to false), actions)
+        ui.onNodeWithText("补图选项").performClick()
+        ui.onNodeWithTag("chooseFrame").assertDoesNotExist()
+        ui.onNodeWithTag("manualSupplement").performScrollTo().performClick()
+        ui.onNodeWithText("选择对照图").performClick()
+        assertEquals(listOf(false to false, true to false), actions)
+    }
+
+    @Test
     fun manualReviewCanRetryOrCancelButCannotTakeANeighbourOrOverwriteAnotherRound() {
         start()
-        click("补一张照片")
+        click("补图选项")
         ui.onNodeWithTag("manualSupplement").assertIsOff().performClick().assertIsOn()
         ui.onNodeWithText("取消").performClick()
         val prior = scan.review
@@ -424,7 +456,7 @@ class PhotoReviewTest {
     @Test
     fun supplementalPictureIsReadOnlyAndLeavesTheEditedDraftAndUndoHistoryIntact() {
         start()
-        click("补一张照片")
+        click("补图选项")
         ui.onNodeWithText("选择同一局的照片").assertExists()
         ui.onNodeWithTag("chooseFrame").assertDoesNotExist()
         ui.onNodeWithText("取消").performClick()
@@ -502,6 +534,7 @@ class PhotoReviewTest {
         val opened = AtomicBoolean()
         ui.runOnIdle {
             val dismissed = requireNotNull(scan.requestComparison(manual=true))
+            assertNull(scan.requestComparison())
             scan.cancelComparison(dismissed)
             scan.compare(dismissed) { opened.set(true); render(4, 35.0) }
             val old = requireNotNull(scan.requestComparison())

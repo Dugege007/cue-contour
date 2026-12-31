@@ -234,9 +234,14 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                     } else {
                         TrainingBoard(
                             session, { scan.session = it }, { leave(ScanExit.HOME) }, scan.problem,
-                            if (scan.ambiguous) "手动框选 · 定格分析" else "定格分析",
-                            "${session.draft.table.widthMm.mmText()} mm · ${session.origin.label}",
-                            scene = FrozenScene(requireNotNull(image), pose),
+                            when {
+                                scan.ambiguous -> "手动框选 · 定格分析"
+                                session.confirmed -> "定格分析"
+                                else -> "核对四角与球位"
+                            },
+                            "${session.draft.table.widthMm.mmText()} mm · ${session.origin.label}" +
+                                if (session.confirmed) "" else " · 金线为短边",
+                            scene = FrozenScene(requireNotNull(image), pose, scan.points),
                             round = scan.round.takeIf { session.origin == Origin.STILL },
                             afterConfirm = { RememberTable(scan, record.active) },
                             review = scan.review,
@@ -246,14 +251,14 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                                     scan.beginSupplementCapture(manual, choose)
                                     return@add
                                 }
-                                comparisonTicket = scan.requestComparison(manual)
-                                if (comparisonTicket != null) {
-                                    try { compare.launch(arrayOf("image/*")) }
-                                    catch (_: ActivityNotFoundException) {
-                                        comparisonTicket?.let(scan::cancelComparison)
-                                        comparisonTicket = null
-                                        scan.problem = "设备没有图片选择器"
-                                    }
+                                // 连点时保留已交给系统选择器的票号。
+                                val ticket = scan.requestComparison(manual) ?: return@add
+                                comparisonTicket = ticket
+                                try { compare.launch(arrayOf("image/*")) }
+                                catch (_: ActivityNotFoundException) {
+                                    scan.cancelComparison(ticket)
+                                    comparisonTicket = null
+                                    scan.problem = "设备没有图片选择器"
                                 }
                             },
                             actions = {
@@ -470,7 +475,7 @@ private fun LiveScan(
         ) {
             val label = when {
                 !ready -> "正在等待相机画面"
-                scan.choosingFrame -> "拍全四角，连拍时保持手机稳定"
+                scan.choosingFrame -> "球位不变，换角度拍全四角，最多 ${CaptureRequest.LIMIT} 帧择一"
                 adding -> "保持球位不变，换个角度拍全四角"
                 scan.rebuilding -> "原档已保留，请拍全最近桌的四角"
                 scan.reference != null -> "手选 · ${scan.reference?.current?.name}，请重新核对四角"

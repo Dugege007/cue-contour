@@ -40,26 +40,33 @@ internal fun PhotoReviewPanel(
         Text("上次补拍共 ${it.examined} 帧 · $detail", Modifier.testTag("lastFrameChoice"),
             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (review.available) {
-            OutlinedButton(toggle, modifier = Modifier.weight(1f)) {
-                Text(if (preview) "返回当前球位" else "查看多图对照")
+    if (review.available) {
+        OutlinedButton(toggle, modifier = Modifier.fillMaxWidth()) {
+            Text(if (preview) "返回当前球位" else "查看多图对照")
+        }
+    }
+    if (review.canAdd) {
+        Text(if (shooting) "球位不变，换角度拍全四角。最多 ${CaptureRequest.LIMIT} 帧择一，只供对照。"
+            else "选同一静止球局的另一角度，只供对照。",
+            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton({ request(false, shooting) }, Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text(when {
+                    shooting -> if (review.available) "再补拍" else "换角度补拍"
+                    review.available -> "再补一张"
+                    else -> "补一张照片"
+                })
+            }
+            TextButton({ explain = true }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                Text(if (shooting) "补拍选项" else "补图选项")
             }
         }
-        if (review.canAdd) {
-            TextButton({ explain = true }) { Text(when {
-                shooting -> if (review.available) "再补拍" else "换角度补拍"
-                review.available -> "再补一张"
-                else -> "补一张照片"
-            }) }
-        }
-        if (!review.available) Text("同一局，换个角度核对", Modifier.weight(1f),
-            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }
     if (explain) {
         var manual by remember { mutableStateOf(false) }
-        var choose by remember { mutableStateOf(false) }
+        var choose by remember { mutableStateOf(shooting) }
         AlertDialog(
             onDismissRequest = { explain = false },
             title = {

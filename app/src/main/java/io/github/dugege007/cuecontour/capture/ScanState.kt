@@ -279,6 +279,7 @@ internal class ScanState : ViewModel() {
     }
 
     fun load(profile: TableProfiles, read: () -> FrozenFrame) {
+        if (frame != null || session != null) return
         replaceRequest("正在寻找台面")
         val ticket = serial
         val spec = table(profile)
@@ -286,15 +287,22 @@ internal class ScanState : ViewModel() {
         job = viewModelScope.launch {
             try {
                 val shot = withContext(Dispatchers.IO) { read() }
-                val survey = withContext(Dispatchers.Default) { ClothAssist.survey(shot.photo(), spec) }
-                if (serial != ticket) return@launch
+                val (photo, survey) = withContext(Dispatchers.Default) {
+                    val pixels = shot.photo()
+                    pixels to ClothAssist.survey(pixels, spec)
+                }
+                if (serial != ticket || frame != null || session != null) return@launch
                 frame = shot
-                session = null
                 review = null
                 camera = null
                 ambiguous = survey.ambiguous
                 suggested = survey.suggestion.size == 4
                 points = survey.suggestion
+                // 只在首图尝试一次。用户返回标定或调整四角后，完全由用户决定何时重算。
+                if (suggested && survey.regions.singleOrNull()?.clipped == false) {
+                    status = "正在预检球位"
+                    detect(ticket, shot, spec, photo)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -314,7 +322,7 @@ internal class ScanState : ViewModel() {
         val active = session ?: return null
         val prior = review ?: return null
         if (active.confirmed || active.origin != origin || prior.origin != origin || frame?.origin != origin ||
-            !prior.canAdd || status != null || supplement != null || supplementLive) return null
+            !prior.canAdd || status != null || supplement != null || addition != null) return null
         cancel()
         problem = null
         addition = Addition(active, prior, manual, choose)
@@ -427,45 +435,60 @@ internal class ScanState : ViewModel() {
 
     fun locate(profile: TableProfiles, manualNearTable: Boolean = false) {
         val shot = frame ?: return
-        cancel()
+        if (session != null || status != null) return
         if (ambiguous && !manualNearTable) {
             problem = "单图不能判断远近，请只框选最近桌。"
             return
         }
+        replaceRequest("正在检查球位")
         val ticket = serial
-        val input = points.toList()
         val spec = table(profile)
         problem = null
+        job = viewModelScope.launch {
+            try {
+                detect(ticket, shot, spec)
+            } finally {
+                if (serial == ticket) status = null
+            }
+        }
+    }
+
+    /** 预检和手动标定共用识别与纠错入口。预检沿用首图像素，不写确认结果。 */
+    private suspend fun detect(ticket: Long, shot: FrozenFrame, spec: TableSpec, preview: TablePhoto? = null) {
         val calibration = try {
-            CameraCalibration.fit(spec, shot.info, input)
+            CameraCalibration.fit(spec, shot.info, points)
         } catch (e: IllegalArgumentException) {
             problem = e.message
             return
         }
+        // 沿用多视角对照的几何残差上限。手动模式仍可核对通过基本几何检查的标定。
+        if (preview != null && calibration.metricResidual > .15) {
+            problem = "四角比例偏差较大，请核对内沿和金色短边。"
+            return
+        }
         val compareRound = round.takeIf { !ambiguous }
-        status = "正在检查球位"
-        job = viewModelScope.launch {
-            try {
-                val (found, initial) = withContext(Dispatchers.Default) {
-                    val photo = shot.photo()
-                    val hits = ClothAssist.locate(photo, calibration)
-                    hits to compareRound?.let { PhotoReview.start(it, calibration, photo, hits,shot.origin) }
-                }
-                if (serial != ticket) return@launch
-                val balls = found.mapIndexed { i, b -> Ball("found-$i", b.observation.kind, b.center) }
-                camera = calibration
-                review = initial
-                session = TrainingSession(LayoutDraft(spec, balls), null, confirmed = false,
-                    origin = shot.origin, initialCandidates = balls.size)
-            } catch (e: AmbiguousCrop) {
-                if (serial == ticket) problem = e.message
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                if (serial == ticket) problem = "未能还原球位，请核对四个内沿交点或补拍"
-            } finally {
-                if (serial == ticket) status = null
+        try {
+            val (found, initial) = withContext(Dispatchers.Default) {
+                val photo = preview ?: shot.photo()
+                val hits = ClothAssist.locate(photo, calibration)
+                hits to compareRound?.let { PhotoReview.start(it, calibration, photo, hits, shot.origin) }
             }
+            if (serial != ticket || shot !== frame || session != null) return
+            if (preview != null && found.isEmpty()) {
+                problem = "未找到球。请核对四角后点「检查球位」手动补球，或重扫。"
+                return
+            }
+            val balls = found.mapIndexed { i, b -> Ball("found-$i", b.observation.kind, b.center) }
+            camera = calibration
+            review = initial
+            session = TrainingSession(LayoutDraft(spec, balls), null, confirmed = false,
+                origin = shot.origin, initialCandidates = balls.size)
+        } catch (e: AmbiguousCrop) {
+            if (serial == ticket) problem = e.message
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            if (serial == ticket) problem = "未能还原球位，请核对四个内沿交点或补拍"
         }
     }
 }

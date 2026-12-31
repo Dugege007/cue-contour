@@ -31,7 +31,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
 
-internal data class FrozenScene(val image: FrozenFrame, val camera: CameraCalibration)
+internal data class FrozenScene(
+    val image: FrozenFrame, val camera: CameraCalibration, val corners: List<ImagePoint>,
+)
 
 private data class Mark(
     val point: ImagePoint,
@@ -91,6 +93,7 @@ internal fun BallCanvas(
     }
     FrozenCanvas(
         scene.image, marks, false, editing, modifier.testTag("photoBalls"), focusRequest,
+        guide = if (editing) scene.corners else emptyList(),
         tap = { index, pt ->
             val ball = index?.let { draft.balls.getOrNull(it) }
             val at = position(pt) ?: ball?.center
@@ -109,6 +112,7 @@ private fun FrozenCanvas(
     frame: FrozenFrame, marks: List<Mark>, corners: Boolean, editing: Boolean,
     modifier: Modifier,
     focusRequest: Int = 0,
+    guide: List<ImagePoint> = emptyList(),
     tap: (Int?, ImagePoint) -> Unit,
     move: (Int, ImagePoint) -> Unit,
 ) {
@@ -194,24 +198,28 @@ private fun FrozenCanvas(
             )
             drawImage(image, dstOffset = IntOffset(mapping.left.roundToInt(), mapping.top.roundToInt()), dstSize = area)
             val pts = marks.mapIndexed { i, mark -> active?.takeIf { it.first == i }?.second ?: screen(mark.point) }
-            if (corners) {
-                if (pts.size == 4) {
-                    val outside = Path().apply {
-                        fillType = PathFillType.EvenOdd
-                        addRect(Rect(Offset.Zero, size))
-                        moveTo(pts[0].x, pts[0].y)
-                        for (i in 1..3) lineTo(pts[i].x, pts[i].y)
-                        close()
-                    }
-                    drawPath(outside, Color.Black.copy(.58f))
+            // 核对球位时沿用标定图的边线和同一缩放映射。四角不参与球的点击和拖动。
+            val outline = if (corners) pts else guide.map(::screen)
+            if (outline.size == 4) {
+                val outside = Path().apply {
+                    fillType = PathFillType.EvenOdd
+                    addRect(Rect(Offset.Zero, size))
+                    moveTo(outline[0].x, outline[0].y)
+                    for (i in 1..3) lineTo(outline[i].x, outline[i].y)
+                    close()
                 }
-                for (i in pts.indices) {
-                    if (i == pts.lastIndex && pts.size != 4) break
-                    val a = pts[i]
-                    val b = pts[(i + 1) % pts.size]
-                    drawLine(Color.Black.copy(.54f), a, b, 3.dp.toPx())
-                    drawLine(if (i == 0) Color(0xFFFFD078) else Color.White, a, b, 1.5.dp.toPx())
-                }
+                drawPath(outside, Color.Black.copy(if (corners) .58f else .36f))
+            }
+            for (i in outline.indices) {
+                if (i == outline.lastIndex && outline.size != 4) break
+                val a = outline[i]
+                val b = outline[(i + 1) % outline.size]
+                drawLine(Color.Black.copy(.54f), a, b, 3.dp.toPx())
+                drawLine(if (i == 0) Color(0xFFFFD078) else Color.White, a, b, 1.5.dp.toPx())
+            }
+            if (!corners) outline.forEachIndexed { i, p ->
+                drawCircle(Color.Black.copy(.6f), 4.dp.toPx(), p)
+                drawCircle(if (i <= 1) Color(0xFFFFD078) else Color.White, 3.dp.toPx(), p)
             }
             marks.forEachIndexed { i, mark ->
                 val p = pts[i]

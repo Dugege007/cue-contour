@@ -245,8 +245,8 @@ class ScanScreenTest {
         fun confirm() {
             ui.runOnIdle { scan.load(profile) { testImage() } }
             ui.waitUntil(12000) { scan.status == null }
-            click("检查球位")
-            ui.waitUntil(12000) { scan.session != null }
+            assertEquals(4, scan.session?.initialCandidates)
+            assertFalse(requireNotNull(scan.session).confirmed)
             click("确认球位")
         }
         try {
@@ -318,8 +318,8 @@ class ScanScreenTest {
             ui.setContent { CompositionLocalProvider(LocalTables provides store) { ScanScreen(profile,{},scan) } }
             ui.runOnIdle { scan.load(profile) { testImage() } }
             ui.waitUntil(12000) { scan.status == null }
-            click("检查球位")
-            ui.waitUntil(12000) { scan.session != null }
+            assertEquals(4, scan.session?.initialCandidates)
+            assertFalse(requireNotNull(scan.session).confirmed)
             click("下一颗")
             click("移除")
             val edited = requireNotNull(scan.session)
@@ -347,8 +347,8 @@ class ScanScreenTest {
             assertEquals(original.head,store.open(original.head).head)
             ui.onNodeWithText("新桌 · 1260").assertExists()
             ui.runOnIdle { scan.useReference(original); scan.load(profile) { testImage() } }
-            ui.waitUntil(12000) { scan.frame != null }
-            click("重扫")
+            ui.waitUntil(12000) { scan.status == null && scan.session != null }
+            ui.onNodeWithText("重扫").performClick()
             click("换一张桌")
             ui.waitForIdle()
             assertNull(scan.reference)
@@ -444,12 +444,44 @@ class ScanScreenTest {
     }
 
     @Test
+    fun precheckKeepsAnEmptyOrDistortedTableAtCalibrationAndStillAllowsManualReview() {
+        ui.setContent { ScanScreen(profile, {}, scan) }
+        for (distorted in listOf(false, true)) {
+            val shot = testImage()
+            val canvas = Canvas(shot.bitmap)
+            canvas.drawColor(android.graphics.Color.BLACK)
+            val felt = Paint().apply { color = 0xff228757.toInt() }
+            canvas.drawRect(80f, 80f, 640f, if (distorted) 980f else 1200f, felt)
+            ui.runOnIdle { scan.load(profile) { shot } }
+            ui.waitUntil(12000) { scan.status == null }
+            assertNull(scan.session)
+            assertNull(scan.camera)
+            assertNull(scan.review)
+            assertSame(shot, scan.frame)
+            assertEquals(4, scan.points.size)
+            ui.onNodeWithText(if (distorted) "四角比例偏差较大" else "未找到球", substring = true).assertExists()
+            click("检查球位")
+            ui.waitUntil(12000) { scan.status == null }
+            assertEquals(0, scan.session?.initialCandidates)
+            assertFalse(requireNotNull(scan.session).confirmed)
+            ui.onNodeWithTag("photoBalls").assertIsDisplayed()
+            ui.runOnIdle { scan.nextRound() }
+        }
+    }
+
+    @Test
     fun fourCornersEditChooseGroupThenInvalidateCalibrationWithoutOverwritingSnapshot() {
         ui.runOnIdle { scan.load(profile) { testImage() } }
         ui.waitUntil(12000) { scan.status == null }
         assertEquals(4, scan.points.size)
         val corners = scan.points
         ui.setContent { ScanScreen(profile, {}, scan) }
+        ui.onNodeWithText("核对四角与球位").assertExists()
+        ui.onNodeWithTag("photoBalls").assertIsDisplayed()
+        ui.onNodeWithText("检查球位").assertDoesNotExist()
+        ui.onNodeWithText("标定").performClick()
+        assertNull(scan.session)
+        assertEquals(corners, scan.points)
         ui.onNodeWithText("放大").performClick()
         ui.onNodeWithText("全图").performClick()
         click("换短边")
@@ -474,6 +506,13 @@ class ScanScreenTest {
         click("下一颗")
         click("移除")
         assertEquals(3, scan.session!!.draft.balls.size)
+        ui.runOnIdle {
+            val edited = scan.session
+            scan.load(profile) { fail("不应覆盖正在核对的首图"); testImage() }
+            scan.locate(profile)
+            assertNull(scan.status)
+            assertSame(edited, scan.session)
+        }
         click("撤销")
         click("看球位")
         ui.onNodeWithTag("table").assertIsDisplayed()

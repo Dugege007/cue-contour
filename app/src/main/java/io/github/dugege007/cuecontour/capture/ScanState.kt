@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.compose.runtime.*
 import io.github.dugege007.cuecontour.core.*
+import io.github.dugege007.cuecontour.history.ArchivedTable
 import io.github.dugege007.cuecontour.ui.TrainingSession
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -15,6 +16,10 @@ internal class ScanState : ViewModel() {
     var round by mutableStateOf(ScanRound(UUID.randomUUID().toString(), 1))
         private set
     var custom by mutableStateOf<TableProfiles?>(null)
+        private set
+    var reference by mutableStateOf<ArchivedTable?>(null)
+        private set
+    var tableChoice by mutableStateOf<String?>(null)
         private set
     var frame by mutableStateOf<FrozenFrame?>(null)
         private set
@@ -33,10 +38,12 @@ internal class ScanState : ViewModel() {
     private var serial = 0L
     private var job: Job? = null
 
-    fun nextRound() {
+    fun nextRound(keepSelection: Boolean = false) {
         cancel()
         round = round.copy(number = round.number + 1)
         frame = null
+        if (!keepSelection) reference = null
+        tableChoice = null
         ambiguous = false
         points = emptyList()
         suggested = false
@@ -53,12 +60,24 @@ internal class ScanState : ViewModel() {
 
     fun setProfile(choice: TableProfiles?) {
         cancel()
+        reference = null
+        tableChoice = null
         custom = choice
         camera = null
         session = null
         problem = null
         suggested = false
     }
+
+    fun useReference(entry: ArchivedTable) {
+        requireNotNull(entry.current.forCalibration())
+        setProfile(null)
+        reference = entry
+    }
+
+    fun tableDecision(message: String) { tableChoice = message }
+
+    fun table(profile: TableProfiles) = reference?.current?.forCalibration() ?: profile.table
 
     fun askForFrame(): Long {
         cancel()
@@ -88,12 +107,13 @@ internal class ScanState : ViewModel() {
     fun load(profile: TableProfiles, read: () -> FrozenFrame) {
         cancel()
         val ticket = serial
+        val spec = table(profile)
         problem = null
         status = "正在寻找台面"
         job = viewModelScope.launch {
             try {
                 val shot = withContext(Dispatchers.IO) { read() }
-                val survey = withContext(Dispatchers.Default) { ClothAssist.survey(shot.photo(), profile.table) }
+                val survey = withContext(Dispatchers.Default) { ClothAssist.survey(shot.photo(), spec) }
                 if (serial != ticket) return@launch
                 frame = shot
                 session = null
@@ -113,6 +133,7 @@ internal class ScanState : ViewModel() {
 
     fun corners(next: List<ImagePoint>) {
         cancel()
+        tableChoice = null
         require(next.size <= 4)
         suggested = false
         problem = null
@@ -130,9 +151,10 @@ internal class ScanState : ViewModel() {
         }
         val ticket = serial
         val input = points.toList()
+        val spec = table(profile)
         problem = null
         val calibration = try {
-            CameraCalibration.fit(profile.table, shot.info, input)
+            CameraCalibration.fit(spec, shot.info, input)
         } catch (e: IllegalArgumentException) {
             problem = e.message
             return
@@ -144,7 +166,7 @@ internal class ScanState : ViewModel() {
                 if (serial != ticket) return@launch
                 val balls = found.mapIndexed { i, b -> Ball("found-$i", b.observation.kind, b.center) }
                 camera = calibration
-                session = TrainingSession(LayoutDraft(profile.table, balls), null, confirmed = false,
+                session = TrainingSession(LayoutDraft(spec, balls), null, confirmed = false,
                     origin = shot.origin, initialCandidates = balls.size)
             } catch (e: AmbiguousCrop) {
                 if (serial == ticket) problem = e.message

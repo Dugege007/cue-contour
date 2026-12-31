@@ -34,6 +34,7 @@ internal fun SettingsScreen(
     skin: Skin, select: (Skin) -> Unit,
     profile: TableProfiles, selectTable: (TableProfiles) -> Unit,
     back: () -> Unit,
+    tables: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
@@ -102,6 +103,7 @@ internal fun SettingsScreen(
             color = colors.onSurface,
         )
         TableSelector(profile, selectTable)
+        TextButton(tables) { Text("我的球桌") }
         Text(
             stringResource(R.string.settings_description),
             style = MaterialTheme.typography.bodyMedium,
@@ -111,7 +113,7 @@ internal fun SettingsScreen(
 }
 
 @Composable
-internal fun TableSelector(current: TableProfiles, select: (TableProfiles) -> Unit) {
+internal fun TableSelector(current: TableProfiles?, select: (TableProfiles) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (profile in TableProfiles.entries) {

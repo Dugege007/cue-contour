@@ -3,13 +3,19 @@ package io.github.dugege007.cuecontour
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.content.Context
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.core.app.ApplicationProvider
 import io.github.dugege007.cuecontour.capture.*
 import io.github.dugege007.cuecontour.core.*
+import io.github.dugege007.cuecontour.history.TableArchive
+import io.github.dugege007.cuecontour.history.newId
+import io.github.dugege007.cuecontour.ui.LocalTables
 import io.github.dugege007.cuecontour.ui.ScanScreen
 import io.github.dugege007.cuecontour.ui.TrainingBoard
 import io.github.dugege007.cuecontour.ui.TrainingSession
@@ -17,6 +23,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class ScanScreenTest {
@@ -126,6 +133,79 @@ class ScanScreenTest {
             ui.onNodeWithText("手动框选 · 定格分析").assertExists()
             ui.runOnIdle { scan.nextRound() }
             assertFalse(scan.ambiguous)
+        }
+    }
+
+    @Test
+    fun confirmingAStillDoesNotCreateATableAndManualChoiceOnlyChangesTheNextCalibration() {
+        val root = File(ApplicationProvider.getApplicationContext<Context>().cacheDir, "scan-${newId()}")
+        val store = TableArchive(root)
+        fun waitFor(label: String) = ui.waitUntil(15000) {
+            ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun confirm() {
+            ui.runOnIdle { scan.load(profile) { testImage() } }
+            ui.waitUntil(12000) { scan.status == null }
+            click("检查球位")
+            ui.waitUntil(12000) { scan.session != null }
+            click("确认球位")
+        }
+        try {
+            ui.setContent { CompositionLocalProvider(LocalTables provides store) { ScanScreen(profile, {}, scan) } }
+            confirm()
+            click("仅本次")
+            assertTrue(store.catalog().entries.isEmpty())
+            ui.runOnIdle { scan.nextRound() }
+            confirm()
+            click("记住这张桌")
+            ui.onNodeWithTag("tableName").performTextInput("练习室")
+            ui.onNodeWithTag("tableWidth").performTextReplacement("1263")
+            ui.onNodeWithText("保存到本机").performClick()
+            waitFor("已保存手动参考 · 练习室")
+            assertEquals(1260.0, scan.session!!.draft.table.widthMm, .0)
+            ui.runOnIdle { scan.nextRound() }
+            ui.onNodeWithText(profile.title).performClick()
+            click("我的球桌")
+            waitFor("练习室")
+            click("练习室")
+            click("本局使用当前版")
+            ui.waitUntil(12000) { scan.reference != null }
+            ui.runOnIdle { scan.nextRound(keepSelection = true) }
+            confirm()
+            assertEquals(1263.0, scan.session!!.draft.table.widthMm, .0)
+            assertNull(TableProfiles.forTable(scan.session!!.draft.table))
+            ui.onNodeWithTag("shotStats").assertDoesNotExist()
+            assertEquals(1, store.catalog().entries.size)
+            ui.runOnIdle { scan.nextRound() }
+            assertNull(scan.reference)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun changingTheSelectedRevisionInvalidatesTheScanUntilItIsChosenAgain() {
+        val root = File(ApplicationProvider.getApplicationContext<Context>().cacheDir, "scan-${newId()}")
+        val store = TableArchive(root)
+        val original = store.create("窗口", TableShape.template(profile.table))
+        try {
+            scan.useReference(original)
+            ui.setContent { CompositionLocalProvider(LocalTables provides store) { ScanScreen(profile, {}, scan) } }
+            ui.onNodeWithText("手选 · 1260").performClick()
+            click("我的球桌")
+            ui.waitUntil(12000) { ui.onAllNodesWithText("窗口").fetchSemanticsNodes().isNotEmpty() }
+            click("窗口")
+            assertEquals(original.head, scan.reference?.head)
+            ui.onNodeWithText("修改").performClick()
+            ui.onNodeWithTag("tableWidth").performTextReplacement("1265")
+            ui.onNodeWithText("保存新版本").performClick()
+            ui.waitUntil(12000) { scan.reference == null }
+            assertNull(scan.camera)
+            click("本局使用当前版")
+            ui.waitUntil(12000) { scan.reference?.current?.number == 2 }
+            assertEquals(1265.0, scan.table(profile).widthMm, 0.0)
+        } finally {
+            root.deleteRecursively()
         }
     }
 

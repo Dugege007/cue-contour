@@ -127,6 +127,7 @@ internal fun TrainingBoard(
     round: ScanRound? = null,
     fromHistory: Boolean = false,
     onDetail: (() -> Unit)? = null,
+    afterConfirm: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val draft = session.draft
@@ -217,6 +218,7 @@ internal fun TrainingBoard(
                 )
             } else {
                 ShotControls(session, onChange, display)
+                afterConfirm()
             }
         }
     }

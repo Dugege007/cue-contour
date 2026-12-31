@@ -36,6 +36,7 @@ private const val SETTINGS = "settings"
 private const val PRACTICE = "practice"
 private const val SCAN = "scan"
 private const val HISTORY = "history"
+private const val TABLES = "tables"
 
 @Composable
 internal fun CueContourApp(
@@ -60,7 +61,12 @@ internal fun CueContourApp(
             composable("home") {
                 Home(currentSkin) { route -> controller.navigate(route) { launchSingleTop = true } }
             }
-            composable(SETTINGS) { SettingsScreen(currentSkin, changeSkin, currentProfile, changeProfile, home) }
+            composable(SETTINGS) {
+                SettingsScreen(currentSkin, changeSkin, currentProfile, changeProfile, home) {
+                    controller.navigate(TABLES) { launchSingleTop = true }
+                }
+            }
+            composable(TABLES) { TableShelf(currentProfile, back = { controller.popBackStack() }) }
             composable(PRACTICE) { PracticeScreen(currentProfile, home) }
             composable(SCAN) { ScanScreen(currentProfile, home) }
             composable(HISTORY) { HistoryScreen(home) }

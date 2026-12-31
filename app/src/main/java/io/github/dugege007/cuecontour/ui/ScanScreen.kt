@@ -54,6 +54,18 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
     val profile = scan.custom ?: default
     val latest by rememberUpdatedState(profile)
     var chooseTable by remember { mutableStateOf(false) }
+    var showTables by rememberSaveable { mutableStateOf(false) }
+    if (showTables) {
+        TableShelf(
+            profile, back = { showTables = false },
+            pick = { scan.useReference(it); showTables = false },
+            onCatalog = { catalog ->
+                val selected = scan.reference?.head
+                if (selected != null && catalog?.entries?.any { it.head == selected } != true) scan.setProfile(null)
+            },
+        )
+        return
+    }
     var permission by remember { mutableStateOf(context.hasCameraAccess()) }
     var denied by rememberSaveable { mutableStateOf(false) }
     var attempts by remember { mutableIntStateOf(0) }
@@ -63,7 +75,7 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            scan.nextRound()
+            scan.nextRound(keepSelection = true)
             scan.load(latest) { FrozenFrame.read(context.contentResolver, uri) }
         }
     }
@@ -174,9 +186,10 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                         TrainingBoard(
                             session, { scan.session = it }, { leave("返回首页") }, scan.problem,
                             if (scan.ambiguous) "手动框选 · 定格分析" else "定格分析",
-                            "${profile.table.widthMm.toInt()} mm · ${session.origin.label}",
+                            "${session.draft.table.widthMm.mmText()} mm · ${session.origin.label}",
                             scene = FrozenScene(requireNotNull(image), pose),
                             round = scan.round.takeIf { session.origin == Origin.STILL },
+                            afterConfirm = { RememberTable(scan, record.active) },
                             actions = {
                                 TextButton({ leave("标定") }) { Text("标定") }
                                 TextButton({ leave("重扫") }) { Text("重扫") }
@@ -221,21 +234,34 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
     }
     if (chooseTable) {
         var choice by remember { mutableStateOf(scan.custom) }
+        var keepReference by remember { mutableStateOf(scan.reference != null) }
         AlertDialog(
             onDismissRequest = { chooseTable = false },
-            title = { Text("当前球桌") },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("当前球桌", Modifier.weight(1f))
+                    if (record.active) RecordButton(record)
+                }
+            },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text("不能仅凭画面分辨相近桌宽。默认跟随设置，可为本次扫描手动锁定。")
-                    TextButton({ choice = null }) { Text("恢复跟随设置") }
-                    TableSelector(choice ?: default) { choice = it }
+                    TextButton({ chooseTable = false; showTables = true }, enabled = !record.active) {
+                        Text(if (record.active) "停止录像后管理球桌" else "我的球桌")
+                    }
+                    TextButton({ choice = null; keepReference = false }) { Text("恢复跟随设置") }
+                    TableSelector(if (keepReference) null else choice ?: default) { choice = it; keepReference = false }
                     Text(
-                        if (choice == null) "跟随设置 · ${default.title}" else "已选 · ${choice?.title}",
+                        if (keepReference) "手动参考 · ${scan.reference?.current?.name}"
+                        else if (choice == null) "跟随设置 · ${default.title}" else "已选 · ${choice?.title}",
                         Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall,
                     )
                 }
             },
-            confirmButton = { TextButton({ scan.setProfile(choice); chooseTable = false }) { Text("应用") } },
+            confirmButton = { TextButton({
+                if (!keepReference) scan.setProfile(choice)
+                chooseTable = false
+            }) { Text("应用") } },
             dismissButton = { TextButton({ chooseTable = false }) { Text("取消") } },
         )
     }
@@ -266,7 +292,10 @@ private fun LiveScan(
         @Composable
         fun header() {
             ScreenHeader(stringResource(R.string.scan), status, back) {
-                TextButton(table) { Text(if (scan.custom == null) profile.title else "锁定 · ${profile.table.widthMm.toInt()}") }
+                TextButton(table) {
+                    Text(if (scan.reference != null) "手选 · ${scan.table(profile).widthMm.mmText()}"
+                        else if (scan.custom == null) profile.title else "锁定 · ${profile.table.widthMm.toInt()}")
+                }
             }
         }
         if (feed == null || feed.problem != null) {
@@ -377,7 +406,9 @@ internal fun CalibrationScreen(
     }
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("四点标定", "${image.origin.label} · ${image.info.widthPx} × ${image.info.heightPx}", reset, backLabel = "返回取景") {
-            TextButton(table) { Text(profile.title) }
+            TextButton(table) {
+                Text(if (scan.reference == null) profile.title else "手选 · ${scan.table(profile).widthMm.mmText()}")
+            }
         }
         BoxWithConstraints(Modifier.weight(1f)) {
             if (maxWidth > maxHeight && maxWidth >= 440.dp) {

@@ -29,6 +29,8 @@
 | [Vision.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/Vision.kt) | `FrameDetector.detect` 将单帧转成像素观测。`LayoutEstimator.estimate` 接收同一球局的观测与球桌配置，输出毫米候选、覆盖率、置信度和补扫需求 |
 | [CameraCalibration.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/CameraCalibration.kt) | 校验四个内沿交点，通过平面映射估计焦距和高出半径的球心位置。主点、焦距和畸变均有误差，输出需人工确认。FitFrame 保证触点和叠层使用同一套缩放、平移及留白参数 |
 | [TrainingLibrary.kt](../app/src/main/java/io/github/dugege007/cuecontour/history/TrainingLibrary.kt) | 应用无备份目录中，一局一个 UUID 和一份版本化 JSON，单进程加锁，在 IO 线程使用 [AtomicFile](https://developer.android.com/reference/android/util/AtomicFile) 写入并回读。记录不依赖外部路径或相机。坏记录隔离，未知版本保留 |
+| [TableArchive.kt](../app/src/main/java/io/github/dugege007/cuecontour/history/TableArchive.kt) | 球桌与球局分开。仅用户明确保存后，才由无备份目录下的 `tables/versions` 持有不可变的参数修订。网格校验和文件回读成功才切换 `heads` 当前指针。目录列表按有效指针重建，不加载网格。撤回也更换写入代次。忘记先写 `forgotten` 随机标识，再清本桌文件。重开重试，禁止从残留文件复活 |
+| [TableShelf.kt](../app/src/main/java/io/github/dugege007/cuecontour/ui/TableShelf.kt) | 设置和扫描共用管理页。当前只允许显式保存、选择手动参考。扫描页重新打开档案时核对代次，改档、忘记、重扫或改选后作废旧选择。录制中保留停止入口。定格建档不改变已确认的本局，历史按原尺寸独立恢复，不使用本机参考推荐球路 |
 | [ClothAssist.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/ClothAssist.kt) | P0 单张台布区域和球形前景候选。适合整桌静止、背景与台布有色差的图。边缘截断不强行补全，反光、同色和密集球堆可误识，回到手调或重扫 |
 | [ShotPlanner.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/ShotPlanner.kt) | `ShotPlanner.recommend` 只接收 `ConfirmedLayout` 和本方球组。输出按分数降序排列的 `ShotPlan`，无解为空列表。`DirectPlanner.analyze` 同时给出逐球状态、阻挡段、障碍 ID、球组、桌型、清组确认和请求号。只允许合成练习打开示意。未确认清组不开放黑八 |
 | [CueAim.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/CueAim.kt) | 以母球到假想球为观察方向，球员右向为其顺时针旋转 90°。沿该轴投影目标球与球面接触点，以球径归一。桌面和顶部等径球形共享同一解。合成练习的台面渐隐带按毫米构造，球心虚线用同一对中心点 |

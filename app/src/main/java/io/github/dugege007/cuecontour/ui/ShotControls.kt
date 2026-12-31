@@ -132,7 +132,12 @@ private fun ShotDetails(
         ) { Text("调整球位", fontSize = font) }
     }
     if (!available) {
-        Text("缺少原桌型轮廓，保留原尺寸与球位，暂停球路推荐。", color = colors.onSurfaceVariant)
+        Text(
+            if (real && session.draft.table.revision.startsWith("local-"))
+                "定格球位已确认 · 使用手动参考，暂不推荐实拍球路"
+            else "缺少原桌型轮廓，保留原尺寸与球位，暂停球路推荐。",
+            color = colors.onSurfaceVariant,
+        )
         return
     }
     if (real) {

@@ -1,0 +1,188 @@
+package io.github.dugege007.cuecontour.core
+
+import kotlin.math.*
+
+/** 颜色只用来找直线。台布面积、像素高低和画面中心均不能作为远近排序。 */
+internal class LiveRails(
+    val edges: List<Edge>, val tone: Int, val center: Vec, val coverage: Double,
+) {
+    /** 法向指向台面内部。端点由可见像素给出，不能把裁剪处当作角袋。 */
+    class Edge(val normal: Vec, val offset: Double, val hits: List<Vec>) {
+        fun distance(p: Vec) = normal.dot(p) - offset
+        fun intersection(other: Edge): Vec? {
+            val det = normal.cross(other.normal)
+            if (abs(det) < .12) return null
+            return (normal.right * other.offset - other.normal.right * offset) * (1.0 / det)
+        }
+    }
+
+    companion object {
+        fun find(photo: TablePhoto): List<LiveRails> {
+            val step = max(1, max(photo.info.widthPx, photo.info.heightPx) / 280)
+            val w = photo.info.widthPx / step
+            val h = photo.info.heightPx / step
+            if (min(w,h) < 45) return emptyList()
+            val grid = IntArray(w*h) {
+                ClothAssist.clothTone(photo.pixel(it % w * step + step/2, it / w * step + step/2))
+            }
+            val queue = IntArray(w*h)
+            val patches = mutableListOf<LiveRails>()
+            for (start in grid.indices) {
+                val seed = grid[start]
+                if (seed < 0) continue
+                var head = 0
+                var end = 0
+                fun visit(index: Int) {
+                    if (abs(grid[index] - seed) <= 5) {
+                        grid[index] = -1
+                        queue[end++] = index
+                    }
+                }
+                visit(start)
+                while (head < end) {
+                    val i = queue[head++]
+                    if (i % w > 0) visit(i-1)
+                    if (i % w < w-1) visit(i+1)
+                    if (i >= w) visit(i-w)
+                    if (i < grid.size-w) visit(i+w)
+                }
+                if (end < grid.size / 60) continue
+                val left = IntArray(h) { w }
+                val right = IntArray(h) { -1 }
+                val top = IntArray(w) { h }
+                val bottom = IntArray(w) { -1 }
+                var sx = .0
+                var sy = .0
+                val tones = IntArray(72)
+                for (j in 0 until end) {
+                    val x = queue[j] % w
+                    val y = queue[j] / w
+                    sx += x
+                    sy += y
+                    left[y] = min(left[y],x)
+                    right[y] = max(right[y],x)
+                    top[x] = min(top[x],y)
+                    bottom[x] = max(bottom[x],y)
+                    if (j % 8 == 0) {
+                        val tone = ClothAssist.clothTone(photo.pixel(x*step+step/2,y*step+step/2))
+                        if (tone >= 0) tones[tone]++
+                    }
+                }
+                val tone = tones.indices.maxBy { tones[it] }
+                val center = Vec((sx/end + .5)*step,(sy/end + .5)*step)
+                val outline = buildList {
+                    for (x in top.indices) {
+                        if (bottom[x] - top[x] < 4) continue
+                        if (top[x] > 0) add(Vec((x+.5)*step,top[x]*step.toDouble()))
+                        if (bottom[x] < h-1) add(Vec((x+.5)*step,(bottom[x]+1)*step.toDouble()))
+                    }
+                    for (y in left.indices) {
+                        if (right[y] - left[y] < 4) continue
+                        if (left[y] > 0) add(Vec(left[y]*step.toDouble(),(y+.5)*step))
+                        if (right[y] < w-1) add(Vec((right[y]+1)*step.toDouble(),(y+.5)*step))
+                    }
+                }
+                val support = end.toDouble() / grid.size
+                val edges = lines(outline,center,step,photo,tone)
+                if (edges.size >= 2) patches += LiveRails(edges,tone,center,support)
+            }
+            return patches
+        }
+
+        /** 从行列两组极值取直线。房间反光、球杆、袋口凹陷和截出画面的边不参与直线外推。 */
+        private fun lines(
+            outline: List<Vec>, center: Vec, step: Int, photo: TablePhoto, tone: Int,
+        ): List<Edge> {
+            val edges = mutableListOf<Edge>()
+            var points = outline
+            val span = max(photo.info.widthPx, photo.info.heightPx) * .068
+            repeat(5) {
+                if (points.size < 12) return@repeat
+                val stride = max(1, points.size / 32)
+                var best = 0
+                var line: Edge? = null
+                for (a in points.indices step stride) for (b in a+1 until points.size step stride) {
+                    val dx = points[b].x - points[a].x
+                    val dy = points[b].y - points[a].y
+                    val len = sqrt(dx*dx + dy*dy)
+                    if (len < span * .48) continue
+                    val nx = -dy / len
+                    val ny = dx / len
+                    val offset = nx * points[a].x + ny * points[a].y
+                    var votes = 0
+                    for (j in points.indices step 3) {
+                        val p = points[j]
+                        if (abs(p.x*nx + p.y*ny - offset) < step * 1.2) votes++
+                    }
+                    if (votes > best) {
+                        best = votes
+                        line = Edge(Vec(nx,ny),offset,emptyList())
+                    }
+                }
+                val initial = line ?: return@repeat
+                if (best < 5) return@repeat
+                val group = points.filter { abs(initial.distance(it)) < step * 1.6 }
+                points = points.filter { abs(initial.distance(it)) >= step * 2.1 }
+                val rough = fitLine(group,center,span) ?: return@repeat
+                val fine = mutableListOf<Vec>()
+                // 在原图重新量接缝。不能把低分辨率网格台阶带入位姿。
+                for (j in group.indices step max(1,group.size/100)) {
+                    val p = group[j]
+                    val n = rough.normal
+                    var blank = 0
+                    var run = 0
+                    var closest = Double.POSITIVE_INFINITY
+                    val radius = step * 3 + 3
+                    for (k in -radius..radius) {
+                        val x = floor(p.x + k*n.x).toInt()
+                        val y = floor(p.y + k*n.y).toInt()
+                        if (!photo.visible(x,y)) {
+                            blank = 0
+                            run = 0
+                        } else if (abs(ClothAssist.clothTone(photo.pixel(x,y)) - tone) <= 5) {
+                            run++
+                            if (run == 2 && blank >= 2 && abs(k-1.5) < abs(closest)) closest = k-1.5
+                        } else {
+                            if (run > 0) blank = 0
+                            run = 0
+                            blank++
+                        }
+                    }
+                    if (closest.isFinite()) {
+                        // 跨界两次实际采样的像素中心取中点，避免整行采样固定偏半个像素。
+                        fun midpoint(value: Double, component: Double) =
+                            (floor(value+(closest-.5)*component)+floor(value+(closest+.5)*component)+1)*.5
+                        fine += Vec(midpoint(p.x,n.x),midpoint(p.y,n.y))
+                    }
+                }
+                var support: List<Vec> = fine
+                for (error in listOf(2.6,1.65)) {
+                    val candidate = fitLine(support,center,span) ?: return@repeat
+                    support = fine.filter { abs(candidate.distance(it)) < error }
+                }
+                val edge = fitLine(support,center,span) ?: return@repeat
+                if (support.size >= max(10, fine.size / 2)) edges += edge
+            }
+            return edges.sortedBy { atan2(it.normal.y,it.normal.x) }
+        }
+
+        private fun fitLine(points: List<Vec>, center: Vec, span: Double): Edge? {
+            if (points.size < 9) return null
+            val x = points.sumOf { it.x } / points.size
+            val y = points.sumOf { it.y } / points.size
+            var xx = .0
+            var xy = .0
+            var yy = .0
+            for (p in points) {
+                xx += (p.x-x)*(p.x-x)
+                xy += (p.x-x)*(p.y-y)
+                yy += (p.y-y)*(p.y-y)
+            }
+            if (xx+yy < points.size*span*span/16) return null
+            val angle = .5 * atan2(2*xy,xx-yy)
+            val n = Vec(-sin(angle),cos(angle))
+            val offset = n.x*x + n.y*y
+            return if (n.dot(center) > offset) Edge(n,offset,points) else Edge(n * -1.0,-offset,points)
+        }
+    }
+}

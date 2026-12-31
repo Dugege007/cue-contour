@@ -87,7 +87,11 @@ object ClothAssist {
         return points.takeIf { it.size == 4 && inside(it,point) } ?: emptyList()
     }
 
-    internal fun isClothColor(rgb: Int) = rgb.bright >= 47 && rgb.chroma >= 27 && hue(rgb) in 15..49
+    internal fun isClothColor(rgb: Int) = clothTone(rgb) >= 0
+
+    /** 供实时粗分辨别同一色系。单张照片的多桌与人工确认规则不变。 */
+    internal fun clothTone(rgb: Int): Int =
+        if (rgb.bright >= 47 && rgb.chroma >= 27) hue(rgb).takeIf { it in 15..49 } ?: -1 else -1
 
     /** 限已隔离的目标。多处颜色都落在粗分色域时，直边搜索只认本帧目标台呢。 */
     internal fun clothMatcher(photo: TablePhoto): ((Int) -> Boolean)? {

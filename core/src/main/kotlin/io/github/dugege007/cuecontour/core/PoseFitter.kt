@@ -145,6 +145,13 @@ class PoseFitter(private val maxErrorPx: Double) {
         private val k = camera.optics
         private val eq = Equations(6)
 
+        /** 短时角度先验只约束前三个旋转未知量。平移仍全部由当帧的图像测量约束。 */
+        internal fun rotation(delta: Vec3, weight: Double) {
+            eq.add(doubleArrayOf(weight,.0,.0,.0,.0,.0),delta.x*weight)
+            eq.add(doubleArrayOf(.0,weight,.0,.0,.0,.0),delta.y*weight)
+            eq.add(doubleArrayOf(.0,.0,weight,.0,.0,.0),delta.z*weight)
+        }
+
         fun add(at: ModelPoint, normal: Vec, displacementPx: Double) {
             val (x,y,z) = camera.cameraPoint(at)
             require(z > 1e-7)

@@ -138,6 +138,18 @@ class CameraCalibration private constructor(
             require(corners.all { it.xPx in 0.0..info.widthPx.toDouble() && it.yPx in 0.0..info.heightPx.toDouble() }) {
                 "四角须在画面内，请补拍全桌"
             }
+            return fitPlane(table,info,corners,suppliedFocalPx)
+        }
+
+        /** 仅供四条实测直线反求镜头。交点可能在取景框外，不能交给定格标定。 */
+        internal fun rimFocalPx(table: TableSpec, info: FrameInfo, intersections: List<ImagePoint>): Double? {
+            val fit = fitPlane(table,info,intersections,null)
+            return fit.focalPx.takeIf { fit.optics == Optics.VANISHING_POINTS && fit.metricResidual < .10 }
+        }
+
+        private fun fitPlane(
+            table: TableSpec, info: FrameInfo, corners: List<ImagePoint>, suppliedFocalPx: Double?,
+        ): CameraCalibration {
             var area = 0.0
             for (i in 0..3) {
                 val a = corners[i]

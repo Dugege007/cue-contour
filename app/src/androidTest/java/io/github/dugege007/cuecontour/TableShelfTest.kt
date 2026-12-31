@@ -31,6 +31,39 @@ class TableShelfTest {
     @After fun cleanTestOnly() { root.deleteRecursively() }
 
     @Test
+    fun familyConsentStartsOffRequiresEachVersionAndDoesNotResumeOnReenable() {
+        val family = TableFamily(RailMount.BOLTED,NoseDatum.INSIDE_GAUGE,1260,84,86,29,35)
+        val rig = RevisionRig(store,76,family=family)
+        val current = store.accept(rig.pending(),true)
+        ui.setContent {
+            CompositionLocalProvider(LocalTables provides store) { TableShelf(TableProfiles.STUDY,back={}) }
+        }
+        waitFor("训练桌")
+        ui.onNodeWithTag("familyCounts").assertDoesNotExist()
+        ui.onNodeWithTag("familyOptIn").performScrollTo().assertIsOff().performClick()
+        waitFor("尚未选择球桌。手动档案和模板不参与。")
+        ui.onNodeWithTag("table-${current.head.id}").performScrollTo().performClick()
+        waitFor("对比上一版")
+        click("对比上一版")
+        ui.onNodeWithTag("contributeDesk").assertDoesNotExist()
+        click("查看当前版")
+        ui.onNodeWithTag("contributeDesk").performScrollTo().assertIsOff().performClick()
+        ui.waitUntil(15000) {
+            ui.onAllNodes(hasTestTag("contributeDesk") and isOn() and isEnabled()).fetchSemanticsNodes().size == 1
+        }
+        ui.onNodeWithContentDescription("返回球桌列表").performClick()
+        ui.onNodeWithTag("familyCounts").performScrollTo().assertTextContains("已选 1 张",substring=true)
+        ui.onNodeWithTag("familyOptIn").performScrollTo().assertIsOn().performClick()
+        ui.waitUntil(15000) {
+            ui.onAllNodesWithTag("familyCounts").fetchSemanticsNodes().isEmpty()
+        }
+        ui.onNodeWithTag("familyOptIn").assertIsOff().performClick()
+        waitFor("尚未选择球桌。手动档案和模板不参与。")
+        val loaded = TableArchive(root).catalog()
+        assertFalse(loaded.families.participating(loaded.entries.single()))
+    }
+
+    @Test
     fun restoringEditorKeepsSameRevisionAndDiscardsDraftAfterAnInterveningUndo() {
         val original = store.create("修订",TableShape.template(TableProfiles.STUDY.table))
         val restore = StateRestorationTester(ui)

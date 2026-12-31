@@ -73,17 +73,17 @@ internal class RevisitRig(val store: TableArchive, val key: ScanKey = ScanKey("s
         return TablePhoto(m.optics.info,image)
     }
 
-    fun enroll(seed: Int, sites: Set<RailSite> = RailSite.all): ArchivedTable {
+    fun enroll(seed: Int, sites: Set<RailSite> = RailSite.all, family: TableFamily? = null): ArchivedTable {
         fun read(side: Int): LandmarkReader.View {
             val m = requireNotNull(frame(side))
             return requireNotNull(reader.read(m.ticket,now,texture(m,seed),m.optics,
                 m.points(reader.table,TableDirection.SAME),m.checks(reader.table,TableDirection.SAME),sites))
         }
         val marks = requireNotNull(reader.combine(read(-780),read(780),now))
-        return store.create("训练桌",shape,marks)
+        return store.create("训练桌",shape,marks,family)
     }
 
-    fun visit() = TableRevisit(reader,store.catalog(),registration,{ active },{ now })
+    fun visit(catalog: TableCatalog = store.catalog()) = TableRevisit(reader,catalog,registration,{ active },{ now })
 
     fun begin(scan: ScanState) = scan.beginRevisit(nearest,requireNotNull(frame(-760)).ticket,
         shape,reader.surface,store.catalog(),registration) { now }

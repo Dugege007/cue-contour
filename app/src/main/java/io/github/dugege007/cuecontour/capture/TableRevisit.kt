@@ -69,6 +69,24 @@ internal class TableRevisit(
         return Finding(result,measures,view).also { pending = it }
     }
 
+    class InitialFit internal constructor(val seed: JawSeed, val priority: List<ShoulderSite>, val source: String)
+
+    /** 只在用户选择作为新桌、第二视角仍有效且装配已独立核实后，给本帧的初扫计算一个起点。 */
+    fun initialFit(
+        finding: Finding, family: TableFamily, site: ShoulderSite, confirmedNew: Boolean,
+    ): InitialFit? {
+        if (!confirmedNew || !active() || pending !== finding ||
+            finding.result.status !in setOf(RevisitStatus.NEW,RevisitStatus.MODEL_ONLY)) return null
+        val firstView = first ?: return null
+        if (!family.supports(reader.shape) || reader.combine(firstView,finding.view,nowNs()) == null) return null
+        val jaw = site.jaw(reader.shape) ?: return null
+        if (jaw.radius.locked || jaw.tangent.locked) return null
+        val prior = catalog.families.verified(family) ?: return null
+        val start = prior.parts[site]?.start ?: return null
+        if (!active() || !reader.current(finding.view,nowNs())) return null
+        return InitialFit(start,prior.priority,prior.version)
+    }
+
     /** 用命中的原版重新解算，历史位姿和初筛解均不复用。不能据此更新档案。 */
     fun review(finding: Finding): Review? {
         if (!active() || pending !== finding || !reader.current(finding.view,nowNs())) return null

@@ -155,6 +155,14 @@ internal fun TableShelf(
                             }
                         }
                     }
+                    if (pick == null) {
+                        FamilySettings(index.families,busy) { enabled ->
+                            refresh {
+                                store.allowFamily(index.families.consent,enabled)
+                                null
+                            }
+                        }
+                    }
                 } else {
                     val suggested = update?.takeIf { it.base.head == current.head }
                     TableDetails(current, store, busy,
@@ -181,6 +189,15 @@ internal fun TableShelf(
                         },
                         undo = { action = "撤回" },
                         forget = { action = "忘记" },
+                        contribution = {
+                            if (pick == null && index.families.consent.enabled) {
+                                ContributionSetting(current,index.families,busy) { enabled ->
+                                    refresh {
+                                        store.contribute(current.head,index.families.consent,enabled).head.id
+                                    }
+                                }
+                            }
+                        },
                     )
                 }
             }
@@ -226,7 +243,7 @@ internal fun TableShelf(
             onDismissRequest = { if (!busy) action = null },
             title = { Text(if (deleting) "忘记这张桌？" else "撤回本次修改？") },
             text = { Text(if (deleting)
-                "移除「${current.current.name}」的所有版本和本机参考数据。保留历史球局和录像，忘记后无法恢复。"
+                "移除「${current.current.name}」的所有版本、定位细节和同型贡献。保留历史球局和录像，忘记后无法恢复。"
             else "恢复上一版的名称和参数，已保存的球局保持原样。") },
             confirmButton = {
                 TextButton({
@@ -248,6 +265,7 @@ private fun TableDetails(
     entry: ArchivedTable, store: TableArchive, busy: Boolean, select: (() -> Unit)?,
     undo: () -> Unit, forget: () -> Unit, editShoulder: () -> Unit, proposal: (() -> Unit)?,
     details: (Boolean) -> Unit, change: (TableChange) -> Unit,
+    contribution: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     var prior by remember(entry.head) { mutableStateOf<TableVersion?>(null) }
@@ -311,6 +329,7 @@ private fun TableDetails(
     Text("仅供辅助标定。预览包含推定外观，未验证实桌身份和进袋几何。", style = MaterialTheme.typography.bodySmall,
         color = colors.onSurfaceVariant)
     RevisionResult(shown.evidence)
+    if (!comparing) contribution()
     if (!comparing && entry.head.condition != TableChange.REPAIR) {
         OutlinedButton(editShoulder,enabled=!busy,modifier=Modifier.fillMaxWidth()) { Text("校对袋肩") }
         if (proposal != null) Button(proposal,enabled=!busy,modifier=Modifier.fillMaxWidth()) {

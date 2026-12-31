@@ -7,12 +7,14 @@ import org.json.JSONObject
 internal data class TableVersion(
     val id: String, val parent: String?, val number: Int, val name: String, val shape: TableShape,
     val landmarks: LandmarkSet? = null, val evidence: RevisionEvidence = RevisionEvidence(),
+    val family: TableFamily? = null,
 ) {
     init {
         require(id.validId() && number > 0 && (number == 1) == (parent == null))
         require(parent == null || (parent.validId() && parent != id))
         require(name.isNotBlank() && name == name.trim() && name.length <= 32 && name.none { it.isISOControl() })
         require(landmarks == null || shape.identifiable())
+        require(family == null || landmarks != null && family.supports(shape))
         evidence.check(shape,landmarks)
     }
 
@@ -33,6 +35,7 @@ internal fun TableVersion.toJson(table: String) = JSONObject().apply {
     put("length", shape.length.encode())
     put("ball", shape.ball?.encode())
     landmarks?.let { put("marks",it.encode()) }
+    family?.let { put("family",it.encodeFamily()) }
     if (evidence.parts.isNotEmpty() || evidence.addedSites > 0) put("review",evidence.encode())
     put("rails", JSONObject().also { all ->
         shape.rails.forEach { (id, rail) ->
@@ -107,6 +110,7 @@ internal fun JSONObject.readVersion(table: String, id: String): TableVersion {
     )
     val marks = if (has("marks")) getJSONObject("marks").marks() else null
     val evidence = if (has("review")) RevisionEvidence.read(getJSONObject("review")) else RevisionEvidence()
+    val family = if (has("family")) getJSONObject("family").familyKey() else null
     return TableVersion(id, if (has("parent")) getString("parent") else null, getInt("number"), getString("name"),
-        shape,marks,evidence)
+        shape,marks,evidence,family)
 }

@@ -7,7 +7,7 @@ internal class ShoulderRig(
     val shape: TableShape = surveyedShape(), texture: Int = 87, val width: Int = 1024, val height: Int = 1200,
 ) {
     val site = ShoulderSite(RailId.RIGHT_TOP,false)
-    val memory = VisitFixture(shape).save("T20",texture)
+    val memory = VisitFixture(shape).save("T20-$texture",texture)
     val match = with(VisitFixture(shape)) {
         search.compare(listOf(memory),observe(texture,-720),observe(texture,780),now)
     }

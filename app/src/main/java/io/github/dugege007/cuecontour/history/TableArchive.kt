@@ -15,18 +15,23 @@ import java.io.IOException
 internal data class TableHead(
     val id: String, val version: String, val generation: String, val sequence: Int,
     val automaticDetails: Boolean = false, val condition: TableChange = TableChange.NONE,
+    val familyToken: String? = null,
 ) {
     init {
         require(id.validId() && version.validId() && generation.validId() && sequence > 0)
         require(condition != TableChange.RELOCATED && (!automaticDetails || condition == TableChange.NONE))
+        require(familyToken == null || familyToken.validId() && condition == TableChange.NONE)
     }
 }
 
 internal data class ArchivedTable(val head: TableHead, val current: TableVersion)
 internal class ExpiredTableUpdate : IllegalStateException()
 internal class TableCatalog(
-    val entries: List<ArchivedTable>, val unreadable: Int, val pendingCleanup: Int, val current: () -> Boolean,
-)
+    val entries: List<ArchivedTable>, val unreadable: Int, val pendingCleanup: Int, consent: FamilyConsent,
+    val current: () -> Boolean,
+) {
+    val families = FamilyIndex(consent,entries,unreadable == 0,current)
+}
 
 /** 只在 IO 线程访问。索引由有效指针重建，不扫描未提交的修订，也不加载网格。 */
 internal class TableArchive(
@@ -38,6 +43,12 @@ internal class TableArchive(
 
     private val heads get() = File(root, "heads")
     private val removed get() = File(root, "forgotten")
+    private val usage get() = File(root,"family-use.json")
+    private fun revoked(token: String) = File(root,"family-off/$token")
+    private fun markRevoked(token: String, failure: IOException) {
+        val marker = revoked(token)
+        if (!marker.isDirectory && !marker.mkdirs()) throw failure
+    }
     private fun pointer(id: String) = File(heads, "$id.json")
     private fun archive(id: String) = File(root, "versions/$id")
     private fun forgotten(id: String) = File(removed, id).exists()
@@ -59,7 +70,7 @@ internal class TableArchive(
             }
         }
         val index = generation
-        TableCatalog(tables.sortedWith(compareBy({ it.current.name }, { it.head.id })), errors, pending) {
+        TableCatalog(tables.sortedWith(compareBy({ it.current.name }, { it.head.id })), errors, pending,readConsent()) {
             index == generation
         }
     }
@@ -71,10 +82,12 @@ internal class TableArchive(
         current.parent?.let { readVersion(head.id, it).also { prior -> require(prior.number < current.number) } }
     }
 
-    fun create(name: String, shape: TableShape, landmarks: LandmarkSet? = null): ArchivedTable = synchronized(lock) {
+    fun create(
+        name: String, shape: TableShape, landmarks: LandmarkSet? = null, family: TableFamily? = null,
+    ): ArchivedTable = synchronized(lock) {
         val id = newId()
         check(!archive(id).exists() && !pointer(id).exists() && !forgotten(id))
-        append(id, null, name, shape, landmarks)
+        append(id, null, name, shape, landmarks,family=family)
     }
 
     fun revise(base: TableHead, name: String, shape: TableShape): ArchivedTable = synchronized(lock) {
@@ -90,7 +103,52 @@ internal class TableArchive(
         val entry = requireCurrent(base)
         require(!enabled || entry.current.landmarks != null)
         if (base.automaticDetails == enabled) entry
-        else activate(base.id,entry.current,base.sequence,enabled,base.condition)
+        else activate(base.id,entry.current,base.sequence,enabled,base.condition,base.familyToken)
+    }
+
+    private fun readConsent(): FamilyConsent {
+        if (!usage.exists() && !File(usage.path+".bak").exists()) return FamilyConsent()
+        return try {
+            val policy = readJson(usage)
+            require(policy.get("v") == 1)
+            val policyState = FamilyConsent(policy.get("token") as String,policy.get("enabled") as Boolean)
+            if (policyState.enabled && revoked(requireNotNull(policyState.token)).exists())
+                policyState.copy(enabled=false) else policyState
+        } catch (_: Exception) {
+            FamilyConsent(unreadable=true)
+        }
+    }
+
+    fun allowFamily(base: FamilyConsent, enabled: Boolean): FamilyConsent = synchronized(lock) {
+        require(!base.unreadable && base == readConsent())
+        if (base.enabled == enabled) return@synchronized base
+        val consent = FamilyConsent(newId(),enabled)
+        val data = JSONObject().put("v",1).put("token",consent.token).put("enabled",enabled)
+        generation++
+        try {
+            writeJson(usage,data,available)
+        } catch (e: IOException) {
+            // 停用优先。与忘记桌档相同，常规写入缺空间时可只写不含几何的撤权标记。
+            if (enabled) throw e
+            markRevoked(requireNotNull(base.token),e)
+            return@synchronized readConsent().also { check(!it.enabled) }
+        }
+        readConsent().also { check(it == consent) }
+    }
+
+    fun contribute(base: TableHead, consent: FamilyConsent, enabled: Boolean): ArchivedTable = synchronized(lock) {
+        val entry = requireCurrent(base)
+        require(consent.enabled && consent == readConsent())
+        if (enabled) requireNotNull(entry.reviewedDesk(consent,granting=true))
+        val token = if (enabled) consent.token else null
+        if (base.familyToken == token) return@synchronized entry
+        try {
+            activate(base.id,entry.current,base.sequence,base.automaticDetails,base.condition,token)
+        } catch (e: IOException) {
+            if (enabled) throw e
+            markRevoked(base.generation,e)
+            readCurrent(base.id).also { check(it.head.familyToken == null) }
+        }
     }
 
     fun accept(update: TableUpdate, confirmed: Boolean): ArchivedTable = synchronized(lock) {
@@ -111,8 +169,10 @@ internal class TableArchive(
     private fun append(
         id: String, base: ArchivedTable?, name: String, shape: TableShape, landmarks: LandmarkSet?,
         evidence: RevisionEvidence = RevisionEvidence(), active: () -> Boolean = { true },
+        family: TableFamily? = base?.current?.family?.takeIf { landmarks != null && it.supports(shape) },
     ): ArchivedTable {
-        val version = TableVersion(newId(), base?.current?.id, (base?.head?.sequence ?: 0) + 1, name.trim(), shape, landmarks, evidence)
+        val version = TableVersion(newId(), base?.current?.id, (base?.head?.sequence ?: 0) + 1,
+            name.trim(), shape, landmarks, evidence,family)
         validate(shape)
         val body = version.toJson(id)
         val file = File(archive(id), "${version.id}.json")
@@ -134,12 +194,13 @@ internal class TableArchive(
 
     private fun activate(
         id: String, version: TableVersion, sequence: Int, auto: Boolean, condition: TableChange,
+        familyToken: String? = null,
     ): ArchivedTable {
         check(!forgotten(id))
-        val head = TableHead(id, version.id, newId(), sequence,auto,condition)
+        val head = TableHead(id, version.id, newId(), sequence,auto,condition,familyToken)
         val pointer = JSONObject().put("v", 1).put("table", id).put("version", head.version)
             .put("generation", head.generation).put("sequence", sequence).put("autoDetails",auto)
-            .put("condition",condition.name)
+            .put("condition",condition.name).put("contribution",familyToken)
         generation++
         writeJson(pointer(id), pointer, available)
         return readCurrent(id).also { check(it.head == head) }
@@ -178,13 +239,16 @@ internal class TableArchive(
         require(id.validId() && !forgotten(id))
         val json = readJson(pointer(id))
         require(json.get("v") == 1 && json.getString("table") == id)
-        val head = TableHead(id, json.getString("version"), json.getString("generation"), json.getInt("sequence"),
+        val saved = TableHead(id, json.getString("version"), json.getString("generation"), json.getInt("sequence"),
             if (json.has("autoDetails")) json.get("autoDetails") as Boolean else false,
-            if (json.has("condition")) TableChange.valueOf(json.getString("condition")) else TableChange.NONE)
+            if (json.has("condition")) TableChange.valueOf(json.getString("condition")) else TableChange.NONE,
+            if (json.has("contribution")) json.get("contribution") as String else null)
+        val head = if (saved.familyToken != null && revoked(saved.generation).exists())
+            saved.copy(familyToken=null) else saved
         val record = readVersion(id, head.version)
         require(record.number <= head.sequence && (!head.automaticDetails || record.landmarks != null))
         val usable = if (head.condition == TableChange.NONE) record
-            else record.copy(landmarks=null,evidence=RevisionEvidence())
+            else record.copy(landmarks=null,evidence=RevisionEvidence(),family=null)
         return ArchivedTable(head,usable)
     }
 

@@ -6,11 +6,13 @@ import io.github.dugege007.cuecontour.history.*
 import kotlin.math.*
 
 /** 一张独立合成实桌。定位和核验输入不共用像点，也不依赖手机相机。 */
-internal class RevisionRig(store: TableArchive, seed: Int = 53, partial: Boolean = false) {
+internal class RevisionRig(
+    store: TableArchive, seed: Int = 53, partial: Boolean = false, family: TableFamily? = null,
+) {
     val rig = RevisitRig(store)
     private val index = seed
     private val skip = setOf(RailSite(RailId.TOP,1),RailSite(RailId.RIGHT_TOP,2))
-    val original = rig.enroll(seed,if (partial) RailSite.all-skip else RailSite.all)
+    val original = rig.enroll(seed,if (partial) RailSite.all-skip else RailSite.all,family)
     val site = ShoulderSite(RailId.RIGHT_TOP,false)
     private fun frame(review: TableRevisit.Review, dx: Int, dy: Int) =
         requireNotNull(review.follow(requireNotNull(rig.frame(dx,dy))))

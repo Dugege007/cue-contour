@@ -3,11 +3,14 @@ package io.github.dugege007.cuecontour.core
 import kotlin.math.*
 
 enum class HudMode { TARGET, ROUTE, CONTACT, AIM }
-data class HudStyle(val mode: HudMode, val contact: Boolean, val ribbon: Boolean, val strokePx: Double) {
+data class HudStyle(
+    val mode: HudMode, val contact: Boolean, val ribbon: Boolean, val strokePx: Double,
+    val motion: CueMotion? = CueMotion.STUN,
+) {
     init { require(strokePx in .5..32.0) }
 }
 
-enum class ShotMark { CUE, SELECTED, BLOCKED, ARROW, CENTER, BOUNDARY, POCKET, GHOST, DASH, END, CONTACT }
+enum class ShotMark { CUE, SELECTED, BLOCKED, ARROW, CENTER, BOUNDARY, POCKET, GHOST, DASH, END, CONTACT, TRAVEL, SCRATCH }
 data class ShotStroke(val mark: ShotMark, val line: InkSegment)
 data class ShotDot(val mark: ShotMark, val at: ImagePoint, val radiusPx: Double)
 
@@ -16,6 +19,7 @@ class ProjectedShot internal constructor(
     val observed: RegisteredBalls, val result: ShotAnalysis, val plan: ShotPlan?,
     val style: HudStyle, val aim: CueAim?, val target: Ball?,
     val strokes: List<ShotStroke>, val dots: List<ShotDot>, val ribbon: ClothRibbon?,
+    val travel: CueTravel?, val travelRibbons: List<ClothRibbon>,
 ) {
     fun valid(nowNs: Long) = observed.valid(nowNs)
     fun stance(nowNs: Long) = if (style.mode != HudMode.AIM || aim == null || !valid(nowNs)) null
@@ -75,16 +79,24 @@ fun RegisteredBalls.projectShot(
     if (selected != null) draw.mark(selected,blocked=false)
     val aim = solution?.takeIf { selected != null && visible(cue,nowNs) }
     var strip: ClothRibbon? = null
+    var travel: CueTravel? = null
+    val strips = mutableListOf<ClothRibbon>()
     if (plan != null && aim != null && selected != null) {
         if (style.mode == HudMode.TARGET) draw.arrow(aim,plan)
         if (style.mode == HudMode.ROUTE) draw.route(aim,plan)
         if (style.mode != HudMode.TARGET && style.contact) {
             draw.contact(aim,selected)
             if (style.ribbon) strip = ClothRibbon.project(frame,aim,draw.cloth,nowNs) else draw.dashes(aim)
+            travel = style.motion?.let { aim.travel(layout, it) }
+            if (travel != null) for (leg in travel.legs) {
+                if (style.ribbon) {
+                    ClothRibbon.project(frame,aim,draw.cloth,nowNs,leg,travel.budgetMm)?.let(strips::add)
+                } else draw.travelDashes(leg, travel.scratch != null)
+            }
         }
     }
     if (!valid(nowNs)) return null
-    return ProjectedShot(this,result,plan,style,aim,selected,draw.lines.toList(),draw.dots.toList(),strip)
+    return ProjectedShot(this,result,plan,style,aim,selected,draw.lines.toList(),draw.dots.toList(),strip,travel,strips)
 }
 
 private class ShotDrawing(
@@ -181,15 +193,23 @@ private class ShotDrawing(
 
     fun dashes(aim: CueAim) {
         val ink = avoidExcept(balls.cue)
-        val path = aim.ghost-aim.cue
-        val count = max(1,(path.length/(2*r)).roundToInt())
-        for (i in 0..count) {
-            val a = aim.cue+path*max(.0,(i-.30)/count)
-            val b = aim.cue+path*min(1.0,(i+.30)/count)
-            segment(ShotMark.DASH,a,b,r,ink)
-        }
+        dashed(aim.cue,aim.ghost,ShotMark.DASH,ink)
         dot(ShotMark.END,frame.screen(aim.cue.atHeight(r)),px,ink)
         dot(ShotMark.END,frame.screen(aim.ghost.atHeight(r)),px,ink)
+    }
+
+    fun travelDashes(leg: CueLeg, risk: Boolean) {
+        dashed(leg.start,leg.end,if (risk) ShotMark.SCRATCH else ShotMark.TRAVEL,cloth)
+    }
+
+    private fun dashed(start: TablePoint, end: TablePoint, mark: ShotMark, ink: FrameInk) {
+        val path = end-start
+        val count = max(1,(path.length/(2*r)).roundToInt())
+        for (i in 0..count) {
+            val a = start+path*max(.0,(i-.30)/count)
+            val b = start+path*min(1.0,(i+.30)/count)
+            segment(mark,a,b,r,ink)
+        }
     }
 
     private fun ImagePoint.distancePx(other: ImagePoint) = hypot(xPx-other.xPx,yPx-other.yPx)

@@ -4,6 +4,31 @@ import kotlin.math.*
 import kotlin.test.*
 
 class ProjectedShotTest {
+    @Test fun outgoingLegUsesTheSelectedProjectionAndHasNoStaleFallback() {
+        val balls = AimFixture.practice.toMutableList()
+        balls[0] = balls[0].copy(center = TablePoint(180.0, 980.0))
+        with(AimFixture(balls = balls)) {
+            val current = ready()
+            val guide = draw(current, HudMode.CONTACT)
+            val path = assertNotNull(guide.travel)
+            val leg = path.legs.single()
+            assertTrue(leg.end.yMm > leg.start.yMm)
+            assertTrue(guide.strokes.any { it.mark == ShotMark.TRAVEL })
+            assertTrue(guide.travelRibbons.isEmpty())
+            val band = draw(current, HudMode.CONTACT, strip = true)
+            val mid = screen(current.frame,leg.start + (leg.end - leg.start) * .5,0.0)
+            assertTrue(band.travelRibbons.single().opacity(mid.xPx.toInt(),mid.yPx.toInt()) > 0)
+            assertTrue(band.strokes.none { it.mark == ShotMark.TRAVEL })
+            assertNull(draw(current,HudMode.TARGET).travel)
+            assertNull(draw(current,HudMode.CONTACT, contact = false).travel)
+            val off = HudStyle(HudMode.AIM,true,false,1.0,null)
+            assertNull(assertNotNull(current.projectShot(result,planIndex,off,time)).travel)
+            live = false
+            assertFalse(guide.valid(time))
+            assertNull(current.projectShot(result,planIndex,off,time))
+        }
+    }
+
     private fun ImagePoint.distance(p: ImagePoint) = hypot(xPx-p.xPx,yPx-p.yPx)
 
     @Test

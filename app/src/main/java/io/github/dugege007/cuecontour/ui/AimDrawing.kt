@@ -23,6 +23,11 @@ import kotlin.math.roundToInt
 
 /** 取景画面只叠加细线。透明度图保留投影像素网格，不随后续窗口缩放。 */
 internal class AimDrawing(val shot: ProjectedShot) {
+    private val outgoing = shot.travelRibbons.map {
+        val color = if (shot.travel?.scratch != null) 0xFF525D else 0x98FFDA
+        val image = Bitmap.createBitmap(it.pixels(color),it.width,it.height,Bitmap.Config.ARGB_8888)
+        image.asImageBitmap() to Offset(it.left.toFloat(),it.top.toFloat())
+    }
     private val strip = shot.ribbon?.let {
         Bitmap.createBitmap(it.pixels(0xA8F7FF),it.width,it.height,Bitmap.Config.ARGB_8888).asImageBitmap()
     }
@@ -39,8 +44,11 @@ internal class AimDrawing(val shot: ProjectedShot) {
         clipRect(top=top,bottom=bottom) {
             val ribbon = shot.ribbon
             if (ribbon != null && strip != null) drawImage(strip,Offset(ribbon.left.toFloat(),ribbon.top.toFloat()))
+            for ((image, origin) in outgoing) drawImage(image,origin)
             for (outline in listOf(true,false)) for ((mark,line) in shot.strokes) {
                 val ink = when (mark) {
+                    ShotMark.TRAVEL -> Color(0xFF98FFDA)
+                    ShotMark.SCRATCH -> Color(0xFFFF525D)
                     ShotMark.BLOCKED -> Color(0xFFFF8078)
                     ShotMark.CUE,ShotMark.GHOST,ShotMark.DASH -> cool
                     ShotMark.BOUNDARY -> gold.copy(.65f)

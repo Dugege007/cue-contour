@@ -87,7 +87,8 @@ internal fun ShotControls(
         val narrow = textWidth < 242.dp
         // 切组会依次经历计算、无解或有解。保持控件区的最小高度，避免改变台面尺寸和缩放。
         val minHeight = if (session.seed == null) 0.dp else {
-            val stats = with(density) { (if (narrow) 61.sp else 40.sp).toDp() }
+            // 三行读数及大字体中文的实际字面高度，窄屏的厚度另起一行。
+            val stats = with(density) { (if (narrow) 85.sp else 64.sp).toDp() }
             val chips = if (display.options.experimental) 54.dp else 0.dp
             // 组别行、读数或下一条按钮、路线操作行，含间距和像素取整余量。
             48.dp + maxOf(48.dp, stats) + 48.dp + 20.dp + chips
@@ -177,6 +178,11 @@ private fun ShotDetails(
                     Modifier.testTag("shotStats"), fontSize = if (compact) 16.sp else 18.sp,
                     lineHeight = 21.sp, fontWeight = FontWeight.SemiBold,
                 )
+                display.travel?.let { path ->
+                    Text(path.caption, Modifier.testTag("travelHint"),
+                        color = if (path.scratch != null) colors.error else colors.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall, lineHeight = 16.sp)
+                }
             }
             if (result.plans.size > 1) {
                 IconButton({ update(session.copy(planIndex = (index + 1) % result.plans.size)) }) {
@@ -307,6 +313,32 @@ internal fun GuideChoices(options: ViewOptions) {
             }
         }
     }
+    if (options.contact) {
+        Text("母球走位", fontWeight = FontWeight.Bold)
+        FlowRow(Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((value, label) in listOf(CueMotion.STUN to "定杆", CueMotion.ROLL to "自然滚动", null to "不显示")) {
+                FilterChip(options.travelMode == value, { options.chooseTravel(value) },
+                    label = { Text(label) }, modifier = Modifier.testTag("travel-${value?.name ?: "off"}"))
+            }
+        }
+        Text("绿线示意碰后方向，长度取来程一半。红线提示自落风险。定杆按碰撞时无前后旋计算，滚动只示意最终方向。均不预测停球点。",
+            style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+internal val CueTravel.caption: String get() {
+    if (end == TravelEnd.STOP) return "定杆 · 正碰停球"
+    val label = if (motion == CueMotion.STUN) "定杆" else "滚动"
+    val detail = when {
+        beyond -> "延长有自落风险"
+        scratch != null -> "有自落风险"
+        end == TravelEnd.BALL -> "遇球截断"
+        end == TravelEnd.JAW -> "袋肩待判"
+        legs.size > 1 -> "碰库参考"
+        else -> return "$label · 分离角 ${degrees(requireNotNull(separationDeg))}"
+    }
+    return "$label · $detail"
 }
 
 @Composable

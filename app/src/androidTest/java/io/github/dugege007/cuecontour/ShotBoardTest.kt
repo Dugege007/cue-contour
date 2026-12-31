@@ -38,6 +38,39 @@ class ShotBoardTest {
     }
 
     private fun click(text: String) = rule.onNodeWithText(text).performScrollTo().performClick()
+
+    @Test
+    fun travelChoiceKeepsTheRouteAndDisappearsWhenEditing() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = ViewOptions(context)
+        val initial = prefs.travelMode
+        val contact = prefs.contact
+        try {
+            if (!contact) prefs.toggleContact()
+            prefs.chooseTravel(CueMotion.STUN)
+            state = TrainingSession.random(Drill.HALF.seed).getOrThrow()
+            launch()
+            val original = stats()
+            fun choose(tag: String) {
+                click("视图")
+                rule.onNodeWithTag("travel-$tag").performScrollTo().performClick()
+                rule.onNodeWithText("完成").performClick()
+                assertEquals(original, stats())
+            }
+            rule.onNodeWithTag("travelHint").assertTextContains("定杆", substring = true)
+            choose("ROLL")
+            rule.onNodeWithTag("travelHint").assertTextContains("滚动", substring = true)
+            assertEquals(CueMotion.ROLL, ViewOptions(context).travelMode)
+            choose("off")
+            rule.onNodeWithTag("travelHint").assertDoesNotExist()
+            choose("STUN")
+            click("调整球位")
+            rule.onNodeWithTag("travelHint").assertDoesNotExist()
+        } finally {
+            prefs.chooseTravel(initial)
+            if (!contact) prefs.toggleContact()
+        }
+    }
     private fun stats(): String {
         rule.waitUntil(timeoutMillis = 6000) { rule.onAllNodesWithTag("shotStats").fetchSemanticsNodes().size == 1 }
         return rule.onNodeWithTag("shotStats").fetchSemanticsNode().config[SemanticsProperties.Text].first().text

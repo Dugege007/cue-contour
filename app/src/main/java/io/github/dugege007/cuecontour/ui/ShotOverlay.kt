@@ -81,6 +81,7 @@ internal fun DrawScope.drawRoutes(view: ShotDisplay, map: TableMap) {
         drawCircle(chosen, width * 2, map.at(hit.contact))
     }
     if (!view.options.contact) return
+    view.travel?.let { drawTravel(it, view.options.style, map, width) }
     if (view.options.style == LineStyle.RIBBON) {
         val path = Path().apply {
             for ((i, point) in aim.ribbon(map.table.ballDiameterMm / 2).withIndex()) {
@@ -100,6 +101,41 @@ internal fun DrawScope.drawRoutes(view: ShotDisplay, map: TableMap) {
             val a = ((i - .30f) / pieces).coerceAtLeast(0f)
             val b = ((i + .30f) / pieces).coerceAtMost(1f)
             drawLine(cuePath, cue + segment * a, cue + segment * b, width, StrokeCap.Round)
+        }
+    }
+}
+
+private fun DrawScope.drawTravel(travel: CueTravel, style: LineStyle, map: TableMap, width: Float) {
+    val ink = if (travel.scratch != null) Color(0xFFFF525D) else Color(0xFF98FFDA)
+    val r = map.radius
+    for (leg in travel.legs) {
+        val from = map.at(leg.start)
+        val to = map.at(leg.end)
+        val delta = to - from
+        if (delta.getDistance() < .1f) continue
+        if (style == LineStyle.RIBBON) {
+            val stops = Array(9) { i ->
+                val fraction = (leg.beforeMm + leg.lengthMm * i / 8) / travel.budgetMm
+                i / 8f to ink.copy(alpha = travelOpacity(fraction).toFloat())
+            }
+            drawLine(Brush.linearGradient(*stops, start = from, end = to), from, to, 2 * r)
+        } else {
+            val count = max(1, (delta.getDistance() / (2 * r)).roundToInt())
+            for (i in 0..count) {
+                drawLine(ink, from + delta * max(0f, (i - .30f) / count),
+                    from + delta * min(1f, (i + .30f) / count), width, StrokeCap.Round)
+            }
+        }
+        if (leg.beforeMm > 0) {
+            drawCircle(ink, width * 1.45f, from)
+            if (delta.getDistance() > 2 * r) {
+                val u = delta / delta.getDistance()
+                val tip = from + u * (1.7f * r)
+                for (sign in listOf(-1, 1)) {
+                    drawLine(ink, tip, tip - u * (.8f * r) + Offset(-u.y, u.x) * (sign * .48f * r),
+                        width, StrokeCap.Round)
+                }
+            }
         }
     }
 }

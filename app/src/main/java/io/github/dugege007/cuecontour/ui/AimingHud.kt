@@ -49,7 +49,7 @@ internal fun AimingHud(
     val time = tick ?: 0L
     val scale = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
     val stroke = with(density) { 1.6.dp.toPx().toDouble() }
-    val style = HudStyle(session.mode,options.contact,options.style == LineStyle.RIBBON,stroke)
+    val style = HudStyle(session.mode,options.contact,options.style == LineStyle.RIBBON,stroke,options.travelMode)
     val index = session.index
     LaunchedEffect(query,session.ended) {
         if (!session.ended && session.analysis == null) {
@@ -78,7 +78,8 @@ internal fun AimingHud(
         val shot = drawing?.shot
         fun stillValid(now: Long) = view != null && session.accepts(view,now) &&
             session.analysis === result && session.index == index && session.mode == style.mode &&
-            options.contact == style.contact && (options.style == LineStyle.RIBBON) == style.ribbon
+            options.contact == style.contact && options.travelMode == style.motion &&
+            (options.style == LineStyle.RIBBON) == style.ribbon
         val opacity = remember(shot,time,options.automaticAim,scale) {
             if (view == null && tick != null) 0f // 转屏时暂等匹配的变换，不重置渐显进度。
             else session.fade.sample(if (options.automaticAim) shot?.stance(time) else null,time,scale == 0f).toFloat()
@@ -108,6 +109,7 @@ internal fun AimingHud(
                 Modifier.align(Alignment.TopCenter).padding(top = top)
                     .height((minOf(maxHeight/2,maxHeight-bottom)-top).coerceAtLeast(0.dp)).fillMaxWidth())
         }
+        val travel = shot?.travel
         val title = when {
             session.moving -> "球已移动，请停稳后重扫"
             session.ended -> "本局已结束，请重扫"
@@ -117,6 +119,7 @@ internal fun AimingHud(
             result.canConfirmClear -> "核对本组 · 确认已清组"
             session.currentPlan == null -> "暂无直进 · 查看原因"
             shot?.aim == null -> "请让母球和目标球同时入画"
+            travel?.scratch != null -> travel.caption
             else -> {
                 val plan = requireNotNull(session.currentPlan)
                 val hint = if (!options.contact && style.mode != HudMode.TARGET) " · 击球点已关" else ""

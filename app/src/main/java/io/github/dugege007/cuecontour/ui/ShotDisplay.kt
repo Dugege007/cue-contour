@@ -24,6 +24,18 @@ internal class ViewOptions(private val settings: SharedPreferences) {
     var automaticAim by mutableStateOf(settings.all["automaticAim"] as? Boolean ?: true)
         private set
     var experimental by mutableStateOf(false)
+    var travelMode by mutableStateOf(
+        when (settings.all["cueMotion"]) {
+            "off" -> null
+            CueMotion.ROLL.name -> CueMotion.ROLL
+            else -> CueMotion.STUN
+        }
+    )
+        private set
+    fun chooseTravel(next: CueMotion?) {
+        travelMode = next
+        settings.edit { putString("cueMotion", next?.name ?: "off") }
+    }
     fun choose(next: LineStyle) {
         style = next
         settings.edit { putString("guide", next.name) }
@@ -48,6 +60,7 @@ internal data class ShotDisplay(
     val showAim: Boolean,
     val toggleAim: () -> Unit,
     val preview: (Int) -> Unit,
+    val travel: CueTravel?,
 ) {
     val ball get() = analysis?.layout?.balls?.find { it.id == plan?.targetBallId }
 }
@@ -91,6 +104,10 @@ internal fun rememberShotDisplay(session: TrainingSession): ShotDisplay {
             draft.table.ballDiameterMm,
         )
     }
+    val motion = options.travelMode.takeIf { options.contact }
+    val travel = remember(analysis, aim, motion) {
+        if (aim != null && analysis != null && motion != null) aim.travel(analysis.layout, motion) else null
+    }
     return ShotDisplay(analysis, plan, aim, bands, shoulder, options,
-        showAim, { showAim = !showAim }, { preview = it })
+        showAim, { showAim = !showAim }, { preview = it }, travel)
 }

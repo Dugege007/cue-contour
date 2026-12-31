@@ -13,19 +13,24 @@ class ClothRibbon private constructor(
 
     companion object {
         /** 沿每条显示射线反投到台布。后半圆与直带只计一次，球心线不参与这项运算。 */
-        internal fun project(frame: TrackedFrame, aim: CueAim, ink: FrameInk, nowNs: Long): ClothRibbon? {
+        internal fun project(
+            frame: TrackedFrame, aim: CueAim, ink: FrameInk, nowNs: Long,
+            leg: CueLeg? = null, budgetMm: Double = 0.0,
+        ): ClothRibbon? {
             if (!frame.valid(nowNs)) return null
             val r = frame.table.ballDiameterMm/2
-            val path = aim.ghost-aim.cue
+            val from = leg?.start ?: aim.cue
+            val to = leg?.end ?: aim.ghost
+            val path = to - from
             val length = path.length
             if (length <= EPS) return null
             val u = path.unit
             val n = u.right
             val camera = frame.camera
             val viewport = frame.preview
-            val base = aim.cue-u*r
+            val base = if (leg == null) from-u*r else from
             // 外包四边形只限定遍历范围，实际圆头和宽度始终在台面坐标中判断。
-            val corners = listOf(base+n*r,base-n*r,aim.ghost-n*r,aim.ghost+n*r).map {
+            val corners = listOf(base+n*r,base-n*r,to-n*r,to+n*r).map {
                 viewport.unbounded(camera.project(it.atHeight(.0)) ?: return null)
             }
             val left = floor(corners.minOf { it.xPx }).toInt().coerceAtLeast(0)
@@ -47,8 +52,8 @@ class ClothRibbon private constructor(
             val dx = ray(1.0,.0)-start
             val dy = ray(.0,1.0)-start
             val eye = camera.eye
-            val ax = eye.x-aim.cue.xMm
-            val ay = eye.y-aim.cue.yMm
+            val ax = eye.x-from.xMm
+            val ay = eye.y-from.yMm
             fun sample(x: Double,y: Double): Double {
                 val z = start.z+dx.z*x+dy.z*y
                 if (z >= -1e-8) return .0
@@ -56,10 +61,10 @@ class ClothRibbon private constructor(
                 val px = ax+(start.x+dx.x*x+dy.x*y)*scale
                 val py = ay+(start.y+dx.y*x+dy.y*y)*scale
                 val s = px*u.x+py*u.y
-                if (s < -r || s >= length) return .0
+                if (s < -r || s >= length || (leg != null && s < 0)) return .0
                 val d = px*n.x+py*n.y
                 if (d*d+min(s,.0)*min(s,.0) > r*r) return .0
-                return ribbonAlpha(s/length)
+                return if (leg == null) ribbonAlpha(s/length) else travelOpacity((leg.beforeMm + s) / budgetMm)
             }
             for (y in top until bottom) {
                 var lo = Double.POSITIVE_INFINITY

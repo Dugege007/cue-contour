@@ -40,6 +40,7 @@ class RevisitResult internal constructor(
     val distinct: TableMemory? = null,
     val direction: TableDirection? = null,
     val matchingSites: Set<RailSite> = emptySet(),
+    val key: ScanKey? = null,
 )
 
 /** 合成开发门槛。输出为复核线索，不授予实拍绑定、更新、识球或推荐权限。 */
@@ -108,7 +109,7 @@ class TableRecognizer(private val reader: LandmarkReader) {
         }
         if (missingAlternative) return RevisitResult(RevisitStatus.NEED_VIEW,ids)
         if (best.direction.mirrored) return RevisitResult(RevisitStatus.MIRROR,ids)
-        return RevisitResult(RevisitStatus.DISTINCT,ids,best.memory,best.direction,best.matches)
+        return RevisitResult(RevisitStatus.DISTINCT,ids,best.memory,best.direction,best.matches,reader.key)
     }
 }
 

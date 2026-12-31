@@ -126,6 +126,9 @@ class BallFusionTest {
         val blocked = TableZone.entries.toSet() - TableZone.MIDDLE_LEFT
         fusion.offer(view(2, 160.0, reverse = true, visible = blocked))
         assertEquals(setOf(TableZone.MIDDLE_RIGHT), fusion.report().revisit)
+        assertEquals(1, fusion.report().zoneViews[TableZone.MIDDLE_RIGHT])
+        assertEquals(2, fusion.report().zoneViews[TableZone.MIDDLE_LEFT])
+        assertEquals(5, fusion.report().zoneViews.values.count { it == 2 })
         assertTrue(fusion.report().estimate.coverage < 1)
         val moved = listOf(base.first().copy(center = TablePoint(128.0, 2030.0))) + base.drop(1)
         assertEquals(ViewDecision.MOVED, fusion.offer(view(3, 161.0, moved)))

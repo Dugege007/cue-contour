@@ -95,6 +95,11 @@ class PhotoReviewTest {
         offer(render(2, 34.0))
         assertNull(scan.problem)
         assertEquals(2, scan.review?.count)
+        ui.onNodeWithTag("photoCoverage").assertExists()
+        val covered = requireNotNull(scan.review).report.zoneViews.values.count { it >= 2 }
+        assertTrue(covered > 0)
+        ui.onNodeWithText("多角度覆盖 $covered/6 区").assertExists()
+        ui.onNodeWithText("扫描完成", substring = true).assertDoesNotExist()
         click("查看多图对照")
         ui.onNodeWithTag("readOnlyComparison").assertExists()
         ui.onNodeWithText("确认球位").assertDoesNotExist()

@@ -10,16 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.dugege007.cuecontour.capture.PhotoReview
-import io.github.dugege007.cuecontour.core.TableZone
-
-private val TableZone.label get() = when (this) {
-    TableZone.TOP_LEFT -> "左上"
-    TableZone.TOP_RIGHT -> "右上"
-    TableZone.MIDDLE_LEFT -> "左中"
-    TableZone.MIDDLE_RIGHT -> "右中"
-    TableZone.BOTTOM_LEFT -> "左下"
-    TableZone.BOTTOM_RIGHT -> "右下"
-}
 
 @Composable
 internal fun PhotoReviewPanel(
@@ -33,11 +23,8 @@ internal fun PhotoReviewPanel(
             modifier = Modifier.testTag("readOnlyComparison"))
         Text("仅显示由多角度相互印证的候选。漏球和错位仍需核对，当前球局保持原样。",
             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-        if (report.revisit.isNotEmpty()) {
-            val labels = report.revisit.sortedBy { it.ordinal }.joinToString("、") { it.label }
-            Text("建议核对平面图的$labels 区域", style = MaterialTheme.typography.bodySmall)
-        }
     }
+    if (preview || review.count > 1 || report.zoneViews.containsValue(0)) PhotoCoverage(report)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (review.available) {

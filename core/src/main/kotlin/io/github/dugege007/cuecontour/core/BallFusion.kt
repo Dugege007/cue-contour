@@ -17,6 +17,8 @@ data class FusionReport(
     val acceptedViews: Int,
     val revisit: Set<TableZone>,
     val invalidated: Boolean,
+    /** 每区通过清晰度和球径检查的不同方向数。与该区是否仍有可疑球分开。 */
+    val zoneViews: Map<TableZone, Int>,
 )
 
 /** 只持有一个连续目标的一局观测，不持有图像。所有修改由同一个串行调用方执行。 */
@@ -246,6 +248,7 @@ class BallFusion(private val key: ScanKey, private val table: TableSpec) {
             LayoutEstimate(balls, coverage, score, stopped || directions.size < 3 || revisit.isNotEmpty() ||
                 selected.size > 16 || table.issue(balls) != null),
             evidence, directions.size, revisit, stopped,
+            TableZone.entries.associateWith { seen[it.ordinal] },
         )
     }
 }

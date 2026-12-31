@@ -20,6 +20,8 @@ class TrackedFrame internal constructor(
 
     internal fun owns(pixel: ImagePoint) = mask.contains(pixel)
 
+    internal fun owns(x: Int, y: Int) = mask.contains(x,y)
+
     internal fun screen(p: ModelPoint): ImagePoint? {
         val raw = camera.project(p) ?: return null
         if (!mask.contains(raw)) return null

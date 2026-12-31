@@ -30,7 +30,7 @@
 | [CameraCalibration.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/CameraCalibration.kt) | 校验四个内沿交点，通过平面映射估计焦距和高出半径的球心位置。主点、焦距和畸变均有误差，输出需人工确认。FitFrame 保证触点和叠层使用同一套缩放、平移及留白参数 |
 | [TrainingLibrary.kt](../app/src/main/java/io/github/dugege007/cuecontour/history/TrainingLibrary.kt) | 应用无备份目录中，一局一个 UUID 和一份版本化 JSON，单进程加锁，在 IO 线程使用 [AtomicFile](https://developer.android.com/reference/android/util/AtomicFile) 写入并回读。记录不依赖外部路径或相机。坏记录隔离，未知版本保留 |
 | [TableArchive.kt](../app/src/main/java/io/github/dugege007/cuecontour/history/TableArchive.kt) | 球桌与球局分开。仅用户明确保存后，才由无备份目录下的 `tables/versions` 持有不可变的参数修订。网格校验和文件回读成功才切换 `heads` 当前指针。目录列表按有效指针重建，不加载网格。撤回也更换写入代次。忘记先写 `forgotten` 随机标识，再清本桌文件。重开重试，禁止从残留文件复活 |
-| [TableShelf.kt](../app/src/main/java/io/github/dugege007/cuecontour/ui/TableShelf.kt) | 设置和扫描共用管理页。当前只允许显式保存、选择手动参考。扫描页重新打开档案时核对代次，改档、忘记、重扫或改选后作废旧选择。录制中保留停止入口。定格建档不改变已确认的本局，历史按原尺寸独立恢复，不使用本机参考推荐球路 |
+| [TableShelf.kt](../app/src/main/java/io/github/dugege007/cuecontour/ui/TableShelf.kt) | 设置和扫描共用管理页。当前只允许显式保存、选择手动参考。扫描页重新打开档案时核对代次，改档、忘记或换桌后作废旧选择。重扫本局沿用手选尺寸，原画、球位、选图票和相机配准一并失效。录制中保留停止入口。定格建档不改变已确认的本局，历史按原尺寸独立恢复，不使用本机参考推荐球路 |
 | [ClothAssist.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/ClothAssist.kt) | P0 单张台布区域和球形前景候选。适合整桌静止、背景与台布有色差的图。边缘截断不强行补全，反光、同色和密集球堆可误识，回到手调或重扫 |
 | [ShotPlanner.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/ShotPlanner.kt) | `ShotPlanner.recommend` 只接收 `ConfirmedLayout` 和本方球组。输出按分数降序排列的 `ShotPlan`，无解为空列表。`DirectPlanner.analyze` 同时给出逐球状态、阻挡段、障碍 ID、球组、桌型、清组确认和请求号。只允许合成练习打开示意。未确认清组不开放黑八 |
 | [CueAim.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/CueAim.kt) | 以母球到假想球为观察方向，球员右向为其顺时针旋转 90°。沿该轴投影目标球与球面接触点，以球径归一。桌面和顶部等径球形共享同一解。合成练习的台面渐隐带按毫米构造，球心虚线用同一对中心点 |
@@ -70,6 +70,13 @@
 - `TableRecognizer` 分开检查长宽与六袋、分散的静态细节、两个正向和两个镜像方向。缺少反向观测时继续补看。几何候选超出预算、方向打平或只有通用轮廓时不给实桌结论。名称和历史球局没有进入比较的接口。
 - 只在具备独立测点的受控输入下，`TableRevisit` 以命中版本和本局球径重新验位，连续稳定后才接收当前目标内的新球心。球的位置不能改变已独立核准的桌轴。重新对齐可以保留已证实静止的球局，球动、换桌或回退版本撤销旧结果。退到后台不沿用已失效的跟踪。手动档案与自动检查互斥。
 - 定格、选图和手填尺寸没有上述量测，仍由用户明确选用档案。暂停回访读取器即可回到无记忆的单桌流程，不改变历史快照。
+
+### 覆盖与补扫
+
+[CC-019](tasks/CC-019.md) 把不同方向看清台面的次数、仍需复核的区域和各球观测分开。导入对照使用 `PhotoCoverage` 的竖向小图和随平面图旋转的缺区虚线，既不在照片上套用实时投影，也不根据区域数自动确认球局。
+
+- 受控来源把同一近桌、同一帧的独立核验交给 `ScanSurvey`。新桌逐段核对，回访只可沿用对应修订的静态部分。确认结构变化后撤销相关库段或袋口的依据。当前局的分区与球位从空开始，球动、未解冲突或无尺度时不能完成。
+- 完成事件由尝试持有，短时复位、转屏和重复帧不能重新触发。`SurveyOverlay` 以 `FrameInk` 按原像素遮挡、线宽、球面和窗口裁线。状态、绘制与核对入口分别复验，投影失效时即使时钟停止也清屏。核对只返回可编辑草稿，手动接管单列。取景控件与录像区在绘制范围外。若上游未验位，保留定格文字，无空间反馈。
 
 ## 4. 范围边界
 

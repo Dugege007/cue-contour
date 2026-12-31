@@ -40,7 +40,7 @@ internal class RevisitFrame(
 internal class TableRevisit(
     private val reader: LandmarkReader, private val catalog: TableCatalog,
     private val registration: PreviewRegistration, private val attemptActive: () -> Boolean,
-    private val nowNs: () -> Long,
+    private val nowNs: () -> Long, private val completion: ScanCompletion = ScanCompletion(),
 ) {
     private val matcher = TableRecognizer(reader)
     private val entries = catalog.entries.map { item ->
@@ -81,7 +81,8 @@ internal class TableRevisit(
         val opening = registration.begin(reader.key,current,finding.measures.ticket,nowNs(),
             sharesRecordingCamera=true,available=::active)
         val lease = (opening as? PreviewRegistration.Result.Open)?.lease ?: return null
-        val next = Review(entry,direction,lease)
+        val next = Review(entry,direction,lease,
+            ScanSurvey.returnVisit(lease.key,lease.table,finding.result,completion))
         pending = null
         reviewing = next
         if (!next.register(finding.measures)) {
@@ -93,9 +94,8 @@ internal class TableRevisit(
 
     inner class Review internal constructor(
         val entry: ArchivedTable, val direction: TableDirection,
-        private val lease: PreviewRegistration.Lease,
+        private val lease: PreviewRegistration.Lease, private val survey: ScanSurvey,
     ) {
-        private val balls = BallFusion(lease.key,lease.table)
         private var latest = -1L
 
         internal fun register(m: RevisitFrame): Boolean {
@@ -105,6 +105,7 @@ internal class TableRevisit(
                 m.checks(lease.table,direction),nowNs())
             latest = m.optics.info.timestampNs
             lease.display(m.ticket,pose,m.preview,nowNs(),oriented=true)
+            if (pose == null) survey.realign()
             return pose != null && active()
         }
 
@@ -112,23 +113,29 @@ internal class TableRevisit(
             if (register(m)) lease.current(nowNs()) else null
 
         /** 仍能证明同桌同局静止时仅撤画重新验位。局次、档案和本局已观察的球保持不变。 */
-        fun realign() { lease.realign() }
+        fun realign() {
+            survey.realign()
+            lease.realign()
+        }
 
         fun offer(
             frame: TrackedFrame, info: FrameInfo, detected: List<BallObservation>,
-            checked: Set<TableZone>, sharpness: Double, moved: Boolean = false,
+            checked: Set<TableZone>, sharpness: Double, moved: Boolean = false, checks: ScanChecks? = null,
         ): ViewDecision {
             if (!active() || lease.current(nowNs()) !== frame) return ViewDecision.STALE
-            val result = balls.offerTracked(frame,nowNs(),info,detected,checked,sharpness,moved)
+            val result = survey.observe(frame,nowNs(),info,detected,checked,sharpness,moved,checks)
             if (result == ViewDecision.MOVED) close()
             return result
         }
 
         fun report(frame: TrackedFrame): FusionReport? =
-            if (active() && lease.current(nowNs()) === frame) balls.report() else null
+            if (active() && lease.current(nowNs()) === frame) survey.report() else null
+
+        fun progress(frame: TrackedFrame): SurveyFrame? =
+            if (active() && lease.current(nowNs()) === frame) survey.current(frame,nowNs()) else null
 
         internal fun stop() {
-            balls.invalidate()
+            survey.stop()
             lease.close()
         }
     }

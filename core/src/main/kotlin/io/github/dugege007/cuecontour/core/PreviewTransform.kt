@@ -21,15 +21,20 @@ class PreviewTransform(
     private fun inCrop(p: ImagePoint) = p.xPx >= crop.left && p.xPx < crop.left + crop.width &&
         p.yPx >= crop.top && p.yPx < crop.top + crop.height
 
-    fun screen(raw: ImagePoint): ImagePoint? {
-        if (!inCrop(raw)) return null
+    /** 仅用于裁剪线段与求画外方向。不能直接当成有效显示点或触点。 */
+    internal fun unbounded(raw: ImagePoint): ImagePoint {
         val p = crop.rotate(raw)
-        return ImagePoint(left + flip(p.xPx) * scale, top + p.yPx * scale).takeIf(::inWindow)
+        return ImagePoint(left + flip(p.xPx) * scale, top + p.yPx * scale)
     }
 
-    fun raw(screen: ImagePoint): ImagePoint? {
-        if (!inWindow(screen)) return null
+    internal fun inverse(screen: ImagePoint): ImagePoint {
         val p = ImagePoint(flip((screen.xPx - left) / scale), (screen.yPx - top) / scale)
-        return crop.raw(p).takeIf(::inCrop)
+        return crop.raw(p)
     }
+
+    fun screen(raw: ImagePoint): ImagePoint? =
+        if (inCrop(raw)) unbounded(raw).takeIf(::inWindow) else null
+
+    fun raw(screen: ImagePoint): ImagePoint? =
+        if (inWindow(screen)) inverse(screen).takeIf(::inCrop) else null
 }

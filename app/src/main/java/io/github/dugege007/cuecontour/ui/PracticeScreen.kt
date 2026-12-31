@@ -183,7 +183,10 @@ internal fun TrainingBoard(
         } else {
             TableCanvas(
                 draft, selected.takeUnless { comparing }, editing, tap, move, modifier.padding(6.dp), focusRequest,
-                under = { map -> if (session.confirmed) drawRoutes(display, map) },
+                under = { map ->
+                    if (session.confirmed) drawRoutes(display, map)
+                    else if (comparing) drawCoverage(review.report, map)
+                },
                 over = { map -> if (session.confirmed) drawHints(display, map) },
             )
         }

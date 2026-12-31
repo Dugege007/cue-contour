@@ -43,6 +43,8 @@ internal class ScanState : ViewModel() {
     @Volatile private var serial = 0L
     @Volatile private var tracking = 0L
     private var job: Job? = null
+    private var completionKey: Pair<ScanRound,Long>? = null
+    private var completion = ScanCompletion()
 
     fun nextRound(keepSelection: Boolean = false) {
         cancel()
@@ -98,8 +100,13 @@ internal class ScanState : ViewModel() {
         val token = serial
         val source = ++tracking
         val key = ScanKey("${round.session}-$token-$source",target.epoch,round.number.toLong())
+        val attempt = round to target.epoch
+        if (completionKey != attempt) {
+            completionKey = attempt
+            completion = ScanCompletion()
+        }
         return TableRevisit(LandmarkReader(key,nearest,measurements,strip),catalog,registration,
-            { serial == token && tracking == source },nowNs)
+            { serial == token && tracking == source },nowNs,completion)
     }
 
     fun setProfile(choice: TableProfiles?) {

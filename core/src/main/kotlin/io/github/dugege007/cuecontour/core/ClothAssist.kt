@@ -3,8 +3,12 @@ package io.github.dugege007.cuecontour.core
 import kotlin.math.*
 
 /** 已按相机或图片方向转正的 ARGB 像素。同步只读借用，不带平台 Bitmap。 */
-class TablePhoto private constructor(val info: FrameInfo, private val argb: IntArray, private val mask: TableMask?) {
-    constructor(info: FrameInfo, argb: IntArray) : this(info, argb, null)
+class TablePhoto private constructor(
+    val info: FrameInfo, private val argb: IntArray, private val mask: TableMask?,
+    val stripes: StripeCalibration,
+) {
+    constructor(info: FrameInfo, argb: IntArray) : this(info, argb, null, StripeCalibration.DEFAULT)
+    constructor(info: FrameInfo, argb: IntArray, stripes: StripeCalibration) : this(info, argb, null, stripes)
     init {
         require(info.widthPx.toLong() * info.heightPx == argb.size.toLong())
     }
@@ -21,7 +25,7 @@ class TablePhoto private constructor(val info: FrameInfo, private val argb: IntA
             val i = y * info.widthPx + x
             if (allowed.contains(x, y)) copy[i] = argb[i]
         }
-        return TablePhoto(info, copy, allowed)
+        return TablePhoto(info, copy, allowed, stripes)
     }
 }
 
@@ -601,8 +605,8 @@ private class Grid(private val photo: TablePhoto, maxEdge: Int) {
             white > count * .68 && saturated > count * .09 && color > count * .12 -> BallKind.STRIPE
             white > count * .68 -> BallKind.CUE
             dark > count * .60 && color < count * .18 -> BallKind.EIGHT
+            color > count * .48 -> photo.stripes.classify(white, count)
             color > count * .17 && white > count * .23 -> BallKind.STRIPE
-            color > count * .48 -> BallKind.SOLID
             else -> BallKind.UNKNOWN
         }
         return (.62 * coverage + .38 * cloth / outer) to kind

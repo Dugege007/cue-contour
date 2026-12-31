@@ -5,7 +5,7 @@ import io.github.dugege007.cuecontour.core.*
 /** 用户逐张选择照片或逐次定格同一静止局面。仅保留数值观测，比较结果没有写回球局的接口。 */
 internal class PhotoReview private constructor(
     private val views: List<ScanView>, val report: FusionReport, val origin: Origin, val manualSupplements: Int = 0,
-    val lastSelection: CaptureRequest.Selection? = null,
+    val lastSelection: CaptureRequest.Selection? = null, private val stripes: StripeCalibration,
 ) {
     val count get() = views.size
     val canAdd get() = count < 8
@@ -19,7 +19,7 @@ internal class PhotoReview private constructor(
         require(frame.origin == origin && canAdd)
         val first = views.first()
         val reader = KeyframeReader(first.table)
-        val photo = frame.photo()
+        val photo = frame.photo(stripes)
         fun prepare(): Change {
             val survey = ClothAssist.survey(photo,first.table)
             return when {
@@ -40,7 +40,7 @@ internal class PhotoReview private constructor(
         return when (fusion.offer(next)) {
             ViewDecision.ACCEPTED, ViewDecision.REVERSED -> Change(
                 PhotoReview(views + next, fusion.report(), origin,
-                    manualSupplements + if (points == null) 0 else 1, frame.selection), null)
+                    manualSupplements + if (points == null) 0 else 1, frame.selection, stripes), null)
             ViewDecision.REPEATED -> Change(this, "角度太接近，请换到球桌另一侧补拍。")
             ViewDecision.SYMMETRIC -> Change(this, "两端方向难以区分，请从侧面拍到母球和黑八。")
             ViewDecision.MOVED -> Change(null, "球位可能已变，已停止多图对照。当前草稿保留，请重新核对。")
@@ -64,7 +64,7 @@ internal class PhotoReview private constructor(
                 ScanView.fromCamera(key, camera, found.map { it.observation }, visibleZones = zones)
             } catch (_: IllegalArgumentException) { return null }
             val fusion = BallFusion(key, camera.table)
-            return if (fusion.offer(initial) in accepted) PhotoReview(listOf(initial), fusion.report(),origin) else null
+            return if (fusion.offer(initial) in accepted) PhotoReview(listOf(initial), fusion.report(),origin,stripes = photo.stripes) else null
         }
     }
 }

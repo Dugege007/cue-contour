@@ -109,6 +109,7 @@ internal fun SettingsScreen(
             style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant,
         )
+        StripeSettings()
     }
 }
 

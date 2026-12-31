@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
+import io.github.dugege007.cuecontour.capture.StripeStore
 import io.github.dugege007.cuecontour.core.TableProfiles
 import io.github.dugege007.cuecontour.ui.CueContourApp
 import io.github.dugege007.cuecontour.ui.CueContourTheme
@@ -23,6 +24,7 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
+        StripeStore.open(applicationContext)
         val preferences = getSharedPreferences("appearance", MODE_PRIVATE)
         setContent {
             var skin by remember {

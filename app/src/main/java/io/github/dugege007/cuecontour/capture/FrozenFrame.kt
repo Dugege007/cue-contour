@@ -10,6 +10,7 @@ import androidx.camera.core.ImageProxy
 import androidx.exifinterface.media.ExifInterface
 import io.github.dugege007.cuecontour.core.FrameCrop
 import io.github.dugege007.cuecontour.core.FrameInfo
+import io.github.dugege007.cuecontour.core.StripeCalibration
 import io.github.dugege007.cuecontour.core.TablePhoto
 
 internal enum class Origin(val label: String) {
@@ -19,19 +20,28 @@ internal enum class Origin(val label: String) {
 internal class FrozenFrame(
     val bitmap: Bitmap, val info: FrameInfo, val origin: Origin,
     val crop: FrameCrop? = null, val selection: CaptureRequest.Selection? = null,
+    private val captured: StripeCalibration = StripeStore.active,
 ) {
     init {
         require(info.widthPx == bitmap.width && info.heightPx == bitmap.height)
         require(origin != Origin.PRACTICE)
     }
 
-    fun photo(): TablePhoto {
+    fun photo(stripes: StripeCalibration = captured): TablePhoto {
         val data = IntArray(bitmap.width * bitmap.height)
         bitmap.getPixels(data, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        return TablePhoto(info, data)
+        return TablePhoto(info, data, stripes)
     }
 
     companion object {
+        /** 随包配置只读，导入参数可撤回。 */
+        internal val calibration: StripeCalibration? by lazy {
+            try {
+                FrozenFrame::class.java.getResourceAsStream("/cuecontour/stripe_calibration.txt")
+                    ?.use { StripeStore.read(it) }
+            } catch (_: java.io.IOException) { null }
+        }
+
         /** ImageProxy 的生命周期只在分析线程内。拷贝成功或失败均由调用方负责 close。 */
         fun capture(image: ImageProxy): FrozenFrame {
             val raw = image.toBitmap()

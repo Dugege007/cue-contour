@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1160" height="692" viewBox="0 0 1160 692" role="img" aria-labelledby="title desc">
+  <title id="title">小雷达的一杆 · 演出分镜</title>
+  <desc id="desc">靠库的小雷达和母球先后说话。换机位时球仍在库边，不冒烟。球向左滚开后，三段烟留在已经经过的桌面上。</desc>
+  <defs>
+    <style>
+      text {font:700 23px "Microsoft YaHei","PingFang SC",sans-serif;fill:#153c3d}
+      .say {font-size:28px;text-anchor:middle}
+      .wire {stroke:#122034;stroke-linecap:round;stroke-linejoin:round;stroke-width:6;fill:none}
+      .paper {stroke:#122034;stroke-width:3.3;fill:#fffefa;stroke-linejoin:round}
+    </style>
+    <linearGradient id="cloth" x2="0" y2="1">
+      <stop stop-color="#126551"/><stop offset="1" stop-color="#269676"/>
+    </linearGradient>
+    <radialGradient id="light" cx=".35" cy=".25" r=".8">
+      <stop stop-color="#fff" stop-opacity=".55"/><stop offset=".6" stop-color="#fcffe6" stop-opacity="0"/>
+      <stop offset=".94" stop-color="#122433" stop-opacity=".29"/><stop offset="1" stop-color="#38546a" stop-opacity=".18"/>
+    </radialGradient>
+    <g id="panel">
+      <rect width="552" height="248" rx="16" fill="url(#cloth)"/>
+      <path d="M0 30V16Q0 0 16 0H536Q552 0 552 16V30" fill="#103f38"/>
+      <path d="M0 24H552" stroke="#61b494" stroke-width="5"/>
+      <path d="M104 12l10 -4 10 4 -10 4ZM378 12l10 -4 10 4 -10 4Z" fill="#f4d192"/>
+      <path d="M528 23V248H536Q552 248 552 232V12Z" fill="#103f38"/>
+      <path d="M528 25V248" stroke="#61b494" stroke-width="5"/>
+      <path d="M540 152l4 -10 4 10 -4 10Z" fill="#f4d192"/>
+    </g>
+    <g id="hands">
+      <path d="M-39 4Q-64 34-76 3M38 6Q70 39 75 1" class="wire"/>
+      <circle cx="-76" cy="3" r="10" class="paper"/><circle cx="75" cy="1" r="10" class="paper"/>
+    </g>
+    <g id="feet">
+      <ellipse cy="64" rx="56" ry="8" fill="#153d3d" opacity=".45"/>
+      <path d="M-17 38L-20 58H-31M17 38L20 58H31" class="wire" style="stroke-width:9"/>
+    </g>
+    <g id="white">
+      <use xlink:href="#feet"/><use xlink:href="#hands"/>
+      <path d="M0-33V-62M0-62C-35-95-32-37 0-62C32-37 35-95 0-62" fill="none" stroke="#ffcf58" stroke-width="6"/>
+      <circle r="49" fill="#fffcf0"/><circle r="49" fill="url(#light)"/>
+      <ellipse cx="-8" cy="-4" rx="11" ry="15" class="paper"/><ellipse cx="16" cy="-4" rx="11" ry="15" class="paper"/>
+      <path class="wire" d="M-3-7v6M21-7v6"/>
+      <path class="wire" style="stroke:#da2539" d="M-23-20L-3-14M10-14L30-20"/>
+      <path class="wire" style="stroke-width:4" d="M-10 18Q4 26 20 15"/>
+    </g>
+    <g id="radarEye">
+      <circle r="15" class="paper"/><circle r="8" class="paper"/><circle r="4" fill="#122034"/>
+    </g>
+    <g id="radar">
+      <circle r="49" fill="#fffef9"/>
+      <path d="M-46-16Q-5-35 45-19Q53 0 46 16Q7 33-45 19Q-52 0-46-16Z" fill="#3277eb"/>
+      <circle r="49" fill="url(#light)"/>
+      <use xlink:href="#radarEye" x="-19" y="-3"/><use xlink:href="#radarEye" x="13" y="-3"/>
+      <ellipse rx="6" ry="7" cx="-3" cy="22" fill="#112034"/>
+    </g>
+    <g id="still">
+      <use xlink:href="#feet"/>
+      <path d="M-34 6Q-74 28-74-18M35-15Q62-6 30 37M0-36L7-66" class="wire"/>
+      <circle cx="-74" cy="-19" r="10" class="paper"/>
+      <circle cx="8" cy="-68" r="7" fill="#fa7372" stroke="#132138" stroke-width="3"/>
+      <use xlink:href="#radar"/>
+    </g>
+    <g id="run">
+      <ellipse cy="63" rx="56" ry="8" fill="#153d3d" opacity=".45"/>
+      <path class="wire" d="M-10 34L-46 56L-56 42M17 40L55 56L75 36M-32 15Q-65 27-76-6M39-11L82-28M13-42L66-53"/>
+      <path class="wire" style="stroke-width:10" d="M-46 56L-56 42M75 36L68 23"/>
+      <circle cx="68" cy="-53" r="7" fill="#fa7372" stroke="#132138" stroke-width="3"/>
+      <circle cx="-76" cy="-6" r="10" class="paper"/><circle cx="82" cy="-28" r="10" class="paper"/>
+      <use xlink:href="#radar"/>
+      <path d="M-37-40L-43-56M-54-26L-68-34" class="wire" style="stroke:#ffde71;stroke-width:4"/>
+    </g>
+    <g id="smoke">
+      <path d="M-34 8C-48-11-26-18-22-15Q-12-43 14-24Q36-26 29-5Q48 3 34 13Q20 23-2 14Q-24 23-34 8Z" fill="#eaffee"/>
+      <path d="M-20-5Q-10-23 8-15" fill="none" stroke="#92d8c1" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="26" cy="-26" r="4.5" fill="#eaffee"/>
+    </g>
+  </defs>
+  <rect width="1160" height="692" rx="22" fill="#e5f3ec"/>
+  <g transform="translate(20 70)">
+    <text x="6" y="-22">01　靠库的小雷达先开口</text>
+    <use xlink:href="#panel"/>
+    <use xlink:href="#white" x="105" y="155"/><use xlink:href="#still" x="473" y="155"/>
+    <path d="M221 47H381Q403 47 403 69V84L429 108L391 100Q386 106 371 106H221Q196 106 196 84V69Q196 47 221 47Z" class="paper"/>
+    <text x="303" y="86" class="say">我有靠山。</text>
+  </g>
+  <g transform="translate(588 70)">
+    <text x="6" y="-22">02　气泡收起，母球再回话</text>
+    <use xlink:href="#panel"/>
+    <use xlink:href="#white" x="105" y="155"/><use xlink:href="#still" x="473" y="155"/>
+    <path d="M192 47H338Q358 47 358 71V82Q358 106 338 106H195L151 112L173 86V68Q173 47 192 47Z" class="paper"/>
+    <text x="270" y="86" class="say">那叫库。</text>
+    <ellipse cx="470" cy="177" rx="11" ry="8" fill="#fffef9"/>
+    <path d="M459 177H481" class="wire" style="stroke-width:4"/>
+  </g>
+  <g transform="translate(20 402)">
+    <text x="6" y="-22">03　手机拉远，球没动，零烟迹</text>
+    <use xlink:href="#panel"/>
+    <g transform="translate(148 8) scale(.72)">
+      <use xlink:href="#white" x="105" y="155"/><use xlink:href="#still" x="473" y="155"/>
+    </g>
+  </g>
+  <g transform="translate(588 402)">
+    <text x="6" y="-22">04　球向左滚，烟留在经过的台呢上</text>
+    <use xlink:href="#panel"/>
+    <use xlink:href="#smoke" transform="translate(445 170) scale(.49)" opacity=".34"/>
+    <use xlink:href="#smoke" transform="translate(386 165) scale(.81)" opacity=".6"/>
+    <use xlink:href="#smoke" transform="translate(310 154) scale(1.08)" opacity=".93"/>
+    <use xlink:href="#run" x="160" y="135"/>
+  </g>
+</svg>

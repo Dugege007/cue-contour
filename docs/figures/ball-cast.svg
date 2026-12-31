@@ -1,0 +1,346 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1120" height="1100" viewBox="0 0 1120 1100" role="img" aria-labelledby="title desc">
+  <title id="title">球生欲 · 十六位球员</title>
+  <desc id="desc">每行四位，按母球、全色球、黑八、花色球依次排列。每颗球各有一副表情和标志性配饰。</desc>
+  <defs>
+    <style>
+      text { font: 700 23px "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; text-anchor:middle; fill:#143b39 }
+      path, ellipse, circle, rect { stroke-linejoin:round; stroke-linecap:round }
+      .line { fill:none; stroke:#151b2b; stroke-width:5 }
+      .limb { fill:none; stroke:#151b2b; stroke-width:7 }
+      .paper { fill:#fffdf4; stroke:#151b2b; stroke-width:3.5 }
+      .gold { fill:#ffcf4f; stroke:#613711; stroke-width:3 }
+      .ink { fill:#151b2b }
+      .glint { fill:#fff }
+    </style>
+    <radialGradient id="shade" cx=".34" cy=".22" r=".8">
+      <stop stop-color="#fff" stop-opacity=".37"/>
+      <stop offset=".46" stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".74" stop-color="#08142f" stop-opacity=".03"/>
+      <stop offset=".93" stop-color="#071631" stop-opacity=".36"/>
+      <stop offset="1" stop-color="#0a514e" stop-opacity=".23"/>
+    </radialGradient>
+    <radialGradient id="shadow">
+      <stop stop-color="#102834" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#102834" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="ball-cut"><circle r="70"/></clipPath>
+    <g id="shell">
+      <circle r="70" fill="url(#shade)" stroke="#132835" stroke-width="1.5" stroke-opacity=".55"/>
+      <path d="M-54-34Q-40-60-11-61L-18-51Q-38-48-48-32Z" fill="#fff" opacity=".78"/>
+      <ellipse cx="-57" cy="-24" rx="3" ry="5" transform="rotate(22 -57 -24)" fill="#fff" opacity=".62"/>
+      <path d="M37 50Q15 68-13 63" fill="none" stroke="#d5fff7" stroke-width="3" opacity=".46"/>
+    </g>
+    <g id="solid">
+      <circle r="70" fill="currentColor"/>
+      <use xlink:href="#shell"/>
+    </g>
+    <g id="stripe">
+      <circle r="70" fill="#fffdf1"/>
+      <g clip-path="url(#ball-cut)">
+        <path d="M-78-25Q-12-56 78-33L78 25Q7 56-78 33Z" fill="currentColor"/>
+      </g>
+      <use xlink:href="#shell"/>
+    </g>
+    <g id="foot">
+      <path d="M-8-4Q-1-13 8-6Q24-7 22 6Q17 10-9 7Z" class="ink"/>
+      <path d="M-6 4Q7 6 18 4" stroke="#fffdf4" stroke-width="2" fill="none"/>
+    </g>
+    <g id="ground"><ellipse cy="91" rx="83" ry="12" fill="url(#shadow)"/></g>
+    <g id="legs">
+      <use xlink:href="#ground"/>
+      <path class="limb" d="M-21 56L-28 85M21 56L28 85"/>
+      <use xlink:href="#foot" transform="translate(-28 85) scale(-1 1)"/>
+      <use xlink:href="#foot" transform="translate(28 85)"/>
+    </g>
+    <g id="fist">
+      <path class="paper" d="M-13 4Q-18-10-10-10Q-7-15-2-12Q5-15 8-10Q14-10 13-3Q18 5 9 11Q-6 17-13 4Z"/>
+      <path class="line" style="stroke-width:2.5" d="M11-3Q-1-6 0 2Q1 5 7 3M-8-9L-7-5M-2-11V-7"/>
+    </g>
+    <g id="palm">
+      <path class="paper" d="M-12 7Q-20-12-14-13Q-10-14-7-8Q-10-19-4-20Q0-20 1-10Q3-23 9-19Q12-16 8-6Q15-16 19-10Q22-8 12 3Q23-1 22 6Q21 10 9 15Q-5 19-12 7Z"/>
+      <path class="line" style="stroke-width:2.5" d="M12 3Q5 1 2 8"/>
+    </g>
+    <g id="eye">
+      <ellipse rx="14" ry="19" class="paper"/>
+      <ellipse cy="2" rx="8" ry="12" class="ink"/>
+      <circle cx="-3" cy="-3" r="3" class="glint"/>
+    </g>
+    <g id="cheeks" fill="#ff9789">
+      <ellipse cx="-37" cy="17" rx="10" ry="5"/><ellipse cx="37" cy="17" rx="10" ry="5"/>
+    </g>
+    <g id="grin">
+      <path d="M-21 21Q0 26 21 18Q5 47-16 32Z" class="paper"/>
+      <path d="M-8 24L-6 34M4 24L5 32" stroke="#151b2b" stroke-width="2"/>
+    </g>
+    <path id="star" d="M0-18L5-6L18-5L9 4L11 17L0 10L-11 17L-9 4L-18-5L-5-6Z" fill="#ffe265" stroke="#151b2b" stroke-width="3.5"/>
+    <path id="spark" d="M0-14Q1 0 11 0Q1 1 0 14Q-1 1-11 0Q-1-1 0-14Z" fill="#ffbd26" stroke="#623612" stroke-width="1.8"/>
+    <g id="wing">
+      <path class="paper" d="M-4 4Q-16-3-18-21Q-8-17-5-12Q-8-22-7-25Q5-22 7-9Q13-15 17-14Q17-3 6 5Z"/>
+    </g>
+    <g id="radar">
+      <circle r="19" class="paper"/>
+      <circle r="12" class="line" style="stroke-width:3.5"/>
+      <circle r="5" class="ink"/>
+    </g>
+    <path id="twirl" d="M15 7C19-6 11-18-3-17C-21-16-24 11-6 15C10 18 13 0 3-4C-5-8-10 1-5 5" class="line"/>
+    <g id="toes" stroke="#0c3030" fill="#b8f178" stroke-width="3">
+      <path d="M-9 8L-13-8L0 1V-18L4 1L17-11L9 8Z"/>
+      <circle cx="-13" cy="-8" r="5.5"/><circle cy="-18" r="5.5"/><circle cx="17" cy="-11" r="5.5"/>
+    </g>
+  </defs>
+
+  <rect width="1120" height="1100" rx="25" fill="#e5f3ec"/>
+  <path d="M36 285H1084M36 557H1084M36 829H1084" stroke="#c6e0d4" stroke-width="2"/>
+
+  <g id="cast-00" transform="translate(143 135)">
+    <use xlink:href="#legs"/>
+    <path d="M-56 12Q-104 53-99-7M60 9Q88 28 91-29" class="limb"/>
+    <use xlink:href="#fist" transform="translate(-99 -8) rotate(-30) scale(1.2)"/>
+    <use xlink:href="#fist" transform="translate(91 -31) rotate(23) scale(1.2)"/>
+    <g transform="translate(6 -88) rotate(12)" class="gold">
+      <path d="M-5 24V0H5V24Z"/>
+      <path fill-rule="evenodd" d="M0-5C-27-37-43 30 0 7C43 30 27-37 0-5ZM-6 1C-25 14-25-15-6 1ZM6 1C25-15 25 14 6 1Z"/>
+    </g>
+    <use xlink:href="#solid" color="#fffef6"/>
+    <use xlink:href="#eye" x="-13" y="-5"/><use xlink:href="#eye" x="17" y="-5"/>
+    <path d="M-37-27L-2-13M6-13L40-32" stroke="#d82730" stroke-width="9" fill="none"/>
+    <use xlink:href="#cheeks"/><use xlink:href="#grin"/>
+    <text y="132">母球 · 发条队长</text>
+  </g>
+
+  <g id="cast-01" transform="translate(421 135)">
+    <use xlink:href="#legs"/>
+    <path d="M-45 21Q-105 37-96-19M55 22L84 43L97 14" class="limb"/>
+    <use xlink:href="#palm" transform="translate(-94 -24) rotate(-12)"/>
+    <use xlink:href="#fist" transform="translate(98 11)"/>
+    <path d="M-5-65C-7-92 13-116 24-98C37-76-18-73-26-102" class="line"/>
+    <use xlink:href="#solid" color="#ffd434"/>
+    <path d="M-36-2Q-23-23-10-2M10-3Q22-23 33-4" class="limb"/>
+    <use xlink:href="#cheeks"/>
+    <path d="M-9 20Q20 23 35 5L42 37Q25 29-9 31Q-19 26-9 20Z" fill="#ff742c" stroke="#151b2b" stroke-width="3"/>
+    <ellipse cx="39" cy="21" rx="9" ry="17" transform="rotate(-13 39 21)" fill="#9b3528" stroke="#151b2b" stroke-width="3"/>
+    <path d="M54 10L62 4M56 20H68M55 30L64 35" class="line" style="stroke-width:3"/>
+    <text y="132">1 号 · 喇叭黄</text>
+  </g>
+
+  <g id="cast-02" transform="translate(699 135)">
+    <use xlink:href="#legs"/>
+    <path d="M-50 12Q-79 25-71 50M47 3Q81 19 77 42" class="limb"/>
+    <use xlink:href="#fist" transform="translate(-70 50) rotate(-143) scale(.8)"/>
+    <use xlink:href="#fist" transform="translate(77 44) rotate(160) scale(.8)"/>
+    <use xlink:href="#solid" color="#357bf1"/>
+    <path d="M-44-53Q-5-127 64-77Q90-56 90-36Q71-62 53-48Z" fill="#29498d" stroke="#151b2b" stroke-width="4"/>
+    <path class="paper" d="M-50-57Q-1-72 56-48L53-33Q4-56-49-42Z"/>
+    <circle cx="90" cy="-34" r="12" class="paper"/>
+    <use xlink:href="#star" transform="translate(12 -76) scale(.48)"/>
+    <g transform="rotate(7)">
+      <path class="paper" d="M-36-6H-5C-6 21-36 21-36-6ZM6-6H36C36 21 6 21 6-6Z"/>
+      <path d="M-28-5H-14Q-21 15-28-5ZM13-5H27Q20 15 13-5Z" class="ink"/>
+      <path d="M-39-7H-4M4-7H39" class="line"/>
+      <ellipse cy="28" rx="7" ry="10" class="ink"/>
+      <path d="M4 34Q21 54 8 54Q-2 53 4 34Z" fill="#8de4ff" stroke="#151b2b" stroke-width="2"/>
+    </g>
+    <text y="132">2 号 · 困困蓝</text>
+  </g>
+
+  <g id="cast-03" transform="translate(977 135)">
+    <use xlink:href="#legs"/>
+    <use xlink:href="#solid" color="#fb3d42"/>
+    <path d="M-36-28Q-22-30-14-42M13-42Q23-29 36-28" class="line"/>
+    <g transform="scale(1.38 1.29)">
+      <use xlink:href="#eye" x="-14" y="-2"/><use xlink:href="#eye" x="14" y="-2"/>
+    </g>
+    <path d="M-36 3Q-63 33-41 35Q-22 33-36 3Z" fill="#75e1fb" stroke="#151b2b" stroke-width="3"/>
+    <ellipse cx="-42" cy="23" rx="3" ry="5" class="glint"/>
+    <path d="M-14 36Q-8 22-1 32Q5 23 13 36" class="line"/>
+    <path d="M-62 20Q-85 57-24 46M62 20Q85 57 24 46" class="limb"/>
+    <use xlink:href="#fist" transform="translate(-22 46) rotate(-30)"/>
+    <use xlink:href="#fist" transform="translate(22 46) rotate(30)"/>
+    <path d="M-79-22L-85-8L-80 1M81-17L86-4L80 4" class="line" style="stroke-width:3"/>
+    <text y="132">3 号 · 胆小红</text>
+  </g>
+
+  <g id="cast-04" transform="translate(143 407)">
+    <use xlink:href="#legs"/>
+    <path d="M-51 15Q-99 24-100-31M51 15Q99 24 100-31" class="limb"/>
+    <use xlink:href="#palm" transform="translate(-99 -34) rotate(30)"/>
+    <use xlink:href="#palm" transform="translate(99 -34) rotate(-30) scale(-1 1)"/>
+    <use xlink:href="#solid" color="#9151d7"/>
+    <path d="M-26-14Q-46-18-44-31M-30-9Q-50-8-53-20M26-14Q46-18 44-31M30-9Q50-8 53-20" class="line"/>
+    <use xlink:href="#star" x="-21" y="-6"/><use xlink:href="#star" x="21" y="-6"/>
+    <use xlink:href="#cheeks"/>
+    <path class="paper" d="M-20 21Q-9 29 0 20Q10 28 20 21Q0 57-20 21Z"/>
+    <use xlink:href="#spark" x="-63" y="-61"/><use xlink:href="#spark" x="53" y="-69"/>
+    <text y="132">4 号 · 紫影帝</text>
+  </g>
+
+  <g id="cast-05" transform="translate(421 407)">
+    <use xlink:href="#legs"/>
+    <path d="M-54 10Q-95 46-91 4M54 10Q95 38 91-5" class="limb"/>
+    <path d="M-87 17L-108-55M90 10L102-65" stroke="#6e391a" stroke-width="7"/>
+    <circle cx="-108" cy="-55" r="10" class="gold"/><circle cx="102" cy="-65" r="10" class="gold"/>
+    <use xlink:href="#fist" x="-91" y="5"/><use xlink:href="#fist" x="92" y="-4"/>
+    <path d="M51-44L88-72L76-47L89-31Z" fill="#e63646" stroke="#151b2b" stroke-width="3"/>
+    <use xlink:href="#solid" color="#ff8c26"/>
+    <path d="M-64-30Q-8-56 55-46L65-28Q5-37-68-13Z" fill="#eb3241" stroke="#151b2b" stroke-width="3"/>
+    <path d="M-51-28Q-3-46 52-38" fill="none" stroke="#fff9e9" stroke-width="5"/>
+    <path d="M-37-1L-14 4L-36 11M36-1L15 4L37 11" class="line"/>
+    <path d="M-15 16H16Q13 52-4 41Q-15 36-15 16Z" class="ink"/>
+    <ellipse cy="34" rx="8" ry="5" fill="#f66d7c"/>
+    <text y="132">5 号 · 橙鼓手</text>
+  </g>
+
+  <g id="cast-06" transform="translate(699 407)">
+    <use xlink:href="#legs"/>
+    <path d="M-48 0Q-94 21-64 47M48 0Q94 21 64 47" class="limb"/>
+    <use xlink:href="#fist" x="-62" y="46"/><use xlink:href="#fist" x="62" y="46"/>
+    <use xlink:href="#solid" color="#19a378"/>
+    <path d="M-38-9Q-24-2-11-10M10-10Q23-2 37-9M-6 29Q5 37 17 26" class="line"/>
+    <path d="M-34-20Q-25-30-15-25M14-25Q23-31 33-22" class="line" style="stroke-width:3.5"/>
+    <path d="M0 9C-14-4-37 32-49 4Q-46 34 0 19Q46 34 49 4C37 32 14-4 0 9Z" class="ink"/>
+    <text y="132">6 号 · 绿老练</text>
+  </g>
+
+  <g id="cast-07" transform="translate(977 407)">
+    <use xlink:href="#legs"/>
+    <path d="M-62 11Q-93 31-91 1M62 11Q93 31 91 1" class="limb"/>
+    <use xlink:href="#fist" transform="translate(-91 -3) scale(1.23)"/><use xlink:href="#fist" transform="translate(91 -3) scale(1.23)"/>
+    <path d="M0-58Q-10-95 23-88" stroke="#673d29" fill="none" stroke-width="7"/>
+    <use xlink:href="#star" transform="translate(30 -89) rotate(18) scale(.9)"/>
+    <use xlink:href="#solid" color="#b82f47"/>
+    <use xlink:href="#eye" x="-19" y="1"/><use xlink:href="#eye" x="19" y="1"/>
+    <path d="M-47-27L-28-18L-32-28L-4-8M47-27L28-18L32-28L4-8" class="limb"/>
+    <path d="M-20 30Q0 20 20 30V38Q0 32-20 38Z" class="paper"/>
+    <path d="M-8 27V35M3 26V34M12 28V36" class="line" style="stroke-width:2"/>
+    <text y="132">7 号 · 火药桶</text>
+  </g>
+
+  <g id="cast-08" transform="translate(143 679)">
+    <use xlink:href="#legs"/>
+    <use xlink:href="#solid" color="#191c29"/>
+    <path d="M-51-20H-5Q-6 16-28 12Q-49 11-51-20ZM5-20H51Q49 11 28 12Q6 16 5-20Z" fill="#0a1023" stroke="#fffdf4" stroke-width="3.5"/>
+    <path d="M-5-13H5" stroke="#fffdf4" stroke-width="4"/>
+    <path d="M-38 1L-23-15M-25 2L-14-10M18 2L33-15M31 2L42-10" stroke="#a4d9ec" stroke-width="4"/>
+    <path d="M-10 24Q2 26 14 17" fill="none" stroke="#fffdf4" stroke-width="3"/>
+    <path d="M-57 14Q-100 73-25 47M57 14Q100 73 25 47" class="limb"/>
+    <use xlink:href="#fist" transform="translate(-26 47) scale(.8)"/><use xlink:href="#fist" transform="translate(26 47) scale(.8)"/>
+    <path d="M0 52Q-30 33-22 69L0 60L22 69Q30 33 0 52Z" class="paper"/>
+    <circle cy="56" r="7" class="paper"/>
+    <use xlink:href="#spark" x="50" y="-24"/>
+    <text y="132">8 号 · 八爷</text>
+  </g>
+
+  <g id="cast-09" transform="translate(421 679)">
+    <use xlink:href="#ground"/>
+    <path d="M-19 61L-53 78L-71 60M17 51L43 55L52 85M-43 16L-79 23L-104 10M52 8L84 25L97-6" class="limb"/>
+    <use xlink:href="#foot" transform="translate(-71 60) rotate(-62)"/>
+    <use xlink:href="#foot" transform="translate(52 85)"/>
+    <use xlink:href="#wing" transform="translate(-80 57) rotate(-47)"/>
+    <use xlink:href="#wing" transform="translate(46 80) rotate(-36)"/>
+    <use xlink:href="#fist" x="-105" y="9"/><use xlink:href="#fist" x="97" y="-8"/>
+    <use xlink:href="#stripe" color="#ffd326"/>
+    <g transform="rotate(-7)">
+      <path d="M-66-7H66" stroke="#19253f" stroke-width="15"/>
+      <rect x="-47" y="-27" width="96" height="42" rx="18" fill="#5dd5e7" stroke="#151b2b" stroke-width="5"/>
+      <path d="M-33 6L-16-19M-18 6L-9-8M9 6L26-19M23 6L35-14" stroke="#f7ffff" stroke-width="6"/>
+      <use xlink:href="#grin" x="9"/>
+    </g>
+    <text y="132">9 号 · 飞毛腿</text>
+  </g>
+
+  <g id="cast-10" transform="translate(699 679)">
+    <use xlink:href="#legs"/>
+    <path d="M-53 6Q-93 46-97-12M53 6Q92 9 81 41" class="limb"/>
+    <use xlink:href="#palm" transform="translate(-96 -17) rotate(12)"/>
+    <use xlink:href="#fist" x="81" y="42"/>
+    <path d="M-2-64L8-95" class="line"/>
+    <circle cx="8" cy="-96" r="8" fill="#ff6170" stroke="#151b2b" stroke-width="3"/>
+    <path d="M-8-103Q-14-98-10-90M23-103Q30-97 26-90" class="line" style="stroke-width:3"/>
+    <use xlink:href="#stripe" color="#3276e3"/>
+    <use xlink:href="#radar" x="-23" y="-5"/><use xlink:href="#radar" x="23" y="-5"/>
+    <circle cy="24" r="6" class="ink"/>
+    <text y="132">10 号 · 小雷达</text>
+  </g>
+
+  <g id="cast-11" transform="translate(977 679)">
+    <use xlink:href="#legs"/>
+    <path d="M-47 11L-106-14M47 11L106-14" class="limb"/>
+    <use xlink:href="#palm" transform="translate(-103 -17) rotate(-64) scale(.8)"/>
+    <use xlink:href="#palm" transform="translate(103 -17) rotate(64) scale(-.8 .8)"/>
+    <use xlink:href="#stripe" color="#f44249"/>
+    <g transform="rotate(-8)">
+      <path d="M-56-42L8-101L58-39Z" class="paper"/>
+      <path d="M8-99L-9-44H48Z" fill="#c0d8dc" stroke="#151b2b" stroke-width="3"/>
+      <path d="M-65-57L62-57L48-38L-49-38Z" class="paper"/>
+    </g>
+    <path d="M-34-10L-12-2L-35 3M34-10L12-2L35 3" class="line"/>
+    <path d="M-16 13H16L0 35Z" class="paper"/>
+    <text y="132">11 号 · 纸飞机</text>
+  </g>
+
+  <g id="cast-12" transform="translate(143 951)">
+    <use xlink:href="#legs"/>
+    <path d="M-52 15Q-106 37-95-9M51 16Q90 38 76 52" class="limb"/>
+    <use xlink:href="#fist" x="-94" y="-12"/><use xlink:href="#fist" x="75" y="54"/>
+    <use xlink:href="#stripe" color="#a265de"/>
+    <path d="M-5-6H5M-44-7L-63-13M44-7L63-13" class="line"/>
+    <circle cx="-25" cy="-6" r="20" class="paper"/><circle cx="25" cy="-6" r="20" class="paper"/>
+    <ellipse cx="-21" cy="-3" rx="6" ry="9" class="ink"/><ellipse cx="29" cy="-3" rx="6" ry="9" class="ink"/>
+    <circle cy="25" r="6" class="ink"/>
+    <circle cx="30" cy="34" r="28" fill="#ff9cd0" stroke="#6c274b" stroke-width="3"/>
+    <path d="M12 27Q14 17 26 15" stroke="#fff" stroke-width="5" fill="none"/>
+    <circle cx="11" cy="35" r="2.5" class="glint"/>
+    <text y="132">12 号 · 泡泡糖</text>
+  </g>
+
+  <g id="cast-13" transform="translate(421 951)">
+    <use xlink:href="#legs"/>
+    <path d="M-59 0Q-99 6-103 38M56-2Q98 18 101-33" class="limb"/>
+    <use xlink:href="#palm" transform="translate(-103 38) rotate(161) scale(.86)"/>
+    <use xlink:href="#palm" transform="translate(101 -35) rotate(23) scale(-.85 .85)"/>
+    <use xlink:href="#stripe" color="#ff9928"/>
+    <path d="M-26-46Q-15-33 4-43C44-63 10-106-15-82C-34-63-6-42 3-63Q8-76-7-70" fill="#ffbb45" stroke="#703320" stroke-width="5"/>
+    <use xlink:href="#twirl" x="-24" y="-4"/>
+    <use xlink:href="#twirl" transform="translate(24 -4) scale(-1 1)"/>
+    <path d="M-16 25Q-8 15 0 24Q8 33 16 23" class="line"/>
+    <text y="132">13 号 · 旋风橙</text>
+  </g>
+
+  <g id="cast-14" transform="translate(699 951)">
+    <use xlink:href="#ground"/>
+    <path d="M-20 50L-54 57L-64 84M20 50L54 57L64 84M-56 6L-86-4L-99-30M56 6L86-4L99-30" class="limb"/>
+    <use xlink:href="#foot" transform="translate(-64 84) scale(-1 1)"/>
+    <use xlink:href="#foot" transform="translate(64 84)"/>
+    <use xlink:href="#toes" transform="translate(-101 -31) rotate(-26)"/>
+    <use xlink:href="#toes" transform="translate(101 -31) rotate(26) scale(-1 1)"/>
+    <use xlink:href="#stripe" color="#36ae74"/>
+    <g transform="translate(-43 -46)">
+      <circle r="24" class="paper"/><ellipse cx="-7" cy="-3" rx="9" ry="13" class="ink"/><circle cx="-10" cy="-7" r="3" class="glint"/>
+    </g>
+    <g transform="translate(43 -46)">
+      <circle r="24" class="paper"/><ellipse cx="7" cy="-3" rx="9" ry="13" class="ink"/><circle cx="4" cy="-7" r="3" class="glint"/>
+    </g>
+    <path d="M-35-1Q0 35 35-1" class="line"/>
+    <path d="M1 16Q21 12 24 27Q28 46 10 35Z" fill="#ff8994" stroke="#151b2b" stroke-width="3"/>
+    <text y="132">14 号 · 小壁虎</text>
+  </g>
+
+  <g id="cast-15" transform="translate(977 951)">
+    <use xlink:href="#legs"/>
+    <path d="M-54 8Q-99 23-65 46M50 14Q106 38 77-52" class="limb"/>
+    <use xlink:href="#fist" x="-64" y="45"/>
+    <use xlink:href="#stripe" color="#9b4450"/>
+    <g transform="rotate(8)">
+      <path d="M-55-50L-35-96Q-31-106-15-97Q-2-87 12-95Q34-107 38-92L53-50Z" fill="#b66c36" stroke="#44291f" stroke-width="4"/>
+      <path d="M-46-67Q-2-61 45-66L49-53L-49-53Z" fill="#503228"/>
+      <path d="M-84-68Q-12-47 83-69Q71-26 4-35Q-75-32-84-68Z" fill="#e9a85a" stroke="#44291f" stroke-width="4"/>
+      <use xlink:href="#star" transform="translate(2 -57) scale(.78)"/>
+    </g>
+    <use xlink:href="#fist" transform="translate(78 -49) rotate(20)"/>
+    <path d="M-37-3Q-27-18-14-4M13-4Q26-16 37-3" class="line"/>
+    <path d="M-30 8Q0 16 31 8Q22 36 1 34Q-24 34-30 8Z" class="paper"/>
+    <path d="M-3 13H10V26H-3Z" class="ink"/>
+    <path d="M-14 12L-12 29M19 12L16 28" class="line" style="stroke-width:2"/>
+    <text y="132">15 号 · 牛仔棕</text>
+  </g>
+</svg>

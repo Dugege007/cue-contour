@@ -234,7 +234,7 @@ def main():
     actions = parser.add_subparsers(dest="action", required=True)
     extract = actions.add_parser("sample")
     extract.add_argument("source", type=Path)
-    extract.add_argument("folder", type=Path)
+    extract.add_argument("dest", metavar="folder", type=Path)
     extract.add_argument("--step", type=int, default=30, help="every Nth video frame")
     for command in ("prepare", "fit"):
         cmd = actions.add_parser(command)
@@ -243,7 +243,7 @@ def main():
         if command == "prepare":
             cmd.add_argument("--profile", choices=["STUDY", "HUACAI"], default="STUDY")
         else:
-            cmd.add_argument("--current", type=Path, help="deployed comparison profile (default 23%)")
+            cmd.add_argument("--current", type=Path, help="deployed comparison profile (default 23%%)")
     args = vars(parser.parse_args())
     action = args.pop("action")
     try:

@@ -3,6 +3,8 @@ import argparse
 import csv
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 from unittest import TestCase
 
@@ -29,6 +31,9 @@ def scene(offset):
 
 def verify(cp, temp):
     check = TestCase()
+    cli = [sys.executable, "-B", calibration.__file__]
+    usage = subprocess.run([*cli, "fit", "--help"], check=True, capture_output=True, text=True)
+    check.assertIn("23%)", usage.stdout)
     source = temp / "source"
     train, hold = source / "train" / "a", source / "holdout" / "b"
     for path in (train, hold):
@@ -43,14 +48,14 @@ def verify(cp, temp):
     finally:
         video.release()
     work = temp / "work"
-    calibration.sample(source, work, 2)
+    subprocess.run([*cli, "sample", source, work, "--step", "2"], check=True)
     index = work / "frames.json"
     records = json.loads(index.read_text())
     check.assertEqual([r["index"] for r in records], [0, 0, 2])
     for item in records:
         item["corners"] = [45, 5, 675, 5, 675, 1275, 45, 1275]
     index.write_text(json.dumps(records), encoding="utf-8")
-    calibration.prepare(work, cp, "STUDY")
+    subprocess.run([*cli, "prepare", work, "--cp", cp, "--profile", "STUDY"], check=True)
     predictions = json.loads((work / "predictions.json").read_text())
     # Labels depend only on the independently generated ball position.
     labels = work / "labels.csv"
@@ -62,7 +67,7 @@ def verify(cp, temp):
             check.assertEqual(len(item["balls"]), 4)
             for i, (x, _, _) in enumerate(item["balls"], 1):
                 writer.writerow([item["frame"], i, "SOLID" if x < 380 else "STRIPE"])
-    calibration.fit(work, cp)
+    subprocess.run([*cli, "fit", work, "--cp", cp], check=True)
     report = json.loads((work / "report.json").read_text())
     check.assertEqual(report["holdout"]["error"], [.25, 0.])
     check.assertGreater(report["candidate"], 23)

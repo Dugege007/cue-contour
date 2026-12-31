@@ -397,6 +397,33 @@ internal class ScanState : ViewModel() {
         session = null
     }
 
+    /** 用户已明确点选台布。只更新当前四角草稿，保留多桌标志和独立的人工确认。 */
+    fun markTable(image: FrozenFrame, profile: TableProfiles, at: ImagePoint) {
+        if (image !== frame || !ambiguous || points.isNotEmpty() || status != null ||
+            session != null || supplement != null) return
+        cancel()
+        val ticket = serial
+        val spec = table(profile)
+        problem = null
+        status = "正在查找所选台布的四角"
+        job = viewModelScope.launch {
+            try {
+                val found = withContext(Dispatchers.Default) { ClothAssist.cornersAt(image.photo(),spec,at) }
+                if (serial != ticket || image !== frame) return@launch
+                if (found.size == 4) {
+                    points = found
+                    suggested = true
+                } else problem = "未找到完整台面。请重新点选空白台布、手标四角或重拍。"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (serial == ticket) problem = "无法定位所选台布，请手标四角或重拍。"
+            } finally {
+                if (serial == ticket) status = null
+            }
+        }
+    }
+
     fun locate(profile: TableProfiles, manualNearTable: Boolean = false) {
         val shot = frame ?: return
         cancel()

@@ -50,13 +50,37 @@ object ClothAssist {
     }
 
     /** 全帧只做粗分。不能让靠近边缘的另一种台呢颜色被中心色或大面积压掉。 */
-    fun regions(photo: TablePhoto): List<ClothPatch> {
-        val image = Grid(photo, 384)
-        val mask = BooleanArray(image.size) {
-            val rgb = image[it]
-            isClothColor(rgb)
+    fun regions(photo: TablePhoto): List<ClothPatch> = parts(Grid(photo,384)).map { it.patch }
+
+    private class Part(val patch: ClothPatch, val samples: IntArray) {
+        fun enters(image: Grid, region: TableMask) = samples.any { region.contains(image.point(it)) }
+    }
+
+    private fun parts(image: Grid): List<Part> {
+        val mask = BooleanArray(image.size) { isClothColor(image[it]) }
+        return image.components(mask, separateTones = true).mapNotNull { samples ->
+            patch(image,samples)?.let { Part(it,samples) }
         }
-        return image.components(mask, separateTones = true).mapNotNull { area -> patch(image, area) }
+    }
+
+    /** 仅按用户点到的台布找四角。点错、截断或另一片进入选区时不改选其他台布。 */
+    fun cornersAt(photo: TablePhoto, table: TableSpec, point: ImagePoint): List<ImagePoint> {
+        if (point.xPx < 0 || point.yPx < 0) return emptyList()
+        val color = photo.pixel(point.xPx.toInt(),point.yPx.toInt())
+        if (!isClothColor(color)) return emptyList()
+        val image = Grid(photo,384)
+        val x = (point.xPx / image.step).toInt()
+        val y = (point.yPx / image.step).toInt()
+        if (x !in 0 until image.w || y !in 0 until image.h) return emptyList()
+        val index = y * image.w + x
+        if (abs(hue(image[index]) - hue(color)) > 6) return emptyList()
+        val parts = parts(image)
+        val picked = parts.singleOrNull { index in it.samples } ?: return emptyList()
+        if (picked.patch.clipped || picked.patch.support < 1.0 / 16) return emptyList()
+        val region = TableMask.polygon(photo.info,picked.patch.outline)
+        if (parts.any { it !== picked && it.enters(image,region) }) return emptyList()
+        val points = suggest(photo.masked(region),table)
+        return points.takeIf { it.size == 4 && inside(it,point) } ?: emptyList()
     }
 
     internal fun isClothColor(rgb: Int) = rgb.bright >= 47 && rgb.chroma >= 27 && hue(rgb) in 15..49
@@ -184,14 +208,10 @@ object ClothAssist {
         )
         val poly = bounds.map { camera.ballPixel(it) }
         val region = TableMask.polygon(photo.info, bounds.map { camera.project(it) })
-        val patches = regions(photo)
-        if (patches.size > 8) throw AmbiguousCrop()
-        if (patches.size > 1) {
-            // 仅用于单图人工框定。任何第二片台布进入选区都需要人工重新取景。
-            val inside = patches.asSequence().filter { region.overlaps(TableMask.polygon(photo.info, it.outline)) }
-                .take(2).toList()
-            if (inside.size != 1) throw AmbiguousCrop()
-        }
+        // 场地在台面周围时凸包会包住整桌。按实际取样点判断是否进入四角，框外片数不限。
+        val coarse = Grid(photo,384)
+        val parts = parts(coarse)
+        if (parts.size > 1 && parts.singleOrNull { it.enters(coarse,region) } == null) throw AmbiguousCrop()
         val selected = photo.masked(region)
         val image = Grid(selected, 1440)
         val felt = image.felt(poly) ?: return emptyList()

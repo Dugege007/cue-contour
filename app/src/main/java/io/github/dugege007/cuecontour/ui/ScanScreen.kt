@@ -514,12 +514,20 @@ internal fun CalibrationScreen(
 ) {
     val points = supplement?.points ?: scan.points
     val ambiguous = supplement == null && scan.ambiguous
+    var picking by remember(image, ambiguous, points.isEmpty()) { mutableStateOf(false) }
     fun update(next: List<ImagePoint>) {
+        if (picking && next.size == 1) {
+            picking = false
+            scan.markTable(image, profile, next.single())
+            return
+        }
+        picking = false
         if (supplement == null) scan.corners(next) else scan.supplementCorners(image,next)
     }
     val message = when {
         scan.problem != null -> scan.problem!!
-        ambiguous && points.isEmpty() -> "单图无法判断远近。请从短边起顺时针框选最近桌的四角。"
+        picking -> "请点最近桌的空白台布，避开球、库边和人手。"
+        ambiguous && points.isEmpty() -> "单图无法判断远近。请从短边起顺时针标出最近桌四角，或点选台布。"
         ambiguous && points.size == 4 -> "请确认亮区只包含最近桌，金线为短边。看不全四角请重扫。"
         supplement != null && points.isEmpty() -> "请从短边起，顺时针点出补图的四个内沿交点。看不全时请取消补图。"
         supplement != null && points.size == 4 -> "拖动圆点对齐内沿，金线为短边。只用于对照，保留原图球位。"
@@ -534,6 +542,12 @@ internal fun CalibrationScreen(
         Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp)) {
             Text(message, Modifier.testTag("guidance"), fontSize = 13.sp, lineHeight = 19.sp,
                 color = if (scan.problem == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+            if (ambiguous && points.isEmpty()) {
+                OutlinedButton(
+                    { scan.problem = null; picking = !picking },
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = scan.status == null,
+                ) { Text(if (picking) "改用手标四角" else "点选台布找四角") }
+            }
             val pad = PaddingValues(horizontal = 4.dp)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                 TextButton({ update(emptyList()) },contentPadding = pad) { Text("重选") }

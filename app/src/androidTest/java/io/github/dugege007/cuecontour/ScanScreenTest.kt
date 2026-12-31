@@ -160,6 +160,82 @@ class ScanScreenTest {
     }
 
     @Test
+    fun aClothTapSuggestsOnlyTheChosenCornersAndStillRequiresManualConfirmation() {
+        ui.setContent { ScanScreen(profile, {}, scan) }
+        for (source in listOf(Origin.IMPORT,Origin.STILL)) {
+            val frame = testImage()
+            val paint = Paint().apply { color = 0xff2055a4.toInt() }
+            val surface = Canvas(frame.bitmap)
+            surface.drawRect(0f,0f,720f,55f,paint)
+            surface.drawRect(0f,0f,55f,1280f,paint)
+            surface.drawRect(665f,0f,720f,1280f,paint)
+            surface.drawRect(0f,1225f,720f,1280f,paint)
+            val shot = FrozenFrame(frame.bitmap,frame.info,source)
+            ui.runOnIdle { scan.load(profile) { shot } }
+            ui.waitUntil(15_000) { scan.status == null }
+            assertTrue(scan.ambiguous)
+            assertTrue(scan.points.isEmpty())
+            ui.runOnIdle {
+                scan.markTable(frame,profile,ImagePoint(335.0,352.0))
+                assertNull(scan.status)
+                scan.markTable(shot,profile,ImagePoint(190.0,420.0))
+            }
+            ui.waitUntil(15_000) { scan.status == null }
+            assertTrue(scan.points.isEmpty())
+            ui.onNodeWithText("未找到完整台面",substring = true).assertExists()
+            click("点选台布找四角")
+            ui.onNodeWithText("请点最近桌",substring = true).assertExists()
+            click("改用手标四角")
+            ui.onNodeWithText("单图无法判断远近",substring = true).assertExists()
+            click("点选台布找四角")
+            ui.onNodeWithTag("corners").performTouchInput { click(center) }
+            ui.waitUntil(15_000) { scan.status == null && scan.points.size == 4 }
+            assertTrue(scan.suggested && scan.ambiguous)
+            assertNull(scan.session)
+            ui.runOnIdle {
+                scan.locate(profile)
+                assertNotNull(scan.problem)
+                assertNull(scan.session)
+            }
+            click("已框选最近桌，检查球位")
+            ui.waitUntil(15_000) { scan.status == null }
+            assertEquals(4,scan.session?.initialCandidates)
+            assertEquals(source,scan.session?.origin)
+            assertNull(scan.review)
+            ui.onNodeWithText("手动框选 · 定格分析").assertExists()
+            ui.runOnIdle { scan.nextRound() }
+        }
+    }
+
+    @Test
+    fun tappingThenEditingOrLeavingKeepsLateCornersOutOfTheNextSelection() {
+        val shot = testImage()
+        Canvas(shot.bitmap).drawRect(660f,80f,720f,920f,Paint().apply { color = 0xff2055a4.toInt() })
+        ui.runOnIdle { scan.load(profile) { shot } }
+        ui.waitUntil(15_000) { scan.status == null }
+        val point = ImagePoint(350.0,640.0)
+        val edited = listOf(ImagePoint(80.0,80.0))
+        ui.runOnIdle {
+            scan.markTable(shot,profile,point)
+            assertNotNull(scan.status)
+            scan.corners(edited)
+            assertNull(scan.status)
+            scan.markTable(shot,profile,point)
+            assertNull(scan.status)
+            assertEquals(edited,scan.points)
+            scan.corners(emptyList())
+            scan.markTable(shot,profile,point)
+            scan.nextRound()
+            scan.markTable(shot,profile,point)
+        }
+        ui.waitForIdle()
+        assertNull(scan.status)
+        assertNull(scan.frame)
+        assertTrue(scan.points.isEmpty())
+        assertNull(scan.review)
+    }
+
+    @Test
     fun confirmingAStillDoesNotCreateATableAndManualChoiceOnlyChangesTheNextCalibration() {
         val root = File(ApplicationProvider.getApplicationContext<Context>().cacheDir, "scan-${newId()}")
         val store = TableArchive(root)

@@ -80,6 +80,7 @@ internal fun ShotControls(
     session: TrainingSession,
     update: (TrainingSession) -> Unit,
     display: ShotDisplay,
+    cast: CastOptions? = null,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val density = LocalDensity.current
@@ -94,7 +95,7 @@ internal fun ShotControls(
             48.dp + maxOf(48.dp, stats) + 48.dp + 20.dp + chips
         }
         Column(Modifier.heightIn(min = minHeight), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ShotDetails(session, update, display, textWidth < 290.dp, narrow)
+            ShotDetails(session, update, display, textWidth < 290.dp, narrow, cast)
         }
     }
 }
@@ -106,6 +107,7 @@ private fun ShotDetails(
     display: ShotDisplay,
     compact: Boolean,
     narrow: Boolean,
+    cast: CastOptions?,
 ) {
     val colors = MaterialTheme.colorScheme
     val result = display.analysis
@@ -214,7 +216,7 @@ private fun ShotDetails(
             ) { Text(if (display.showAim) "收起瞄准" else "瞄准示意") }
         }
     }
-    if (view) ViewDialog(display.options) { view = false }
+    if (view) ViewDialog(display.options, cast) { view = false }
     if (routes) RouteDialog(result, plan, { routes = false }) { i ->
         update(session.copy(planIndex = i))
         routes = false
@@ -244,12 +246,13 @@ private fun NoPlan(result: ShotAnalysis, confirm: () -> Unit) {
 }
 
 @Composable
-private fun ViewDialog(options: ViewOptions, close: () -> Unit) {
+private fun ViewDialog(options: ViewOptions, cast: CastOptions?, close: () -> Unit) {
     AlertDialog(
         onDismissRequest = close,
         title = { Text("球路视图") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (cast != null) CastChoices(cast)
                 GuideChoices(options)
                 HorizontalDivider(Modifier.padding(vertical = 14.dp))
                 Row(

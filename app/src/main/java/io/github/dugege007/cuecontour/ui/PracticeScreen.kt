@@ -142,6 +142,12 @@ internal fun TrainingBoard(
     val draft = if (comparing) remember(review) { requireNotNull(review).draft } else session.draft
     val editing = !session.confirmed && !comparing
     val display = rememberShotDisplay(session)
+    val castOptions = if (session.seed != null && !fromHistory) remember(session.seed, session.ballsPerGroup) {
+        CastOptions()
+    } else null
+    val cast = if (castOptions != null && session.confirmed) {
+        rememberPracticeCast(draft, requireNotNull(session.seed), castOptions, display)
+    } else null
     var showTable by rememberSaveable(session.origin) { mutableStateOf(false) }
     var selected by rememberSaveable(session.seed, editing) {
         mutableStateOf(if (editing && scene != null) draft.issue?.ids?.firstOrNull() else null)
@@ -189,7 +195,12 @@ internal fun TrainingBoard(
                     if (session.confirmed) drawRoutes(display, map)
                     else if (comparing) drawCoverage(review.report, map)
                 },
-                over = { map -> if (session.confirmed) drawHints(display, map) },
+                over = { map ->
+                    if (session.confirmed) {
+                        cast?.draw(this, map, display)
+                        drawHints(display, map)
+                    }
+                },
             )
         }
     }
@@ -228,7 +239,7 @@ internal fun TrainingBoard(
                     confirm = { onChange(session.copy(confirmed = true)) },
                 )
             } else if (session.confirmed) {
-                ShotControls(session, onChange, display)
+                ShotControls(session, onChange, display, castOptions)
                 afterConfirm()
             }
         }

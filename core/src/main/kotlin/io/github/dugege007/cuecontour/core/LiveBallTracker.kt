@@ -43,13 +43,42 @@ class LiveBallTracker(private val table: TableSpec) {
         @Volatile var detected: List<LocatedBall>? = null
     }
 
+    private data class Supported(val hit: LocatedBall, val quality: Double)
+
+    /** 散球后暂时分开核对每颗球。相邻两次一致只说明停稳，不能重复计作视角。 */
+    private class Settling(private val diameter: Double) {
+        private var previous: List<LocatedBall>? = null
+        private var lastNs = -1L
+        private var quiet = 0
+        var candidates = emptyList<BallEvidence>()
+            private set
+
+        fun observe(stamp: Long, measured: List<LocatedBall>, supported: List<Supported>): List<Supported>? {
+            val last = previous?.takeIf { stamp-lastNs in 1..MAX_READ_NS }
+            lastNs = stamp
+            previous = measured
+            val steady = supported.filter { now ->
+                last?.singleOrNull { it.center.distanceTo(now.hit.center) <= .23*diameter } != null
+            }
+            // 允许个别球出画或继续滚动。连续两次多数稳定才用这些球重建。
+            val majority = last != null && steady.size >= .75*max(last.size,measured.size)
+            quiet = if (majority) quiet+1 else 0
+            if (quiet >= 2) return steady
+            candidates = steady.mapIndexed { i,(hit) ->
+                BallEvidence(Ball("settling-$i",hit.observation.kind,hit.center),1,.0,false)
+            }
+            return null
+        }
+    }
+
     private var segment: Any? = null
     private var version = Any()
     private var time = -1L
     private var nextRead = 0L
     private var pending: Pending? = null
+    private var followUpUntil = -1L
     private var lastMove = -1L
-    private var recovering = false
+    private var settling: Settling? = null
     private var fusion = newFusion()
     private var known = emptyList<BallEvidence>()
     private var views = 0
@@ -57,14 +86,75 @@ class LiveBallTracker(private val table: TableSpec) {
     private fun newFusion() = BallFusion(ScanKey("preview",0,0),table)
 
     private fun reset(current: Any?, start: Long) {
+        // 让在途任务自然结束。旧版本的结果被丢弃，在此之前不再启动整桌搜索。
         version = Any()
         segment = current
         nextRead = start
         fusion = newFusion()
         views = 0
         known = emptyList()
-        recovering = false
+        followUpUntil = -1L
+        settling = null
         lastMove = -1L
+    }
+
+    private fun movement(stamp: Long) {
+        lastMove = stamp
+        followUpUntil = stamp+FOLLOW_UP_NS
+    }
+
+    private fun takeReading(stamp: Long, patch: BallPatch): ViewDecision? {
+        val request = pending ?: return null
+        val found = request.detected ?: return null
+        val captured = request.camera.info.timestampNs
+        if (request.version === version && stamp-captured < 55_000_000L) return null
+        pending = null
+        if (request.version !== version || stamp-captured > MAX_READ_NS) return null
+        val changed = settling
+        var empty = 0
+        val supported = found.mapNotNull { hit ->
+            val check = patch.check(hit.center)
+            if (check.state == BallPatch.State.CLEAR) empty++
+            if (check.quality < .44 || patch.display(check,changed != null) == null) return@mapNotNull null
+            Supported(hit,check.quality)
+        }
+        val hits = if (changed != null) {
+            movement(stamp)
+            val steady = changed.observe(captured,found,supported) ?: return null
+            settling = null
+            steady
+        } else {
+            if (known.isNotEmpty() && empty > 1 && empty*3 >= found.size) return ViewDecision.MOVED
+            if (empty > 0) movement(stamp)
+            // 初见时若有遮挡，给漏球有限的复核时间。相同视角不增加已见球的票数。
+            if (known.isEmpty() && supported.isNotEmpty() && supported.size < found.size) {
+                followUpUntil = stamp+FOLLOW_UP_NS
+            }
+            supported
+        }
+        if (hits.isEmpty()) return null
+        return fusion.offerPreview(request.camera,hits.map { it.hit },
+            hits.map { it.quality }.average(),stamp <= followUpUntil)
+    }
+
+    private fun request(
+        photo: TablePhoto, camera: CameraCalibration, alignment: TableAlignment,
+        patch: BallPatch, launch: (() -> Unit) -> Unit,
+    ) {
+        val read = Pending(version,alignment.camera)
+        pending = read
+        nextRead = photo.info.timestampNs+READ_INTERVAL_NS
+        launch {
+            read.detected = try {
+                LiveBallDetector.find(photo,camera,alignment.tone).filter {
+                    val check = patch.check(it.center,acquiring=true)
+                    check.state == BallPatch.State.PRESENT && check.quality >= .48
+                }
+            } catch (_: IllegalArgumentException) {
+                // 丢弃数值退化的观测，允许下一次取样。
+                emptyList()
+            }
+        }
     }
 
     /** 调用方须独占本实例，在交给工作线程的任务返回前不能复用对应像素。默认同步便于离线回放。 */
@@ -86,72 +176,53 @@ class LiveBallTracker(private val table: TableSpec) {
         val background = ClothAssist.localFelt(photo,camera,alignment.tone) ?: return null
         val patch = BallPatch(photo,camera,background)
         fun moved(): LiveBallFrame {
-            reset(alignment.segment,stamp+350_000_000L)
+            reset(alignment.segment,stamp+READ_INTERVAL_NS)
             lastMove = stamp
+            settling = Settling(table.ballDiameterMm)
             return LiveBallFrame(photo.info,emptyList(),0,false,true,table)
         }
         var inspected = known.map { patch.check(it.ball.center) }
         val cleared = inspected.indices.filter { inspected[it].state == BallPatch.State.CLEAR }
         if (cleared.isNotEmpty()) {
-            // 单独摆放母球不清空静止的目标球。多球离位或接连离位按新局面处理。
-            if (cleared.size > 1 || known.size == 1 || lastMove >= 0 && stamp-lastMove < 800_000_000L) return moved()
-            val index = cleared.single()
-            fusion.forgetPreview(known[index].ball.id)
-            known = known.filterIndexed { i,_ -> i != index }
-            inspected = inspected.filterIndexed { i,_ -> i != index }
+            // 少数离位不影响其余球的累计。大范围变化或缺少静止参照则清旧局。
+            val remove = inspected.indices.filter { inspected[it].state != BallPatch.State.PRESENT ||
+                patch.display(inspected[it]) == null }
+            val present = inspected.size-remove.size
+            if (present == 0 || cleared.size > 1 && cleared.size*3 >= known.size) return moved()
+            // 已证实移球时，遮挡中的旧点也不能继续占用新位置，恢复后必须重新取得。
+            for (i in remove) fusion.forgetPreview(known[i].ball.id)
+            known = known.filterIndexed { i,_ -> i !in remove }
+            inspected = inspected.filterIndexed { i,_ -> i !in remove }
             version = Any()
-            lastMove = stamp
-            nextRead = stamp+350_000_000L
-            recovering = true
+            movement(stamp)
         }
 
-        val request = pending
-        val result = request?.detected
-        if (request != null && result != null) {
-            pending = null
-            if (request.version === version && stamp-request.camera.info.timestampNs in 1..650_000_000L) {
-                val supported = result.mapNotNull { hit ->
-                    val check = patch.check(hit.center)
-                    if (check.state == BallPatch.State.PRESENT && check.quality >= .44) hit to check.quality else null
-                }
-                if (supported.isNotEmpty()) {
-                    val decision = fusion.offerPreview(request.camera,supported.map { it.first },
-                        supported.map { it.second }.average(),recovering)
-                    when (decision) {
-                        ViewDecision.MOVED, ViewDecision.CONFLICT -> return moved()
-                        ViewDecision.ACCEPTED, ViewDecision.REPEATED -> {
-                            val next = fusion.previewEvidence()
-                            if (next.size > known.size) recovering = false
-                            known = next
-                            if (decision == ViewDecision.ACCEPTED) views++
-                            inspected = known.map { patch.check(it.ball.center) }
-                        }
-                        else -> Unit
-                    }
-                }
+        val decision = takeReading(stamp,patch)
+        when (decision) {
+            ViewDecision.MOVED, ViewDecision.CONFLICT -> return moved()
+            ViewDecision.ACCEPTED, ViewDecision.REPEATED -> {
+                known = fusion.previewEvidence()
+                if (decision == ViewDecision.ACCEPTED) views++
+                inspected = known.map { patch.check(it.ball.center) }
             }
+            else -> Unit
         }
-        val dots = inspected.mapIndexedNotNull { i,check ->
-            patch.display(check)?.let { LiveBall(it,check.radiusPx,known[i]) }
+        val transient = settling?.candidates
+        val dots = (transient ?: known).mapIndexedNotNull { i,ball ->
+            val check = if (transient != null) patch.check(ball.ball.center) else inspected[i]
+            val p = patch.display(check,transient != null) ?: return@mapIndexedNotNull null
+            LiveBall(p,check.radiusPx,ball)
         }
-        if (recovering && stamp-lastMove > 2_000_000_000L) recovering = false
-        val sample = pending == null && stamp >= nextRead && (recovering || fusion.hasBaseline(pose))
-        if (sample) {
-            val read = Pending(version,pose)
-            pending = read
-            nextRead = stamp+200_000_000L
-            launch {
-                read.detected = try {
-                    val hits = LiveBallDetector.find(photo,camera,alignment.tone)
-                    hits.filter {
-                        val check = patch.check(it.center)
-                        check.state == BallPatch.State.PRESENT && check.quality >= .48
-                    }
-                } catch (_: IllegalArgumentException) {
-                    emptyList()
-                }
-            }
-        }
-        return LiveBallFrame(photo.info,dots,views,sample,lastMove >= 0 && stamp-lastMove < 350_000_000L,table)
+        val sample = pending == null && stamp >= nextRead &&
+            (settling != null || stamp <= followUpUntil || fusion.hasBaseline(pose))
+        if (sample) request(photo,camera,alignment,patch,launch)
+        val moving = settling != null || lastMove >= 0 && stamp-lastMove < 350_000_000L
+        return LiveBallFrame(photo.info,dots,views,sample,moving,table)
+    }
+
+    private companion object {
+        const val READ_INTERVAL_NS = 200_000_000L
+        const val MAX_READ_NS = 650_000_000L
+        const val FOLLOW_UP_NS = 1_200_000_000L
     }
 }

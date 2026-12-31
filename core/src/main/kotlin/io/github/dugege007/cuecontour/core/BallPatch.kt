@@ -16,7 +16,7 @@ internal class BallPatch(
     private fun felt(rgb: Int) = cloth.background(rgb)
 
     /** 只微调本帧显示。小于亚像素噪声时保留投影，不给累计球位添加一次新观测。 */
-    fun display(check: Check): ImagePoint? {
+    fun display(check: Check, settling: Boolean = false): ImagePoint? {
         if (check.state != State.PRESENT) return null
         val p = check.at
         val fine = LiveBallDetector.refine(photo,cloth,p,check.radiusPx,camera.focalPx)
@@ -25,11 +25,13 @@ internal class BallPatch(
         val shift = hypot(dx,dy)
         if (shift > check.radiusPx*.49) return null
         if (shift < .22) return p
+        // 球还在滚时有一部分轮廓可能仍压着原位，恢复阶段要求更严格地对中。
+        if (settling && .8*(shift-.22) > max(1.5,check.radiusPx*.26)) return null
         val k = .8*(shift-.22)/shift
         return ImagePoint(p.xPx+dx*k,p.yPx+dy*k)
     }
 
-    fun check(point: TablePoint): Check {
+    fun check(point: TablePoint, acquiring: Boolean = false): Check {
         val p = camera.ballPixel(point)
         val r = camera.radiusPx(point)
         fun hidden() = Check(State.HIDDEN,p,r,.0)
@@ -42,6 +44,8 @@ internal class BallPatch(
         var visible = 0
         var opposite = 0
         var covered = 0
+        var contrast = 0
+        var edge = 0
         for (i in directions.indices) {
             val unit = directions[i]
             val slope = unit.x*u+unit.y*v
@@ -57,7 +61,14 @@ internal class BallPatch(
             if (!felt(inner)) ball++
             if (!felt(outer)) continue
             surround++
-            if (channelDifference(inner,outer) < 62 || channelDifference(near,far) < 52) continue
+            val change = channelDifference(inner,outer)
+            if (change < 62) continue
+            val gradient = channelDifference(near,far)
+            if (acquiring) {
+                contrast += change
+                edge += min(change,gradient)
+            }
+            if (gradient < 52) continue
             sharp++
             if (i >= 10 && covered and (1 shl (i-10)) != 0) opposite++
             covered = covered or (1 shl i)
@@ -66,6 +77,8 @@ internal class BallPatch(
         val center = photo.pixel(p.xPx.toInt(),p.yPx.toInt())
         if (ball <= 1 && sharp <= 1 && surround >= 16 && felt(center)) return Check(State.CLEAR,p,r,.0)
         if (ball < visible*.65 || surround < 7 || sharp < 5) return hidden()
+        // 大片色差不等于清晰轮廓。新投票要求多数色差集中在球缘附近的窄带内。
+        if (acquiring && edge*2 < contrast) return hidden()
         if (!LiveBallDetector.distinctFromRail(photo,camera,point,p,r)) return hidden()
         val quality = (.35*ball/visible+.45*sharp/visible+.20*opposite/10).coerceIn(.0,1.0)
         return Check(State.PRESENT,p,r,quality)

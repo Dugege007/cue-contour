@@ -54,11 +54,14 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
                 val observation = try {
                     val initial = if (ordered.contains(null)) {
                         if (k == null) return
-                        val pose = partial(k,ordered) ?: return
-                        if (ordered[2] == null) refineDepth(photo,pose,patch.tone,ordered,k === recent) else pose
+                        partial(k,ordered)
                     } else full(photo.info,k,ordered.filterNotNull())
-                    if (initial == null) return
-                    validate(photo,patch,initial,ordered)
+                    if (initial == null || !plausible(initial)) return
+                    val refined = if (ordered[2] == null) {
+                        refineDepth(photo,initial,patch.tone,ordered,k === recent)
+                    } else initial
+                    validate(photo,patch,refined,ordered)
+                        ?: if (refined !== initial) validate(photo,patch,initial,ordered) else null
                 } catch (_: IllegalArgumentException) {
                     // 平行、退化、数值溢出或错误的长短边对应均不可解。
                     null
@@ -162,9 +165,8 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
         photo: TablePhoto, camera: PoseCamera, tone: Int, edges: List<LiveRails.Edge?>, checkScale: Boolean,
     ): PoseCamera {
         val gaps = PocketGaps(photo,camera,tone)
-        val left = gaps.centerOffset(-d+12,table.heightMm/2,z) ?: return camera
-        val right = gaps.centerOffset(w-d-12,table.heightMm/2,z) ?: return camera
-        if (abs(left-right) > 15 || left*right <= 0 || max(abs(left),abs(right)) > 32) return camera
+        val offsets = gaps.offsets(table,band) ?: return camera
+        val (left,right) = offsets
         // 刚重新取得三边时，利用两条远角到中袋的已知距离核对上次自标的焦距。
         // 每次重新定位只修一次。实测镜头和连续跟踪中的镜头不参加，防止焦距逐帧漂移。
         if (checkScale && abs(left-right) <= 6 && max(abs(left),abs(right)) <= 16) {
@@ -173,13 +175,13 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
             val updated = partial(k.copy(fxPx=k.fxPx*scale,fyPx=k.fyPx*scale),edges)
             if (updated != null) {
                 val check = PocketGaps(photo,updated,tone)
-                val a = check.centerOffset(-d+12,table.heightMm/2,z)
-                val b = check.centerOffset(w-d-12,table.heightMm/2,z)
-                if (a != null && b != null && abs(a)+abs(b) < abs(left)+abs(right)) return updated
+                val refined = check.offsets(table,band)
+                if (refined != null && abs(refined.first)+abs(refined.second) < abs(left)+abs(right)) {
+                    return refine(updated,edges,null,null,refined) ?: updated
+                }
             }
         }
-        val eye = camera.eye+Vec3(.0,-(left+right)*.25,.0)
-        return PoseCamera.known(camera.optics,eye,camera.right,camera.down)
+        return refine(camera,edges,null,null,offsets) ?: camera
     }
 
     /** 角速度的短时间预测和重力方向是软约束。修正后仍逐边、逐袋验本帧像素。 */
@@ -188,11 +190,22 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
     ): TableObservation? {
         if (predicted == null && up == null) return input
         val camera = input.camera
+        val offsets = if (input.measurements[2] == null) {
+            PocketGaps(photo,camera,input.tone).offsets(table,band)
+        } else null
+        val fused = refine(camera,input.measurements,predicted,up,offsets) ?: return null
+        return validate(photo,input.patch,fused,input.measurements)
+    }
+
+    private fun refine(
+        camera: PoseCamera, edges: List<LiveRails.Edge?>, predicted: PoseCamera?,
+        up: Vec3?, offsets: Pair<Double,Double>?,
+    ): PoseCamera? {
         val update = PoseFitter.Update(camera)
         val scale = camera.optics.fxPx
         if (predicted != null) update.rotation(camera.toward(predicted),scale*.48)
         if (up != null) update.rotation(camera.tilt().cross(up),scale*.12)
-        for ((i,edge) in input.measurements.withIndex()) {
+        for ((i,edge) in edges.withIndex()) {
             if (edge == null) continue
             val axis = rim[(i+1)%4]-rim[i]
             for (index in edge.hits.indices step max(1,edge.hits.size/10)) {
@@ -205,8 +218,17 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
                 update.add(at,edge.normal,-edge.distance(Vec(pixel.xPx,pixel.yPx)))
             }
         }
-        val fused = update.solve() ?: return null
-        return validate(photo,input.patch,fused,input.measurements)
+        // 库边的法向只约束高低，沿库方向另用中袋中心。两者在同一位姿上拟合。
+        if (offsets != null) {
+            for ((x,shift) in listOf(-d+12 to offsets.first,w-d-12 to offsets.second)) {
+                val at = ModelPoint(x,table.heightMm/2,z)
+                val a = camera.project(at) ?: return null
+                val b = camera.project(at+Vec3(.0,1.0,.0)) ?: return null
+                val delta = Vec(b.xPx-a.xPx,b.yPx-a.yPx)
+                if (delta.length > 1e-6) update.add(at,delta.unit,delta.length*shift)
+            }
+        }
+        return update.solve()
     }
 
     /** 只描当前图像中能复核的接缝短段。袋口、遮挡、截边及未观测的一侧留空。 */
@@ -235,10 +257,12 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
         }
     }
 
+    private fun plausible(camera: PoseCamera) = camera.eye.z in 230.0..4200.0 && camera.forward.z < -.04
+
     private fun validate(
         photo: TablePhoto, patch: LiveRails, camera: PoseCamera, edges: List<LiveRails.Edge?>,
     ): TableObservation? {
-        if (camera.eye.z !in 230.0..4200.0 || camera.forward.z >= -.04) return null
+        if (!plausible(camera)) return null
         val tableAtCenter = camera.ray(ImagePoint(patch.center.x,patch.center.y)).plane(z) ?: return null
         if (tableAtCenter.xMm !in -d..w-d || tableAtCenter.yMm !in -d..h-d) return null
         var sum = .0
@@ -304,7 +328,23 @@ private class PocketGaps(private val photo: TablePhoto, private val camera: Pose
         return if (values.size < 6) .0 else values.sorted()[values.size/2].toDouble()
     }
 
-    fun centerOffset(x: Double, y: Double, z: Double): Double? {
+    fun offsets(table: TableSpec, band: RailBand): Pair<Double,Double>? {
+        fun side(right: Boolean): Double? {
+            val offsets = (4..20 step 4).mapNotNull { depth ->
+                val x = if (right) table.widthMm+band.setbackMm-depth else -band.setbackMm+depth
+                centerOffset(x,table.heightMm/2,band.heightMm)
+            }
+            if (offsets.size < 2) return null
+            val median = offsets.median()
+            return median.takeIf { abs(it) <= 42 && offsets.count { d -> abs(d-median) <= 7 } >= 2 }
+        }
+        val left = side(false) ?: return null
+        val right = side(true) ?: return null
+        if (left*right < 0 && abs(left-right) > 8 || abs(left-right) > 18) return null
+        return left to right
+    }
+
+    private fun centerOffset(x: Double, y: Double, z: Double): Double? {
         fun at(mm: Int) = camera.project(ModelPoint(x,y+mm,z))?.let { brightness(Vec(it.xPx,it.yPx)) }
         val reference = min(at(-110) ?: return null,at(110) ?: return null)
         if (reference < 75) return null

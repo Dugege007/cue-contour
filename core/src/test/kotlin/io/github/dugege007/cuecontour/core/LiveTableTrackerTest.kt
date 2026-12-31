@@ -174,6 +174,22 @@ class LiveTableTrackerTest {
     }
 
     @Test
+    fun bothMiddlePocketsConstrainDepthAsTheFarRailCrossesPixelRows() {
+        for (i in 0..12) {
+            for (j in max(0,i*10-9)..i*10) motion.gyroscope(j*step/10,Vec3(.0,.0,.0))
+            val scene = Scene(i,x=690.0,y=3680.0+i*3,height=252)
+            motion.gravity(i*step,scene.gravity)
+            val result = observe(scene,motion)
+            if (i < 2) continue
+            val lock = checkPose(scene,result)
+            assertTrue(lock.gyro && lock.gravity)
+            assertEquals(3,lock.edges)
+            assertEquals(CameraMove.STILL,lock.movement)
+            assertTrue(lock.bedCorners.isEmpty())
+        }
+    }
+
+    @Test
     fun aBriefMissCanReuseScaleButNotAnOldAlignmentAndAChangedLensCannot() {
         fun read(i: Int, missing: Boolean = false, replacement: Boolean = false): AlignmentResult {
             val scene = Scene(i,x=675.0,y=if (i < 3) 3700.0 else 3210.0)

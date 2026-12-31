@@ -107,6 +107,83 @@ class LiveBallTrackerTest {
     }
 
     @Test
+    fun afterABreakEachSettledBallCanReappearWhileOthersRollWithoutOldVotes() {
+        twoAngles()
+        val still = listOf(TablePoint(580.0,620.0),TablePoint(240.0,1580.0),TablePoint(980.0,2050.0))
+        fun position(i: Int): LiveBallFrame {
+            val moving = TablePoint(280.0+min(i-5,7)*92,1070.0)
+            return read(i,380.0,points=still+moving)
+        }
+        val change = position(5)
+        assertTrue(change.moved)
+        assertEquals(0,change.views)
+        assertTrue(change.visible.isEmpty())
+        for (i in 6..9) assertTrue(position(i).visible.isEmpty())
+        val partial = position(10)
+        assertTrue(partial.moved)
+        assertEquals(3,partial.visible.size)
+        assertEquals(0,partial.views)
+        for (point in still) assertEquals(1,partial.visible.count { it.evidence.ball.center.distanceTo(point)<12 })
+        position(11)
+        assertEquals(1,position(12).views)
+        for (i in 13..16) assertEquals(0,position(i).repeated)
+        val steady = position(17)
+        assertFalse(steady.moved)
+        assertEquals(4,steady.visible.size)
+        assertEquals(1,steady.views)
+        assertTrue(steady.visible.all { it.evidence.views == 1 })
+    }
+
+    @Test
+    fun aFirstObservationMustBeConfirmedAfterTimePassesEvenAtHighFrameRates() {
+        val (photo,lock) = scene(1)
+        assertTrue(assertNotNull(map.update(photo,lock)).sampled)
+        fun after(ms: Long): LiveBallFrame {
+            val info = photo.info.copy(timestampNs=photo.info.timestampNs+ms*1_000_000L)
+            val pose = lock.camera.predict(lock.camera.optics.copy(info=info),Vec3(.0,.0,.0))
+            val frame = TableAlignment(pose,emptyList(),4,6,false,false,CameraMove.STILL,null,emptyList(),
+                segment,lock.tone,table)
+            val next = TablePhoto(info,IntArray(info.widthPx*info.heightPx) { photo.pixel(it%info.widthPx,it/info.widthPx) })
+            return assertNotNull(map.update(next,frame))
+        }
+        assertTrue(after(18).visible.isEmpty())
+        assertTrue(after(34).visible.isEmpty())
+        val confirmed = after(66)
+        assertEquals(4,confirmed.visible.size)
+        assertFalse(confirmed.sampled)
+        assertEquals(1,confirmed.views)
+    }
+
+    @Test
+    fun aSoftOutlineFromAnotherAngleDoesNotVoteForASharpBall() {
+        val frame = twoAngles()
+        val (photo,lock) = scene(5,-380.0)
+        val info = photo.info
+        // 模拟连续失焦。颜色和大致轮廓仍在，边缘在接近球半径的宽度内过渡。
+        val pixels = IntArray(info.widthPx*info.heightPx) { photo.pixel(it%info.widthPx,it/info.widthPx) }
+        val camera = assertNotNull(CameraCalibration.fromPose(table,lock.camera))
+        for ((i,position) in layout.withIndex()) {
+            val p = camera.ballPixel(position)
+            val r = camera.radiusPx(position)
+            for (y in p.yPx.toInt()-20..p.yPx.toInt()+20) for (x in p.xPx.toInt()-20..p.xPx.toInt()+20) {
+                val t = (1.5-hypot(x+.5-p.xPx,y+.5-p.yPx)/r).coerceIn(.0,1.0)
+                fun channel(shift: Int): Int {
+                    val a = colors[i] ushr shift and 255
+                    val b = felt ushr shift and 255
+                    return (a*t+b*(1-t)).roundToInt() shl shift
+                }
+                pixels[y*info.widthPx+x] = (255 shl 24) or channel(16) or channel(8) or channel(0)
+            }
+        }
+        assertTrue(assertNotNull(map.update(TablePhoto(info,pixels),lock)).sampled)
+        val next = read(6,-380.0)
+        assertEquals(frame.views,next.views)
+        assertEquals(frame.visible.map { it.evidence },next.visible.map { it.evidence })
+        assertTrue(read(7,-380.0).sampled)
+        assertEquals(3,read(8,-380.0).views)
+    }
+
+    @Test
     fun aLateWorkerCannotCrossALostTableAndOnlyOneReadCanBeOutstanding() {
         var job: (() -> Unit)? = null
         val (a,lock) = scene(1)

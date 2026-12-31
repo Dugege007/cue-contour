@@ -26,12 +26,13 @@ class BallFusion(private val key: ScanKey, private val table: TableSpec) {
     private val diameter = table.ballDiameterMm
     private val tracks = mutableListOf<Track>()
     private val directions = mutableListOf<Double?>()
+    private val previewEyes = mutableListOf<ModelPoint>()
     private val seen = IntArray(TableZone.entries.size)
     private var latest = -1L
     private var stopped = false
     private var nextId = 0
 
-    private data class Sample(val at: TablePoint, val kind: BallKind, val weight: Double)
+    private data class Sample(val at: TablePoint, val kind: BallKind, val weight: Double, val ray: BallRay?)
 
     private class Track(val id: String, first: Sample) {
         val samples = mutableListOf(first)
@@ -55,7 +56,8 @@ class BallFusion(private val key: ScanKey, private val table: TableSpec) {
                 y += w * s.at.yMm
                 votes[s.kind.ordinal] += w
             }
-            val center = TablePoint(x / total, y / total)
+            val initial = TablePoint(x / total, y / total)
+            val center = if (next.ray == null) initial else BallRay.fit(initial,samples.mapNotNull { it.ray },diameter)
             val best = votes.indices.filter { it != BallKind.UNKNOWN.ordinal }.maxBy { votes[it] }
             val classified = total - votes[BallKind.UNKNOWN.ordinal]
             val supported = samples.count { it.kind.ordinal == best } >= 2
@@ -80,6 +82,7 @@ class BallFusion(private val key: ScanKey, private val table: TableSpec) {
         stopped = true
         tracks.clear()
         directions.clear()
+        previewEyes.clear()
         seen.fill(0)
     }
 
@@ -90,13 +93,15 @@ class BallFusion(private val key: ScanKey, private val table: TableSpec) {
     private class View(
         val azimuth: Double?, val balls: List<LocatedBall>, val quality: Double,
         val visibleZones: Set<TableZone>, val oriented: Boolean, val radiusPx: (TablePoint) -> Double,
+        val preview: PoseCamera? = null,
     )
 
     private fun sample(view: View, hit: LocatedBall, flip: Boolean): Sample {
         val original = if (flip) reversed(hit) else hit
         val pixels = view.radiusPx(original.center)
-        val weight = view.quality * hit.observation.confidence * (pixels / 12.0).coerceIn(.4, 1.5)
-        return Sample(hit.center, hit.observation.kind, weight.coerceAtLeast(.01))
+        val weight = (view.quality * hit.observation.confidence * (pixels / 12.0).coerceIn(.4, 1.5)).coerceAtLeast(.01)
+        val ray = view.preview?.let { BallRay.measure(it,hit.center,diameter/2,weight) }
+        return Sample(hit.center, hit.observation.kind, weight, ray)
     }
 
     /** 第一帧定义方向，后续角点可能从另一条短边起算。运动信号只在当前票和当前时序中有效。 */
@@ -140,10 +145,59 @@ class BallFusion(private val key: ScanKey, private val table: TableSpec) {
                 camera.project(ModelPoint(x,y,radius))?.let(frame::owns) == true
             }
         }
-        return merge(View(direction,hits,sharpness,zones,true) { point ->
+        return merge(View(direction,hits,sharpness,zones,true,{ point ->
             val depth = camera.cameraPoint(point.atHeight(radius)).z
             if (depth > radius) radius*f/depth else .0
-        },false)
+        }),false)
+    }
+
+    /** 只用于临时预览。视角取光心看向同一桌心的空间方向，原地旋转和往返原位均不加票。 */
+    internal fun hasBaseline(camera: PoseCamera): Boolean {
+        if (stopped || previewEyes.size != directions.size || previewEyes.size >= 24) return false
+        val center = ModelPoint(table.widthMm/2,table.heightMm/2,diameter/2)
+        val ray = (camera.eye-center).unit
+        return previewEyes.none { eye ->
+            (eye-camera.eye).length < 150 || (eye-center).unit.dot(ray) > cos(PI/36)
+        }
+    }
+
+    internal fun forgetPreview(ballId: String) {
+        check(previewEyes.isNotEmpty() && previewEyes.size == directions.size)
+        tracks.removeAll { it.id == ballId && it.lock == null }
+    }
+
+    /** 仍在本帧看到的单向候选可以用来检验移球，绝不作为多向结果写入草稿。 */
+    internal fun previewEvidence(): List<BallEvidence> =
+        tracks.sortedByDescending { it.samples.size }.take(16).map { BallEvidence(it.current,it.samples.size,it.spread,false) }
+
+    /** 整个实例只供一次连续对齐使用，不生成 TrackedFrame 或有效区覆盖凭据。 */
+    internal fun offerPreview(
+        camera: PoseCamera, balls: List<LocatedBall>, quality: Double, recover: Boolean = false,
+    ): ViewDecision {
+        if (!accepts(key,table,camera.info)) return ViewDecision.STALE
+        val unique = hasBaseline(camera)
+        if (!unique && !recover) return ViewDecision.REPEATED
+        if (quality !in .0..1.0 || balls.size !in 1..16) return ViewDecision.UNRELIABLE
+        val f = min(camera.optics.fxPx,camera.optics.fyPx)
+        val r = diameter/2
+        if (balls.any { hit ->
+                val p = hit.center
+                p.xMm !in .0..table.widthMm || p.yMm !in .0..table.heightMm ||
+                    !camera.info.includes(hit.observation.center) || camera.cameraPoint(p.atHeight(r)).z <= r
+            }) return ViewDecision.UNRELIABLE
+        val view = View(null,balls,quality,emptySet(),true,{ point ->
+            r*f/camera.cameraPoint(point.atHeight(r)).z
+        },camera)
+        if (unique) return merge(view,false)
+        // 单颗球被挪动后，原视角只允许发现新的空位。已累计的球不因此重复投票。
+        if (previewEyes.isEmpty() || previewEyes.size != directions.size || tracks.isEmpty()) return ViewDecision.STALE
+        for (hit in balls) {
+            if (tracks.size >= 16) break
+            if (tracks.none { it.current.center.distanceTo(hit.center) < diameter*.83 }) {
+                tracks += Track("found-${nextId++}",sample(view,hit,false))
+            }
+        }
+        return ViewDecision.REPEATED
     }
 
     private fun accepts(context: ScanKey, spec: TableSpec, info: FrameInfo): Boolean {
@@ -186,7 +240,7 @@ class BallFusion(private val key: ScanKey, private val table: TableSpec) {
             invalidate()
             return ViewDecision.MOVED
         }
-        if (directions.any { old ->
+        if (view.preview == null && directions.any { old ->
             old == null && direction == null || old != null && direction != null &&
                 abs(atan2(sin(old - direction), cos(old - direction))) < PI / 15
         }) return ViewDecision.REPEATED
@@ -196,11 +250,12 @@ class BallFusion(private val key: ScanKey, private val table: TableSpec) {
             tracks[match.column].update(sample(view, active[match.row], flip), diameter)
         }
         for ((i, hit) in active.withIndex()) {
-            if (linked[i] || tracks.size >= 32) continue
+            if (linked[i] || tracks.size >= (if (view.preview == null) 32 else 16)) continue
             if (tracks.any { it.current.center.distanceTo(hit.center) < .75 * diameter }) continue
             tracks += Track("found-${nextId++}", sample(view, hit, flip))
         }
         directions += direction
+        view.preview?.let { previewEyes += it.eye }
         for (zone in TableZone.entries) {
             val source = if (flip) TableZone.entries[TableZone.entries.lastIndex - zone.ordinal] else zone
             if (source !in view.visibleZones) continue

@@ -12,23 +12,28 @@ import android.os.SystemClock
 import androidx.camera.core.ImageProxy
 import androidx.compose.runtime.*
 import io.github.dugege007.cuecontour.core.*
+import kotlinx.coroutines.*
+
+internal class TrackedShot(val corners: List<ImagePoint>, val balls: LiveBallFrame?)
 
 /** 只有确认同源、同帧、同裁剪的结果才能随本次快门进入球位核对。 */
 internal class TrackingPreview(
     val epoch: Any, val deadlineNs: Long, val crop: FrameCrop,
     val state: AlignmentState, val alignment: TableAlignment?, val bitmap: Bitmap?,
+    val balls: LiveBallFrame? = null,
 ) {
     fun visible(now: Long) = now in deadlineNs-LIFETIME_NS..deadlineNs
-    val canFreeze get() = alignment?.bedCorners?.size == 4
+    val canFreeze get() = alignment?.bedCorners?.size == 4 && balls?.moved != true
 
-    fun freeze(frame: FrozenFrame): List<ImagePoint>? {
+    fun freeze(frame: FrozenFrame): TrackedShot? {
         val lock = alignment ?: return null
         val info = lock.camera.info
         if (frame.origin != Origin.STILL || frame.crop != crop || frame.info.timestampNs != info.timestampNs ||
             frame.info.widthPx != crop.uprightWidth || frame.info.heightPx != crop.uprightHeight || !canFreeze) return null
-        return lock.bedCorners.map {
+        val corners = lock.bedCorners.map {
             ImagePoint(it.xPx*frame.info.widthPx/info.widthPx,it.yPx*frame.info.heightPx/info.heightPx)
         }
+        return TrackedShot(corners,balls?.takeIf { it.info == info })
     }
 
     companion object { const val LIFETIME_NS = 250_000_000L }
@@ -60,7 +65,10 @@ internal class TrackingFeed(context: Context) {
         preview = null
         val old = run
         run = null
-        if (old != null) manager?.unregisterListener(old)
+        if (old != null) {
+            manager?.unregisterListener(old)
+            old.close()
+        }
         val spec = table ?: return
         val optics = lens ?: return
         val session = Session(spec,optics)
@@ -92,11 +100,11 @@ internal class TrackingFeed(context: Context) {
         val k = copy?.let { session.lens.map(image.imageInfo.sensorToBufferTransformMatrix,it.crop,it.info) }
         return calculate@{
             if (run !== session || copy == null || SystemClock.elapsedRealtimeNanos() > deadline) return@calculate null
-            val reading = session.analyze(copy,k)
+            val (reading,balls) = session.analyze(copy,k)
             if (run !== session || SystemClock.elapsedRealtimeNanos() > deadline) return@calculate null
             val bitmap = if (reading.alignment == null) null else
                 Bitmap.createBitmap(copy.argb,copy.info.widthPx,copy.info.heightPx,Bitmap.Config.ARGB_8888)
-            TrackingPreview(session,deadline,copy.crop,reading.state,reading.alignment,bitmap)
+            TrackingPreview(session,deadline,copy.crop,reading.state,reading.alignment,bitmap,balls)
         }
     }
 
@@ -113,8 +121,11 @@ internal class TrackingFeed(context: Context) {
 
     private class Session(val table: TableSpec, val lens: TrackingLens) : SensorEventListener {
         private val motion = CameraMotion()
+        private val worker = CoroutineScope(SupervisorJob()+Dispatchers.Default)
+        private val balls = LiveBallTracker(table)
         private var tracker = LiveTableTracker(table)
         private var crop: FrameCrop? = null
+        fun close() = worker.cancel()
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         override fun onSensorChanged(event: SensorEvent) {
             val (x,y,z) = event.values
@@ -126,14 +137,17 @@ internal class TrackingFeed(context: Context) {
             }
         }
 
-        fun analyze(frame: TrackingPixels, k: CameraIntrinsics?): AlignmentResult {
+        fun analyze(frame: TrackingPixels, k: CameraIntrinsics?): Pair<AlignmentResult,LiveBallFrame?> {
             if (frame.crop != crop) {
                 tracker = LiveTableTracker(table)
                 crop = frame.crop
             }
             val rotation = lens.degrees(frame.crop)
-            return tracker.observe(frame.photo,k,motion.takeIf { lens.realtime && rotation != null },
+            val result = tracker.observe(frame.photo,k,motion.takeIf { lens.realtime && rotation != null },
                 rotation ?: 0,lens.nominal)
+            // 本帧只做局部复核，整桌重检由独立任务处理。没有待处理图像队列。
+            val updated = balls.update(frame.photo,result.alignment) { read -> worker.launch { read() } }
+            return result to updated
         }
     }
 }

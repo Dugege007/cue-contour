@@ -1,0 +1,161 @@
+package io.github.dugege007.cuecontour.core
+
+import kotlin.math.*
+import kotlin.test.*
+
+class LiveBallTrackerTest {
+    private val table = TableProfiles.STUDY.table
+    private val map = LiveBallTracker(table)
+    private val segment = Any()
+    private val felt = 0xff319552.toInt()
+    private val layout = listOf(
+        TablePoint(340.0,740.0), TablePoint(870.0,1800.0),
+        TablePoint(390.0,1360.0), TablePoint(690.0,2150.0),
+    )
+    private val colors = listOf(-1,0xff14141a.toInt(),0xffd63424.toInt(),0xff2332cb.toInt())
+
+    private fun scene(
+        index: Int, shift: Double = .0, yaw: Double = .0, positions: List<TablePoint> = layout,
+        cover: Boolean = false, source: Any = segment,
+    ): Pair<TablePhoto,TableAlignment> {
+        val info = FrameInfo(index*100_000_000L,640,480)
+        val lens = CameraIntrinsics(info,530.0,532.0,323.0,236.0)
+        val theta = atan2(shift,2430.0)+yaw
+        val right = Vec3(cos(theta),-sin(theta),.0)
+        val down = Vec3(sin(.42)*sin(theta),sin(.42)*cos(theta),-cos(.42))
+        val pose = PoseCamera.known(lens,ModelPoint(630+shift,3700.0,1000.0),right,down)
+        val data = IntArray(640*480) { felt }
+        for ((i,point) in positions.withIndex()) {
+            val x = point.xMm-pose.eye.x
+            val y = point.yMm-pose.eye.y
+            val z = table.ballDiameterMm/2-1000
+            val along = -x*sin(theta)-y*cos(theta)
+            val depth = along*cos(.42)-z*sin(.42)
+            val cx = 323+530*(x*cos(theta)-y*sin(theta))/depth
+            val cy = 236+532*(-along*sin(.42)-z*cos(.42))/depth
+            val radius = 531*(table.ballDiameterMm/2)/depth
+            for (row in cy.toInt()-24..cy.toInt()+24) for (col in cx.toInt()-24..cx.toInt()+24) {
+                if (row !in 0..479 || col !in 0..639) continue
+                if (cover && i == 0) data[row*640+col] = 0xffac6848.toInt()
+                else if (hypot(row+.5-cy,col+.5-cx) <= radius) data[row*640+col] = colors[i]
+            }
+        }
+        val frame = TableAlignment(pose,emptyList(),4,6,false,false,CameraMove.STILL,null,emptyList(),
+            source,ClothAssist.clothTone(felt),table)
+        return TablePhoto(info,data) to frame
+    }
+
+    private fun read(
+        i: Int, x: Double = .0, turn: Double = .0, points: List<TablePoint> = layout,
+        cover: Boolean = false, source: Any = segment,
+    ): LiveBallFrame {
+        val (photo,lock) = scene(i,x,turn,points,cover,source)
+        return assertNotNull(map.update(photo,lock))
+    }
+
+    private fun twoAngles(): LiveBallFrame {
+        assertTrue(read(1).sampled)
+        assertEquals(4,read(2).visible.size)
+        assertTrue(read(3,380.0).sampled)
+        val frame = read(4,380.0)
+        assertEquals(2,frame.views)
+        assertEquals(4,frame.repeated)
+        return frame
+    }
+
+    @Test
+    fun rotationDoesNotVoteOrTriggerMoreGlobalSearchesAndReturningToAnAngleIsFree() {
+        val frame = twoAngles()
+        val points = frame.visible.associate { it.evidence.ball.id to it.evidence.ball.center }
+        for (i in 5..16) {
+            val next = read(i,if (i%2 == 1) .0 else 380.0,turn=sin(i.toDouble())*.05)
+            assertEquals(2,next.views)
+            assertFalse(next.sampled)
+            assertEquals(points,next.visible.associate { it.evidence.ball.id to it.evidence.ball.center })
+        }
+        assertTrue(read(17,-380.0).sampled)
+        val last = read(18,-380.0)
+        assertEquals(3,last.views)
+        assertTrue(last.visible.all { it.evidence.views == 3 })
+        assertEquals(4,last.visible.size)
+        for (position in layout) assertEquals(1,last.visible.count { it.evidence.ball.center.distanceTo(position)<10 })
+    }
+
+    @Test
+    fun occlusionHidesOnlyThatDotAndSingleBallReplacementKeepsTheOtherEvidence() {
+        val before = twoAngles()
+        val hidden = read(5,380.0,cover=true)
+        assertFalse(hidden.moved)
+        assertEquals(3,hidden.visible.size)
+        assertEquals(4,read(6,380.0).repeated)
+        val next = listOf(TablePoint(810.0,940.0))+layout.drop(1)
+        val movement = read(7,380.0,points=next)
+        assertTrue(movement.moved)
+        assertEquals(3,movement.repeated)
+        assertTrue(movement.visible.none { it.evidence.ball.center.distanceTo(layout.first()) < 35 })
+        var settled = movement
+        for (i in 8..14) settled = read(i,380.0,points=next)
+        assertFalse(settled.moved)
+        assertEquals(4,settled.visible.size)
+        assertEquals(3,settled.repeated)
+        assertEquals(2,settled.views)
+        val cue = settled.visible.single { it.evidence.ball.center.distanceTo(next.first()) < 15 }
+        assertEquals(1,cue.evidence.views)
+        assertTrue(before.visible.none { it.evidence.ball.id == cue.evidence.ball.id })
+        assertTrue(read(15,380.0,points=emptyList()).moved)
+        assertTrue(read(16,380.0).visible.isEmpty())
+    }
+
+    @Test
+    fun aLateWorkerCannotCrossALostTableAndOnlyOneReadCanBeOutstanding() {
+        var job: (() -> Unit)? = null
+        val (a,lock) = scene(1)
+        assertNotNull(map.update(a,lock) { job = it })
+        val (b,next) = scene(2,350.0)
+        assertFalse(assertNotNull(map.update(b,next) { fail("第二帧不应排队") }).sampled)
+        assertNull(map.update(b,null))
+        requireNotNull(job)()
+        val session = Any()
+        val fresh = read(3,source=session)
+        assertTrue(fresh.visible.isEmpty())
+        assertEquals(0,fresh.views)
+        assertEquals(1,read(4,source=session).views)
+        assertTrue(read(7,source=session).visible.isEmpty())
+        assertTrue(read(8,source=Any()).visible.isEmpty())
+        assertNull(map.update(a,lock))
+        assertNull(LiveBallTracker(TableProfiles.HUACAI.table).update(a,lock))
+        assertNull(LiveBallTracker(table).update(b,lock))
+    }
+
+    @Test
+    fun onlyReobservedSameFrameHitsAreAdjustedAndTheOriginalObservationsAreUnchanged() {
+        val frame = twoAngles()
+        val known = frame.visible.first()
+        val center = known.evidence.ball.center
+        val hit = LocatedBall(center+Vec(12.0,2.0),BallObservation(known.image,BallKind.UNKNOWN,.9))
+        val other = LocatedBall(TablePoint(1190.0,410.0),BallObservation(ImagePoint(350.0,220.0),BallKind.SOLID,.8))
+        val fresh = listOf(hit,other)
+        val improved = frame.refine(frame.info,table,fresh)
+        assertTrue(improved.first().center.distanceTo(center)<hit.center.distanceTo(center))
+        assertSame(hit.observation,improved.first().observation)
+        assertSame(other,improved.last())
+        assertEquals(2,improved.size)
+        assertSame(fresh,frame.refine(frame.info.copy(timestampNs=0),table,fresh))
+        assertSame(fresh,frame.refine(frame.info,TableProfiles.HUACAI.table,fresh))
+        assertTrue(frame.refine(frame.info,table,emptyList()).isEmpty())
+    }
+
+    @Test
+    fun projectionAndBallHeightStayConsistentWithAnOffCentreLens() {
+        val pose = scene(1,335.0).second.camera
+        val cal = assertNotNull(CameraCalibration.fromPose(table,pose))
+        for (point in layout) {
+            val aim = assertNotNull(pose.project(point.atHeight(table.ballDiameterMm/2)))
+            val q = cal.ballPixel(point)
+            assertTrue(hypot(aim.xPx-q.xPx,aim.yPx-q.yPx)<1e-7)
+            assertTrue(assertNotNull(cal.ballAt(aim)).distanceTo(point)<1e-6)
+            assertTrue(assertNotNull(cal.unproject(aim)).distanceTo(point)>35)
+        }
+        assertTrue((pose.eye-assertNotNull(cal.eye())).length<1e-6)
+    }
+}

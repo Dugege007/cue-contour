@@ -99,6 +99,16 @@ object ClothAssist {
         return { color -> isClothColor(color) && abs(hue(color) - reference.tone) <= 5 }
     }
 
+    /** 在当前台面内稀疏取色，供已知球位的小窗口逐帧复核。 */
+    internal fun localFelt(photo: TablePhoto, camera: CameraCalibration, tone: Int): Cloth? {
+        val table = camera.table
+        val corners = listOf(PocketId.TOP_LEFT,PocketId.TOP_RIGHT,PocketId.BOTTOM_RIGHT,PocketId.BOTTOM_LEFT)
+            .map { camera.project(table.pockets.getValue(it).entry) }
+        val felt = Grid(photo,104).felt(corners) ?: return null
+        if (abs(felt.tone-tone) > 5) return null
+        return felt
+    }
+
     private fun patch(image: Grid, area: IntArray): ClothPatch? {
         // 每行取两个极端点再计算凸包，降低大面积台布的计算开销。
         val left = IntArray(image.h) { image.w }
@@ -245,6 +255,14 @@ object ClothAssist {
             val confidence = (.35 * (1 - abs(fit - 1)) + .65 * ratio).coerceIn(0.0, 1.0)
             if (confidence >= .65) candidates += LocatedBall(adjusted, BallObservation(refined, kind, confidence))
         }
+        val kept = keepCandidates(candidates,d)
+        if (refineContour && kept.size < 16) {
+            SphereEdge.addPartial(selected, region, camera, felt, bounds, kept)
+        }
+        return kept
+    }
+
+    internal fun keepCandidates(candidates: List<LocatedBall>, d: Double): MutableList<LocatedBall> {
         val kept = mutableListOf<LocatedBall>()
         for (candidate in candidates.sortedByDescending { it.observation.confidence }) {
             if (kept.size == 16) break
@@ -257,9 +275,6 @@ object ClothAssist {
             for ((i, ball) in kept.withIndex()) if (ball.observation.kind == kind) {
                 kept[i] = ball.copy(observation = ball.observation.copy(kind = BallKind.UNKNOWN))
             }
-        }
-        if (refineContour && kept.size < 16) {
-            SphereEdge.addPartial(selected, region, camera, felt, bounds, kept)
         }
         return kept
     }
@@ -330,7 +345,7 @@ private fun hue(color: Int): Int {
     }
 }
 
-private class Cloth(val tone: Int, val level: Double, val saturation: Double) {
+internal class Cloth(val tone: Int, val level: Double, val saturation: Double) {
     fun matches(color: Int): Boolean =
         color.bright > level * .43 && color.chroma > max(14.0, saturation * .35) &&
             abs(hue(color) - tone) <= 5
@@ -487,7 +502,7 @@ private object SphereEdge {
     }
 }
 
-private class Grid(private val photo: TablePhoto, maxEdge: Int) {
+internal class Grid(private val photo: TablePhoto, maxEdge: Int) {
     val step = max(1.0, max(photo.info.widthPx, photo.info.heightPx).toDouble() / maxEdge)
     val w = (photo.info.widthPx / step).toInt()
     val h = (photo.info.heightPx / step).toInt()
@@ -564,7 +579,7 @@ private class Grid(private val photo: TablePhoto, maxEdge: Int) {
         return d
     }
 
-    fun appearance(i: Int, radius: Double, felt: Cloth): Pair<Double, BallKind>? {
+    fun appearance(i: Int, radius: Double, felt: Cloth, requiredSurround: Double = .50): Pair<Double, BallKind>? {
         val x = i % w
         val y = i / w
         val reach = ceil(radius * 1.55).toInt()
@@ -601,7 +616,7 @@ private class Grid(private val photo: TablePhoto, maxEdge: Int) {
                 }
             }
         }
-        if (count < 9 || outer < 5 || cloth < outer * .50) return null
+        if (count < 9 || outer < 5 || cloth < outer * requiredSurround) return null
         val coverage = (color + white + dark).toDouble() / count
         if (coverage < .62) return null
         val kind = when {

@@ -16,6 +16,9 @@ class TableAlignment internal constructor(
     val movement: CameraMove,
     val displacementMm: Vec3?,
     val bedCorners: List<ImagePoint>,
+    internal val segment: Any,
+    internal val tone: Int,
+    internal val table: TableSpec,
 )
 
 class AlignmentResult internal constructor(val state: AlignmentState, val alignment: TableAlignment? = null)
@@ -25,12 +28,15 @@ class LiveTableTracker(
     private val table: TableSpec, band: RailBand = RailBand(44.0,42.0),
 ) {
     private val locator = LiveTableLocator(table,band)
+    private val stabilizer = PoseStabilizer(table)
     private val history = ArrayDeque<PoseCamera>()
     private var lastTime = -1L
     private var lastTone = -1
     private var consecutive = 0
+    private var segment = Any()
 
     private fun lost(state: AlignmentState): AlignmentResult {
+        if (consecutive > 0) segment = Any()
         history.clear()
         consecutive = 0
         lastTone = -1
@@ -69,13 +75,14 @@ class LiveTableTracker(
         val expected = if (reverse && predicted != null) flip(predicted) else predicted
         if (expected != null && raw.orientationError(expected) > .075) return lost(AlignmentState.INCONSISTENT)
         val observation = locator.fuse(photo,measured,expected,up) ?: return lost(AlignmentState.INCONSISTENT)
-        val camera = if (reverse) flip(observation.camera) else observation.camera
+        val aligned = if (reverse) flip(observation.camera) else observation.camera
         if (previous != null) {
             val dt = (stamp - previous.info.timestampNs)*1e-9
-            if (abs(observation.tone-lastTone) > 5 || camera.orientationError(previous) > .075 + dt*2.2 ||
-                (camera.eye-previous.eye).length > 95 + dt*2700) return lost(AlignmentState.INCONSISTENT)
+            if (abs(observation.tone-lastTone) > 5 || aligned.orientationError(previous) > .075 + dt*2.2 ||
+                (aligned.eye-previous.eye).length > 95 + dt*2700) return lost(AlignmentState.INCONSISTENT)
         }
-        val strokes = locator.strokes(photo,observation)
+        val camera = if (previous == null) aligned else stabilizer.follow(previous,predicted,aligned)
+        val strokes = locator.strokes(photo,observation.copy(camera=if (reverse) flip(camera) else camera))
         if (strokes.size < 25) return lost(AlignmentState.FIND_TABLE)
         lastTone = observation.tone
         history.addLast(camera)
@@ -89,7 +96,7 @@ class LiveTableTracker(
             .takeIf { observation.edges == 4 && it.size == 4 && it.all(info::includes) }.orEmpty()
         return AlignmentResult(AlignmentState.TRACKING,TableAlignment(
             camera,strokes,observation.edges,observation.pockets,predicted != null,up != null,
-            movement(camera,delta),delta,corners,
+            movement(camera,delta),delta,corners,segment,observation.tone,table,
         ))
     }
 

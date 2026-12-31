@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -53,11 +55,24 @@ internal fun TrackingOverlay(frame: TrackingPreview) {
         drawRect(Color.Black)
         withTransform({
             translate((size.width-image.width*s)/2,(size.height-image.height*s)/2)
-            scale(s,s,androidx.compose.ui.geometry.Offset.Zero)
+            scale(s,s,Offset.Zero)
         }) {
             drawImage(image)
             drawPath(path,Color.Black.copy(alpha=.55f),style=Stroke(width*2,cap=StrokeCap.Round))
             drawPath(path,Color(0xff77f7f0),style=Stroke(width,cap=StrokeCap.Round))
+            for (dot in frame.balls?.visible.orEmpty()) {
+                val repeat = dot.evidence.views >= 2
+                val radius = dot.radiusPx.toFloat()+width
+                val origin = Offset(dot.image.xPx.toFloat()-radius,dot.image.yPx.toFloat()-radius)
+                val bounds = Size(radius*2,radius*2)
+                val ink = if (repeat) Color(0xffffd675) else Color.White.copy(alpha=.86f)
+                for (start in listOf(200f,20f)) {
+                    val sweep = if (repeat) 100f else 55f
+                    drawArc(Color.Black.copy(alpha=.6f),start,sweep,false,origin,bounds,
+                        style=Stroke(width*1.35f,cap=StrokeCap.Round))
+                    drawArc(ink,start,sweep,false,origin,bounds,style=Stroke(width*.67f,cap=StrokeCap.Round))
+                }
+            }
         }
     }
 }
@@ -68,7 +83,12 @@ internal fun TrackingPreview?.trackingMessage(): String = when (this?.state) {
     AlignmentState.STABILIZING -> "正在对齐，请稍停"
     AlignmentState.TOO_FAST -> "转动过快，请慢一些"
     AlignmentState.INCONSISTENT -> "正在重新定位，请对准台面"
-    AlignmentState.TRACKING -> if (canFreeze) "已对齐 · 轻移手机换个角度" else "跟踪中 · 退后拍全四角可定格"
+    AlignmentState.TRACKING -> when {
+        balls?.moved == true -> "球位变化，请等球停稳"
+        !canFreeze -> "跟踪中 · 退后拍全四角可定格"
+        balls != null && balls.repeated > 0 -> "${balls.views} 个视角 · ${balls.repeated} 颗球已多次观测"
+        else -> "已对齐 · 轻移手机换个角度"
+    }
 }
 
 internal fun TableAlignment?.poseLabel(): String {

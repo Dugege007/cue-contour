@@ -128,6 +128,25 @@ class CameraCalibration private constructor(
     private fun depth(p: TablePoint, z: Double) = h[6] * p.xMm + h[7] * p.yMm + 1 + h[11] * z
 
     companion object {
+        /** 实时定位已经解出光心与完整内参，直接展开针孔投影，避免二次求焦距丢掉主点偏移。 */
+        internal fun fromPose(table: TableSpec, camera: PoseCamera): CameraCalibration? {
+            val k = camera.optics
+            val origin = camera.cameraPoint(ModelPoint(.0,.0,.0))
+            if (origin.z <= 0 || table.pockets.values.any {
+                    camera.project(it.entry.atHeight(table.ballDiameterMm/2)) == null
+                }) return null
+            val depth = 1/origin.z
+            val x = (camera.right*k.fxPx + camera.forward*k.cxPx)*depth
+            val y = (camera.down*k.fyPx + camera.forward*k.cyPx)*depth
+            val z = camera.forward*depth
+            val h = doubleArrayOf(
+                x.x,x.y,k.fxPx*origin.x*depth+k.cxPx,
+                y.x,y.y,k.fyPx*origin.y*depth+k.cyPx,
+                z.x,z.y,depth,x.z,y.z,z.z,
+            )
+            return CameraCalibration(table,k.info,sqrt(k.fxPx*k.fyPx),Optics.PROVIDED,.0,h)
+        }
+
         fun fit(
             table: TableSpec,
             info: FrameInfo,

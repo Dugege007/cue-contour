@@ -36,6 +36,8 @@ internal class ScanState : ViewModel() {
         private set
     var trackedStill by mutableStateOf(false)
         private set
+    var refinedBalls by mutableIntStateOf(0)
+        private set
     var ambiguous by mutableStateOf(false)
         private set
     var review by mutableStateOf<PhotoReview?>(null)
@@ -106,6 +108,7 @@ internal class ScanState : ViewModel() {
         tableChoice = null
         ambiguous = false
         trackedStill = false
+        refinedBalls = 0
         points = emptyList()
         suggested = false
         review = null
@@ -174,6 +177,7 @@ internal class ScanState : ViewModel() {
         tableChoice = null
         custom = choice
         trackedStill = false
+        refinedBalls = 0
         review = null
         camera = null
         session = null
@@ -289,7 +293,7 @@ internal class ScanState : ViewModel() {
 
     fun load(profile: TableProfiles, read: () -> FrozenFrame) = load(profile,null,read)
 
-    private fun load(profile: TableProfiles, tracked: List<ImagePoint>?, read: () -> FrozenFrame) {
+    private fun load(profile: TableProfiles, tracked: TrackedShot?, read: () -> FrozenFrame) {
         if (frame != null || session != null) return
         replaceRequest("正在寻找台面")
         val ticket = serial
@@ -414,6 +418,7 @@ internal class ScanState : ViewModel() {
     fun corners(next: List<ImagePoint>) {
         cancel()
         trackedStill = false
+        refinedBalls = 0
         tableChoice = null
         require(next.size <= 4)
         suggested = false
@@ -474,10 +479,10 @@ internal class ScanState : ViewModel() {
     /** 预检和手动标定共用识别与纠错入口。预检沿用首图像素，不写确认结果。 */
     private suspend fun detect(
         ticket: Long, shot: FrozenFrame, spec: TableSpec, preview: TablePhoto? = null,
-        tracked: List<ImagePoint>? = null, multiple: Boolean = ambiguous,
+        tracked: TrackedShot? = null, multiple: Boolean = ambiguous,
     ) {
         val calibration = try {
-            CameraCalibration.fit(spec,shot.info,tracked ?: points)
+            CameraCalibration.fit(spec,shot.info,tracked?.corners ?: points)
         } catch (e: IllegalArgumentException) {
             problem = if (tracked != null) "视角不稳，请拉远拍全台面" else e.message
             return
@@ -489,16 +494,20 @@ internal class ScanState : ViewModel() {
         }
         val compareRound = round.takeIf { !multiple }
         try {
-            val (found, initial) = withContext(Dispatchers.Default) {
+            val (found,initial,adjusted) = withContext(Dispatchers.Default) {
                 val photo = preview ?: shot.photo()
                 val hits = ClothAssist.locate(photo, calibration)
-                hits to compareRound?.let { PhotoReview.start(it, calibration, photo, hits, shot.origin) }
+                // 补拍对照的首图保留原始像素观测。只有未编辑的初始草稿使用已复核的多向坐标。
+                val review = compareRound?.let { PhotoReview.start(it, calibration, photo, hits, shot.origin) }
+                val next = tracked?.balls?.refine(shot.info,spec,hits) ?: hits
+                Triple(next,review,hits.indices.count { hits[it].center != next[it].center })
             }
             if (serial != ticket || session != null) return
             if (tracked != null) {
                 if (frame != null) return
                 frame = shot
-                points = tracked
+                points = tracked.corners
+                refinedBalls = adjusted
                 trackedStill = true
                 ambiguous = multiple
                 suggested = true

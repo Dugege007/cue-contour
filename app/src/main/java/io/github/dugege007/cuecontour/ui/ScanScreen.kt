@@ -257,7 +257,11 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                                 else -> "核对四角与球位"
                             },
                             "${session.draft.table.widthMm.mmText()} mm · ${session.origin.label}" +
-                                if (session.confirmed) "" else " · 金线为短边",
+                                when {
+                                    session.confirmed -> ""
+                                    scan.refinedBalls > 0 -> " · ${scan.refinedBalls} 颗已综合多视角"
+                                    else -> " · 金线为短边"
+                                },
                             scene = FrozenScene(requireNotNull(image), pose, scan.points),
                             round = scan.round.takeIf { session.origin == Origin.STILL },
                             afterConfirm = { RememberTable(scan, record.active) },
@@ -396,7 +400,7 @@ private fun LiveScan(
     val ready = feed?.ready == true && feed.problem == null
     val alignment by remember(tracking,ready,feed) {
         derivedStateOf(structuralEqualityPolicy()) {
-            (if (tracking && ready) feed?.tracking?.preview else null).status()
+            (if (tracking && ready) feed.tracking.preview else null).status()
         }
     }
     val timedOut = previewTimedOut(feed?.takeIf { !it.ready && it.problem == null }?.stream)

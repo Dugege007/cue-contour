@@ -252,8 +252,11 @@ private fun ViewDialog(options: ViewOptions, cast: CastOptions?, close: () -> Un
         title = { Text("球路视图") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (cast != null) CastChoices(cast)
                 GuideChoices(options)
+                if (cast != null) {
+                    HorizontalDivider(Modifier.padding(vertical = 14.dp))
+                    CastChoices(cast)
+                }
                 HorizontalDivider(Modifier.padding(vertical = 14.dp))
                 Row(
                     Modifier.fillMaxWidth().clickable { options.experimental = !options.experimental },
@@ -341,7 +344,7 @@ internal val CueTravel.caption: String get() {
         legs.size > 1 -> "碰库参考"
         else -> return "$label · 分离角 ${degrees(requireNotNull(separationDeg))}"
     }
-    return "$label · $detail"
+    return "$label ${degrees(requireNotNull(separationDeg))} · $detail"
 }
 
 @Composable

@@ -20,6 +20,8 @@ internal enum class Drill(val seed: Int, val title: String, val hint: String) {
     OBSTACLE(103, "看障碍", "比较全色里能直进、只能碰到和完全被挡的球。"),
     CONTACT(178, "无直进", "全色能先碰到。切到花色，对照直进路线。"),
     BLOCKED(228, "全被挡", "全色都被挡住。点一颗花色球换组试试。"),
+    BANK(1506, "白球碰库", "看全色，沿白球走位线观察碰库后的反射方向。"),
+    SCRATCH(12359, "防自落", "看全色，比较定杆和自然滚动时右中袋的风险。"),
 }
 
 @Composable

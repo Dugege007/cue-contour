@@ -2,19 +2,19 @@
 
 **CueContour** 是面向中式八球初、中级玩家的手机训练辅助项目。规划从手持扫桌或随机练习出发，沿出杆方向用[正交投影](docs/PRODUCT_REQUIREMENTS.md)解释击球厚度，支持[实景 AR 和双人点球切组](docs/AR_DESIGN.md)。仅用于允许辅助的训练场景。
 
-**Android 训练预览**　[试用说明](docs/TRAINING_PREVIEW.md) · [当前版本复验](docs/tasks/CC-030.md) · [更新日志](CHANGELOG.md) · [后续建议](docs/NEXT_STEPS.md)
+**Android 训练预览**　[试用说明](docs/TRAINING_PREVIEW.md) · [当前版本复验](docs/tasks/CC-031.md) · [球房拍摄图解](docs/HALL_CAPTURE.md) · [识球校准](docs/CALIBRATION.md) · [更新日志](CHANGELOG.md) · [后续建议](docs/NEXT_STEPS.md)
 
 **扫描开发**　[单图框选最近桌](docs/tasks/CC-015.md) · [多图对照](docs/tasks/CC-008.md) · [我的球桌](docs/tasks/CC-017.md) · [实桌高模与扫描反馈设计](docs/TABLE_RECONSTRUCTION.md) · [任务索引](docs/tasks/CC-014.md)
 
-**球生欲 · 滤镜设计（未实装）**　[16 球角色](docs/figures/ball-cast.svg) · [对话与烟迹分镜](docs/figures/ball-cast-beats.svg) · [动静表演设计](docs/BALL_CAST.md) · [任务索引](docs/tasks/CC-024.md)
+**球生欲 · 随机练习可选**　[16 球角色](docs/figures/ball-cast.svg) · [对话与烟迹分镜](docs/figures/ball-cast-beats.svg) · [动静表演设计](docs/BALL_CAST.md) · [任务索引](docs/tasks/CC-024.md)
 
-进入「随机练习」即可点球换组、查看直进路线和出杆方向的等径瞄准示意。双指缩放，点「调整球位」纠错。点顶部局号可选六种练习示例，或输入数字并调整每组球数。第一次可选「半球切」，生成后查看 30° 切球的半球重叠。设置可换桌和切换极简黑、台呢绿。当前球路仅用于合成练习，见[几何依据](docs/TABLE_GEOMETRY.md)和[CC-005](docs/tasks/CC-005.md)。
+进入「随机练习」即可点球换组、查看直进路线和出杆方向的等径瞄准示意。双指缩放，点「调整球位」纠错。点顶部局号可选八种练习示例，或输入数字并调整每组球数。第一次可选「半球切」，生成后查看 30° 切球的半球重叠。设置可换桌和切换极简黑、台呢绿。「视图 → 母球走位」可看定杆或自然滚动的碰后方向。绿线从假想球出发，碰库用剩余长度反射，红线提醒自落风险。点「视图 → 球生欲」开启角色，精瞄时自动收起。当前球路仅用于合成练习，见[几何依据](docs/TABLE_GEOMETRY.md)和[CC-005](docs/tasks/CC-005.md)。
 
-「扫描球桌」可拍下静止全桌或选择一张照片。核对金线为短边，顺时针标记四角后点「检查球位」。疑似多桌时可用「点选台布找四角」，点最近桌的空白台布，再确认亮区。可双指缩放、拖动、补球、改类别、撤销，逐组核对数量，通过「找问题」选中待定或冲突的球。确认后可切换球组。照片与相机定格都需要人工核对，未开启实拍推荐与实时 AR。见[采集验证](docs/tasks/CC-006.md)。
+「扫描球桌」可拍下静止全桌或选择一张照片。单桌画面满足预检条件时直接核对四角与球位。金线应为短边，点「标定」可改角。四角不稳时顺时针手标，再点「检查球位」。疑似多桌时可用「点选台布找四角」，点最近桌的空白台布，再确认亮区。可双指缩放、拖动、补球、改类别、撤销，逐组核对数量，通过「找问题」选中待定或冲突的球。确认后可切换球组。照片与相机定格都需要人工核对，未开启实拍推荐与实时 AR。见[采集验证](docs/tasks/CC-006.md)。
 
-在单桌球位核对页，相机定格可用「换角度补拍」，导入图可用「补一张照片」。保持球位不变，换个角度拍全四角。相机补拍时可以开启「连拍选清晰帧」，按下「连拍择一」后握稳手机，最多比较 3 帧，只加入 1 张。
+在单桌球位核对页，相机定格可用「换角度补拍」，导入图可用「补一张照片」。保持球位不变，换个角度拍全四角。相机补拍默认按「连拍择一」，握稳手机，最多比较 3 帧，只加入 1 张。单拍或手标可从「补拍选项」选择。
 
-需要自己标角时，打开「先核对补图四角」，调整后点「加入对照」。通过核对后点「查看多图对照」，在首图或平面图上比较候选。分区小图显示各区看清的方向数，平面图虚线提示复核位置。返回时保留手动调整，补图不会自动写入球局。
+需要自己标角时，在补拍或补图选项打开「先核对补图四角」，调整后点「加入对照」。通过核对后点「查看多图对照」，在首图或平面图上比较候选。分区小图显示各区看清的方向数，平面图虚线提示复核位置。返回时保留手动调整，补图不会自动写入球局。
 
 在「设置 → 我的球桌」添加手动参考、旋转预览、修改或撤回。定格核对后可选「记住这张桌」或「仅本次」。下次扫描时点右上角桌型，进入「我的球桌」选择当前版。「重扫本局」沿用手选尺寸，「换一张桌」解除选择，「重新建桌」保留原档。仍要核对四角和球位，[自动认桌](docs/tasks/CC-018.md)只做受控测试。
 
@@ -26,7 +26,7 @@
 
 ## 快速开始
 
-使用 JDK 21（推荐，CI 选择 Temurin 21）、Android SDK 和 Python 3.9+。Python 仅用于环境脚本。可用 Android Studio 打开仓库根目录，或仅安装 [Android 命令行工具](https://developer.android.com/studio#command-tools)。无需全局 Gradle。
+使用 JDK 21（推荐，CI 选择 Temurin 21）、Android SDK 和 Python 3.9+。常规构建仅环境检查用到 Python。可选的离线校准另需 NumPy 和 OpenCV。可用 Android Studio 打开仓库根目录，或仅安装 [Android 命令行工具](https://developer.android.com/studio#command-tools)。无需全局 Gradle。
 
 1. 将 `JAVA_HOME` 指向 JDK，`ANDROID_HOME` 指向 SDK，按需将 `platform-tools` 加到 PATH。也可用 Android Studio 自动生成本机 `local.properties`。环境变量与本地路径应一致，切勿提交本机配置。
 2. 准备 `platforms;android-36`、`build-tools;35.0.0` 和 `platform-tools`。在已有 Command-line Tools 的 SDK 下可用下方脚本补齐。首次安装按提示阅读和接受所需许可。首次构建需联网访问 Gradle 分发及重定向地址、Google Maven、Maven Central 和插件仓库。

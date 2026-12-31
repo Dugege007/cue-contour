@@ -68,7 +68,6 @@ internal fun CastChoices(options: CastOptions) {
         TextButton({ open = !open }) { Text(if (open) "收起图鉴" else "16 球角色图鉴") }
         if (open) CastPortraits()
     }
-    HorizontalDivider(Modifier.padding(vertical = 10.dp))
 }
 
 /** 合成图鉴只演示造型，不把索引标在台面球上。 */

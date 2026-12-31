@@ -36,6 +36,24 @@ class SessionTest {
                 val first = DirectPlanner.analyze(layout, BallGroup.SOLID)
                 val statuses = first.reports.filter { it.id in listOf("1", "2", "3") }.map { it.status }
                 when (example) {
+                    Drill.BANK, Drill.SCRATCH -> {
+                        val plan = first.plans.first()
+                        val aim = requireNotNull(CueAim.solve(
+                            layout.balls.single { it.kind == BallKind.CUE }.center,
+                            layout.balls.single { it.id == plan.targetBallId }.center,
+                            plan.dropPoint, layout.table.ballDiameterMm,
+                        ))
+                        val trace = requireNotNull(aim.travel(layout, CueMotion.STUN))
+                        if (example == Drill.BANK) {
+                            assertEquals(2, trace.legs.size)
+                            assertEquals(trace.budgetMm, trace.legs.sumOf { it.lengthMm }, 1e-6)
+                            assertNull(trace.scratch)
+                        } else {
+                            assertEquals(PocketId.MIDDLE_RIGHT, trace.scratch)
+                            assertEquals(TravelEnd.POCKET, trace.end)
+                            assertNull(requireNotNull(aim.travel(layout, CueMotion.ROLL)).scratch)
+                        }
+                    }
                     Drill.STRAIGHT -> assertTrue(first.plans.first().cutAngleDeg < 1.0)
                     Drill.HALF -> with(first.plans.first()) {
                         assertEquals(30.0, cutAngleDeg, .2)

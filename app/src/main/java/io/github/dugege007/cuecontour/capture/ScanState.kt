@@ -118,16 +118,19 @@ internal class ScanState : ViewModel() {
         rebuilding = rebuild
     }
 
-    fun cancel() {
+    fun cancel() = replaceRequest(null)
+
+    /** 相机取帧交给图像分析时仍在处理，不能先发出一次空闲状态。 */
+    private fun replaceRequest(progress: String?) {
         endAiming()
         serial++
         job?.cancel()
         job = null
-        status = null
         addition = null
         exposure?.cancel()
         exposure = null
         supplement = null
+        status = progress
     }
 
     /** 退到后台立即撤销跟踪。系统选图器托管期间保留尚未交回的选图票。 */
@@ -276,11 +279,10 @@ internal class ScanState : ViewModel() {
     }
 
     fun load(profile: TableProfiles, read: () -> FrozenFrame) {
-        cancel()
+        replaceRequest("正在寻找台面")
         val ticket = serial
         val spec = table(profile)
         problem = null
-        status = "正在寻找台面"
         job = viewModelScope.launch {
             try {
                 val shot = withContext(Dispatchers.IO) { read() }
@@ -354,11 +356,10 @@ internal class ScanState : ViewModel() {
     private fun comparePhoto(
         before: TrainingSession, previous: PhotoReview, manual: Boolean, pending: Supplement?, read: () -> FrozenFrame,
     ) {
-        cancel()
+        replaceRequest("正在核对共同球位")
         supplement = pending
         val request = serial
         problem = null
-        status = "正在核对共同球位"
         job = viewModelScope.launch {
             try {
                 val other = withContext(Dispatchers.IO) { read() }

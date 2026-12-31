@@ -214,8 +214,14 @@ class PhotoReviewTest {
             val ticket = requireNotNull(scan.askForSupplement(stream))
             assertNotNull(scan.takeRequest(stream))
             scan.accept(ticket,other,profile,stream,grade)
+            assertTrue(scan.choosingFrame)
+            assertNotNull(scan.status)
+            assertNull(scan.supplement)
         }
-        ui.waitUntil(15_000) { scan.status == null }
+        ui.waitUntil(15_000) { scan.status == null && (scan.supplement != null || scan.problem != null) }
+        assertNull(scan.problem)
+        assertSame(other.bitmap,scan.supplement?.image?.bitmap)
+        assertEquals(CaptureRequest.Selection(1,1),scan.supplement?.image?.selection)
         ui.onNodeWithText("补图标定").assertExists()
         assertSame(first,scan.frame)
         assertEquals(1,scan.review?.count)

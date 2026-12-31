@@ -41,7 +41,36 @@ class RevisitResult internal constructor(
     val direction: TableDirection? = null,
     val matchingSites: Set<RailSite> = emptySet(),
     val key: ScanKey? = null,
+    internal val marker: Any? = null,
+    internal val adjacent: AdjacentReadings? = null,
 )
+
+/** 仅为本次两张相邻票保留量具读数。无原图、掩膜、旧姿态和球位。 */
+internal class AdjacentReadings(first: LandmarkReader.View, last: LandmarkReader.View) {
+    private val source = first.reader.table
+    private val samples = first.samples
+    private val checks = first.checks
+    private val optics = first.fit.camera.optics
+    private val current = last.fit.camera.optics
+    private val currentChecks = last.checks
+
+    fun verify(
+        table: TableSpec, camera: PoseCamera, direction: TableDirection,
+        nowNs: Long, lifetimeNs: Long, nearest: NearestTable, fitter: PoseFitter,
+    ): Boolean {
+        if (direction.mirrored || camera.optics != current || !nearest.timely(optics.info,nowNs) ||
+            nowNs - optics.info.timestampNs !in 1..lifetimeNs ||
+            optics.copy(info=optics.info.copy(timestampNs=current.info.timestampNs)) != current) return false
+        // 只用相同的毫米基准。先前记录的点不能随匹配到的近似型号拉伸。
+        if (source.widthMm != table.widthMm || source.heightMm != table.heightMm ||
+            source.ballDiameterMm != table.ballDiameterMm) return false
+        fun align(measurements: List<PoseAnchor>) = measurements.map {
+            it.copy(at = direction.point(it.at,table))
+        }
+        return align(currentChecks).all { fitter.accepts(camera,it) } &&
+            fitter.fit(table,optics,align(samples),align(checks)) != null
+    }
+}
 
 /** 合成开发门槛。输出为复核线索，不授予实拍绑定、更新、识球或推荐权限。 */
 class TableRecognizer(private val reader: LandmarkReader) {
@@ -109,7 +138,9 @@ class TableRecognizer(private val reader: LandmarkReader) {
         }
         if (missingAlternative) return RevisitResult(RevisitStatus.NEED_VIEW,ids)
         if (best.direction.mirrored) return RevisitResult(RevisitStatus.MIRROR,ids)
-        return RevisitResult(RevisitStatus.DISTINCT,ids,best.memory,best.direction,best.matches,reader.key)
+        val adjacent = if (current.ticket.previous === first.ticket.marker) AdjacentReadings(first,current) else null
+        return RevisitResult(RevisitStatus.DISTINCT,ids,best.memory,best.direction,best.matches,
+            reader.key,current.ticket.marker,adjacent)
     }
 }
 

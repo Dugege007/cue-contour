@@ -81,6 +81,24 @@ class SpatialTracker(
 
     fun active(nowNs: Long): TrackedFrame? = current?.takeIf { it.valid(nowNs) }
 
+    /** 仅限命中当帧。以存档几何重新核验相邻量测，前帧只计稳定，不对外产生可绘制的帧。 */
+    fun beginReturn(
+        match: RevisitResult, ticket: TableDecision.Selected, fit: PoseFit?, preview: PreviewTransform,
+        nowNs: Long, fitter: PoseFitter,
+    ): TrackedFrame? {
+        if (latest >= 0 || stopped || match.status != RevisitStatus.DISTINCT || match.key != key ||
+            match.marker !== ticket.marker || ticket.epoch != key.targetEpoch || !nearest.accepts(ticket,nowNs)) return null
+        val memory = match.distinct ?: return null
+        val order = match.direction ?: return null
+        val saved = memory.shape.calibrationSpec(memory.revision) ?: return null
+        if (order.mirrored || table.revision != saved.revision || table.widthMm != saved.widthMm ||
+            table.heightMm != saved.heightMm || table.pockets != saved.pockets) return null
+        if (generation == 0L && fit != null && match.adjacent?.verify(
+            table,fit.camera,order,nowNs,lifetimeNs,nearest,fitter,
+        ) == true) count = 1
+        return observe(key,ticket,fit,preview,nowNs,oriented = true)
+    }
+
     fun observe(
         context: ScanKey, ticket: TableDecision.Selected, fit: PoseFit?, preview: PreviewTransform,
         nowNs: Long, oriented: Boolean, ballMoved: Boolean = false,

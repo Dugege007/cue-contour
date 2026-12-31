@@ -44,13 +44,16 @@ internal class PreviewRegistration(
 
         fun display(
             ticket: TableDecision.Selected, pose: Solved?, transform: PreviewTransform,
-            nowNs: Long, oriented: Boolean, moved: Boolean = false,
+            nowNs: Long, oriented: Boolean, moved: Boolean = false, opening: RevisitResult? = null,
         ): TrackedFrame? {
             if (!accepts(ticket,nowNs)) return null
             if (pose != null && (pose.source !== this || pose.ticket !== ticket)) return null
             if (moved) {
                 close()
                 return null
+            }
+            if (opening != null && oriented) {
+                return tracker.beginReturn(opening,ticket,pose?.fit,transform,nowNs,fitter)
             }
             return tracker.observe(key,ticket,pose?.fit,transform,nowNs,oriented)
         }

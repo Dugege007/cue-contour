@@ -74,6 +74,38 @@ class TableRevisitTest {
     }
 
     @Test
+    fun consecutiveMeasurementsAllowOnlyTheCurrentlyRegisteredPicture() {
+        RevisitRig(archive).enroll(29)
+        with(RevisitRig(archive)) {
+            val review = review(29)
+            val valid = requireNotNull(review.registered())
+            assertEquals(now,valid.stampNs)
+            assertEquals(-190.0,valid.camera.eye.x,.001)
+            assertTrue(review.report(valid)!!.estimate.balls.isEmpty())
+            assertNull(review.progress(valid))
+            val reading = BallObservation(point(435.0,1270.0,57.15/2),BallKind.SOLID,.92)
+            assertEquals(ViewDecision.ACCEPTED,
+                review.offer(valid,valid.camera.info,listOf(reading),zones,1.0))
+            assertEquals(1,review.report(valid)!!.evidence.single().views)
+            requireNotNull(frame(840))
+            assertNull(review.registered())
+            assertFalse(valid.valid(now))
+        }
+        with(RevisitRig(archive)) {
+            val visit = visit()
+            probe(visit,820,29)
+            frame(650)
+            val review = requireNotNull(visit.review(probe(visit,-820,29)))
+            assertNull(review.registered())
+            val next = requireNotNull(review.follow(requireNotNull(frame(-690))))
+            assertSame(next,review.registered())
+            review.realign()
+            assertNull(review.registered())
+            assertNull(review.follow(requireNotNull(frame(-610))))
+        }
+    }
+
+    @Test
     fun corruptedHeldPointsManualLockAndExpiredNearestTargetStopTheResult() {
         RevisitRig(archive).enroll(18)
         with(RevisitRig(archive)) {

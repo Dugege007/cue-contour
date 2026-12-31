@@ -43,7 +43,11 @@ sealed interface TableDecision {
         val epoch: Long,
         val acquisition: Acquisition,
         val mask: TableMask,
-    ) : TableDecision
+        internal val previous: Any?,
+    ) : TableDecision {
+        // 只保留相邻关系。不能沿票链持有历史掩膜，也不能用碰巧相同的时间戳代替上一票。
+        internal val marker = Any()
+    }
 }
 
 /**
@@ -138,6 +142,6 @@ class NearestTable(
         }
         if (active == null) epoch++
         lastTarget = target
-        return TableDecision.Selected(nearest.track, epoch, mode, visible).also { active = it }
+        return TableDecision.Selected(nearest.track, epoch, mode, visible, active?.marker).also { active = it }
     }
 }

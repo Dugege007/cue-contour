@@ -124,14 +124,18 @@ internal class TableRevisit(
                 !reader.accepts(m.ticket,nowNs())) return false
             val pose = lease.solve(m.ticket,m.optics,m.points(lease.table,direction),
                 m.checks(lease.table,direction),nowNs())
+            val opening = identity.takeIf { latest < 0 }
             latest = m.optics.info.timestampNs
-            lease.display(m.ticket,pose,m.preview,nowNs(),oriented=true)
+            lease.display(m.ticket,pose,m.preview,nowNs(),oriented=true,opening=opening)
             if (pose == null) survey.realign()
             return pose != null && active()
         }
 
         fun follow(m: RevisitFrame): TrackedFrame? =
             if (register(m)) lease.current(nowNs()) else null
+
+        /** 配对验位已通过时可立即处理命中帧。换帧后仍按时间和目标撤销。 */
+        fun registered(): TrackedFrame? = if (active() && reviewing === this) lease.current(nowNs()) else null
 
         /** 仍能证明同桌同局静止时仅撤画重新验位。局次、档案和本局已观察的球保持不变。 */
         fun realign() {

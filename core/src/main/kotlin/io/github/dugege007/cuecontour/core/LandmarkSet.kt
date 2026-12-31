@@ -108,6 +108,7 @@ class LandmarkReader(
     class View internal constructor(
         internal val reader: LandmarkReader, internal val ticket: TableDecision.Selected,
         val fit: PoseFit, internal val direction: Double, internal val cells: Map<RailSite,RailTexture>,
+        internal val samples: List<PoseAnchor>, internal val checks: List<PoseAnchor>,
     ) {
         val dispersed get() = LandmarkSet.dispersed(cells.keys)
     }
@@ -129,7 +130,7 @@ class LandmarkReader(
         for (site in fixed) {
             texture(site,isolated,fit.camera)?.let { cells[site] = it }
         }
-        return View(this,ticket,fit,atan2(dy,dx),cells)
+        return View(this,ticket,fit,atan2(dy,dx),cells,anchors.toList(),checks.toList())
     }
 
     private fun texture(site: RailSite, photo: TablePhoto, camera: PoseCamera): RailTexture? {

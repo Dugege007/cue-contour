@@ -57,6 +57,9 @@ class PoseFitter(private val maxErrorPx: Double) {
         return p.maxOf { abs((b - a).cross(it - a)) } >= .08
     }
 
+    internal fun accepts(camera: PoseCamera, point: PoseAnchor): Boolean =
+        point.info == camera.info && distance(camera,point) <= maxErrorPx
+
     private fun distance(camera: PoseCamera, a: PoseAnchor): Double {
         val p = camera.project(a.at) ?: return Double.POSITIVE_INFINITY
         return hypot(p.xPx - a.pixel.xPx, p.yPx - a.pixel.yPx)

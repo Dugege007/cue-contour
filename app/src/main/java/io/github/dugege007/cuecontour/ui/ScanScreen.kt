@@ -79,6 +79,14 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
             scan.load(latest) { FrozenFrame.read(context.contentResolver, uri) }
         }
     }
+    var comparisonTicket by rememberSaveable { mutableStateOf<Long?>(null) }
+    val compare = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val ticket = comparisonTicket
+        comparisonTicket = null
+        if (ticket != null && uri != null) {
+            scan.compare(ticket) { FrozenFrame.read(context.contentResolver, uri) }
+        }
+    }
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) permission = context.hasCameraAccess()
@@ -190,6 +198,17 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                             scene = FrozenScene(requireNotNull(image), pose),
                             round = scan.round.takeIf { session.origin == Origin.STILL },
                             afterConfirm = { RememberTable(scan, record.active) },
+                            review = scan.review,
+                            addPhoto = {
+                                comparisonTicket = scan.requestComparison()
+                                if (comparisonTicket != null) {
+                                    try { compare.launch(arrayOf("image/*")) }
+                                    catch (_: ActivityNotFoundException) {
+                                        comparisonTicket = null
+                                        scan.problem = "设备没有图片选择器"
+                                    }
+                                }
+                            },
                             actions = {
                                 TextButton({ leave("标定") }) { Text("标定") }
                                 TextButton({ leave("重扫") }) { Text("重扫") }

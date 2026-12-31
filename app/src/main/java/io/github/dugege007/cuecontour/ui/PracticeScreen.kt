@@ -15,6 +15,8 @@ import androidx.compose.ui.unit.sp
 import io.github.dugege007.cuecontour.R
 import io.github.dugege007.cuecontour.core.*
 import io.github.dugege007.cuecontour.capture.ScanRound
+import io.github.dugege007.cuecontour.capture.PhotoReview
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.rotate
@@ -128,10 +130,15 @@ internal fun TrainingBoard(
     fromHistory: Boolean = false,
     onDetail: (() -> Unit)? = null,
     afterConfirm: @Composable () -> Unit = {},
+    review: PhotoReview? = null,
+    addPhoto: () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    val draft = session.draft
-    val editing = !session.confirmed
+    var viewing by rememberSaveable(session.confirmed) { mutableStateOf(false) }
+    val comparing = viewing && !session.confirmed && review?.available == true
+    BackHandler(enabled = comparing) { viewing = false }
+    val draft = if (comparing) remember(review) { requireNotNull(review).draft } else session.draft
+    val editing = !session.confirmed && !comparing
     val display = rememberShotDisplay(session)
     var showTable by rememberSaveable(session.origin) { mutableStateOf(false) }
     var selected by rememberSaveable(session.seed, editing) {
@@ -147,7 +154,8 @@ internal fun TrainingBoard(
 
     @Composable
     fun board(modifier: Modifier) {
-        val tap = { hit: Ball?, point: TablePoint ->
+        val tap = tap@{ hit: Ball?, point: TablePoint ->
+            if (comparing) return@tap
             if (editing) {
                 when {
                     adding && draft.balls.size < 16 -> {
@@ -165,16 +173,18 @@ internal fun TrainingBoard(
             Unit
         }
         val move = { id: String, point: TablePoint ->
-            selected = id
-            change(draft.edit(id, point))
+            if (editing) {
+                selected = id
+                change(draft.edit(id, point))
+            }
         }
         if (scene != null && !showTable) {
-            BallCanvas(scene, draft, selected, editing, tap, move, modifier, focusRequest)
+            BallCanvas(scene, draft, selected.takeUnless { comparing }, editing, tap, move, modifier, focusRequest)
         } else {
             TableCanvas(
-                draft, selected, editing, tap, move, modifier.padding(6.dp), focusRequest,
-                under = { map -> if (!editing) drawRoutes(display, map) },
-                over = { map -> if (!editing) drawHints(display, map) },
+                draft, selected.takeUnless { comparing }, editing, tap, move, modifier.padding(6.dp), focusRequest,
+                under = { map -> if (session.confirmed) drawRoutes(display, map) },
+                over = { map -> if (session.confirmed) drawHints(display, map) },
             )
         }
     }
@@ -190,7 +200,8 @@ internal fun TrainingBoard(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "初检 ${session.initialCandidates} 颗 · 当前 ${draft.balls.size} 颗",
+                            if (comparing) "${review.count} 张对照 · 候选 ${draft.balls.size} 颗"
+                            else "初检 ${session.initialCandidates} 颗 · 当前 ${draft.balls.size} 颗",
                             fontSize = 13.sp, lineHeight = 19.sp,
                         )
                         // 漏检与误报可能互相抵消，总数相同也要逐组复核。
@@ -208,6 +219,9 @@ internal fun TrainingBoard(
                     }
                 }
             }
+            if (!session.confirmed && review != null) {
+                PhotoReviewPanel(review, comparing, { viewing = !comparing }, addPhoto)
+            }
             if (editing) {
                 EditControls(
                     draft, ball, adding, scene != null && !showTable,
@@ -216,7 +230,7 @@ internal fun TrainingBoard(
                     update = { change(it) },
                     confirm = { onChange(session.copy(confirmed = true)) },
                 )
-            } else {
+            } else if (session.confirmed) {
                 ShotControls(session, onChange, display)
                 afterConfirm()
             }
@@ -224,7 +238,11 @@ internal fun TrainingBoard(
     }
 
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader(title, detail, back, onDetail, backLabel = if (fromHistory) "返回历史" else "返回首页") {
+        ScreenHeader(
+            if (comparing) "多图对照" else title, if (comparing) "只读 · 保留当前球位" else detail,
+            if (comparing) ({ viewing = false }) else back, onDetail,
+            backLabel = if (comparing) "返回当前球位" else if (fromHistory) "返回历史" else "返回首页",
+        ) {
             if (session.confirmed) SaveGameButton(session, round, fromHistory)
             actions()
         }

@@ -29,6 +29,8 @@ internal class ScanState : ViewModel() {
         private set
     var ambiguous by mutableStateOf(false)
         private set
+    var review by mutableStateOf<PhotoReview?>(null)
+        private set
     var camera by mutableStateOf<CameraCalibration?>(null)
         private set
     var session by mutableStateOf<TrainingSession?>(null)
@@ -47,6 +49,7 @@ internal class ScanState : ViewModel() {
         ambiguous = false
         points = emptyList()
         suggested = false
+        review = null
         camera = null
         session = null
         problem = null
@@ -63,6 +66,7 @@ internal class ScanState : ViewModel() {
         reference = null
         tableChoice = null
         custom = choice
+        review = null
         camera = null
         session = null
         problem = null
@@ -117,6 +121,7 @@ internal class ScanState : ViewModel() {
                 if (serial != ticket) return@launch
                 frame = shot
                 session = null
+                review = null
                 camera = null
                 ambiguous = survey.ambiguous
                 suggested = survey.suggestion.size == 4
@@ -131,6 +136,37 @@ internal class ScanState : ViewModel() {
         }
     }
 
+    fun requestComparison(): Long? {
+        if (session?.confirmed != false || review?.canAdd != true || status != null) return null
+        cancel()
+        return serial
+    }
+
+    fun compare(ticket: Long, read: () -> FrozenFrame) {
+        val previous = review ?: return
+        if (ticket != serial || !previous.canAdd || session?.confirmed != false) return
+        cancel()
+        val request = serial
+        val before = session
+        problem = null
+        status = "正在核对共同球位"
+        job = viewModelScope.launch {
+            try {
+                val other = withContext(Dispatchers.IO) { read() }
+                val change = withContext(Dispatchers.Default) { previous.add(other) }
+                if (request != serial || session !== before || review !== previous) return@launch
+                review = change.review
+                problem = change.message
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (request == serial) problem = "无法对照这张照片，请重新选择。"
+            } finally {
+                if (request == serial) status = null
+            }
+        }
+    }
+
     fun corners(next: List<ImagePoint>) {
         cancel()
         tableChoice = null
@@ -138,6 +174,7 @@ internal class ScanState : ViewModel() {
         suggested = false
         problem = null
         points = next
+        review = null
         camera = null
         session = null
     }
@@ -159,13 +196,19 @@ internal class ScanState : ViewModel() {
             problem = e.message
             return
         }
+        val compareRound = round.takeIf { shot.origin == Origin.IMPORT && !ambiguous }
         status = "正在检查球位"
         job = viewModelScope.launch {
             try {
-                val found = withContext(Dispatchers.Default) { ClothAssist.locate(shot.photo(), calibration) }
+                val (found, initial) = withContext(Dispatchers.Default) {
+                    val photo = shot.photo()
+                    val hits = ClothAssist.locate(photo, calibration)
+                    hits to compareRound?.let { PhotoReview.start(it, calibration, photo, hits) }
+                }
                 if (serial != ticket) return@launch
                 val balls = found.mapIndexed { i, b -> Ball("found-$i", b.observation.kind, b.center) }
                 camera = calibration
+                review = initial
                 session = TrainingSession(LayoutDraft(spec, balls), null, confirmed = false,
                     origin = shot.origin, initialCandidates = balls.size)
             } catch (e: AmbiguousCrop) {

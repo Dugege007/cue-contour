@@ -1,0 +1,167 @@
+package io.github.dugege007.cuecontour
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dugege007.cuecontour.capture.*
+import io.github.dugege007.cuecontour.core.*
+import io.github.dugege007.cuecontour.ui.ScanScreen
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.*
+
+@RunWith(AndroidJUnit4::class)
+class PhotoReviewTest {
+    @get:Rule val ui = createComposeRule()
+    private val scan = ScanState()
+    private val profile = TableProfiles.STUDY
+
+    // 用独立针孔相机画四边形和球，补图端只接收像素。
+    private fun render(time: Long, degrees: Double, multiple: Boolean = false): FrozenFrame {
+        val theta = degrees * PI / 180
+        val bitmap = Bitmap.createBitmap(1600, 1200, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        fun project(u: Double, v: Double, z: Double): Triple<Float, Float, Float> {
+            val x = u * cos(theta) - v * sin(theta)
+            val y = u * sin(theta) + v * cos(theta)
+            val scale = 1350 / (3800 - y * .8 - z * .6)
+            return Triple((800 + x * scale).toFloat(), (600 + (y * .6 - z * .8) * scale).toFloat(),
+                (28.575 * scale).toFloat())
+        }
+        val path = Path()
+        for ((i, corner) in listOf(-630 to -1270, 630 to -1270, 630 to 1270, -630 to 1270).withIndex()) {
+            val (x,y) = project(corner.first.toDouble(), corner.second.toDouble(), .0)
+            if (i == 0) path.moveTo(x,y) else path.lineTo(x,y)
+        }
+        path.close()
+        paint.color = 0xff228757.toInt()
+        canvas.drawPath(path, paint)
+        if (multiple) {
+            paint.color = 0xff2268a2.toInt()
+            canvas.drawRect(10f, 40f, 190f, 1120f, paint)
+        }
+        for ((u,v,rgb) in listOf(
+            Triple(-410, -830, 0xffeeeeee), Triple(240, 804, 0xff1a1a1a),
+            Triple(370, -550, 0xffcf3546), Triple(-215, 219, 0xffe79a13),
+        )) {
+            val (x,y,r) = project(u.toDouble(), v.toDouble(), 28.575)
+            paint.color = rgb.toInt()
+            canvas.drawCircle(x,y,r,paint)
+        }
+        return FrozenFrame(bitmap, FrameInfo(time, 1600, 1200), Origin.IMPORT)
+    }
+
+    private fun start() {
+        val frame = render(1, .0)
+        ui.setContent { ScanScreen(profile, {}, scan) }
+        ui.runOnIdle { scan.load(profile) { frame } }
+        ui.waitUntil(12000) { scan.status == null }
+        assertEquals(4, scan.points.size)
+        ui.runOnIdle { scan.locate(profile) }
+        ui.waitUntil(12000) { scan.status == null }
+        assertEquals(4, scan.session?.initialCandidates)
+        assertEquals(1, scan.review?.count)
+    }
+
+    private fun offer(frame: FrozenFrame) {
+        ui.runOnIdle { scan.compare(requireNotNull(scan.requestComparison())) { frame } }
+        ui.waitUntil(15000) { scan.status == null }
+    }
+
+    private fun click(label: String) = ui.onNodeWithText(label).performScrollTo().performClick()
+
+    @Test
+    fun supplementalPictureIsReadOnlyAndLeavesTheEditedDraftAndUndoHistoryIntact() {
+        start()
+        click("补一张照片")
+        ui.onNodeWithText("选择同一局的照片").assertExists()
+        ui.onNodeWithText("取消").performClick()
+        ui.runOnIdle {
+            val session = requireNotNull(scan.session)
+            val first = session.draft.balls.first()
+            scan.session = session.withEdit(session.draft.edit(first.id, first.center + Vec(61.0, .0)))
+        }
+        val before = scan.session
+        offer(render(2, 34.0))
+        assertNull(scan.problem)
+        assertEquals(2, scan.review?.count)
+        click("查看多图对照")
+        ui.onNodeWithTag("readOnlyComparison").assertExists()
+        ui.onNodeWithText("确认球位").assertDoesNotExist()
+        ui.onNodeWithTag("photoBalls").performTouchInput { click(center) }
+        click("看球位")
+        ui.onNodeWithTag("table").performTouchInput { click(center) }
+        assertSame(before, scan.session)
+        click("返回当前球位")
+        ui.onNodeWithTag("readOnlyComparison").assertDoesNotExist()
+        assertSame(before, scan.session)
+        click("撤销")
+        assertNotEquals(before?.draft?.balls, scan.session?.draft?.balls)
+        ui.runOnIdle { scan.nextRound() }
+        assertNull(scan.review)
+    }
+
+    @Test
+    fun cancelWhileReadingASupplementNeverReplacesTheCurrentReview() {
+        start()
+        val original = scan.review
+        val frame = render(2, 35.0)
+        val started = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        try {
+            ui.runOnIdle {
+                scan.compare(requireNotNull(scan.requestComparison())) {
+                    started.countDown()
+                    try {
+                        check(resume.await(12, TimeUnit.SECONDS))
+                        frame
+                    } finally { finished.countDown() }
+                }
+            }
+            assertTrue(started.await(10, TimeUnit.SECONDS))
+            ui.onNodeWithText("取消").performClick()
+            assertNull(scan.status)
+        } finally {
+            resume.countDown()
+        }
+        assertTrue(finished.await(10, TimeUnit.SECONDS))
+        ui.waitForIdle()
+        assertSame(original, scan.review)
+        assertNull(scan.problem)
+    }
+
+    @Test
+    fun duplicatesMultipleTablesAndObsoleteFilePickerResultsDoNotChangeCandidates() {
+        start()
+        val before = scan.review
+        offer(render(2, .0))
+        assertSame(before, scan.review)
+        assertTrue(scan.problem.orEmpty().contains("角度"))
+        offer(render(3, 25.0, multiple = true))
+        assertSame(before, scan.review)
+        assertTrue(scan.problem.orEmpty().contains("多张桌"))
+        val opened = AtomicBoolean()
+        ui.runOnIdle {
+            val old = requireNotNull(scan.requestComparison())
+            scan.cancel()
+            scan.compare(old) { opened.set(true); render(4, 35.0) }
+            val another = requireNotNull(scan.requestComparison())
+            scan.setProfile(null)
+            scan.compare(another) { opened.set(true); render(5, 55.0) }
+        }
+        assertFalse(opened.get())
+        assertNull(scan.review)
+        assertNull(scan.session)
+    }
+}

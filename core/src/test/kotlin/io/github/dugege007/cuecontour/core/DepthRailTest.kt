@@ -56,6 +56,45 @@ class DepthRailTest {
     }
 
     @Test
+    fun crossTableMotionKeepsTheVisibleFootOfTheRail() {
+        repeat(2) { assertIs<TableDecision.Paused>(take(HallFrame(next(),780.0,across=-200.0))) }
+        for ((x,y) in listOf(780.0 to -200.0,520.0 to 210.0,310.0 to 270.0)) {
+            val frame = HallFrame(next(),x,across=y)
+            val ticket = assertIs<TableDecision.Selected>(take(frame))
+            assertEquals(0,frame.foreign(ticket.mask))
+            assertNotNull(frame.read(reader,ticket),"missing measured rail at $x/$y")
+        }
+    }
+
+    @Test
+    fun clothHeightAloneCannotFillTheGapUnderARail() {
+        val w = 200
+        val h = 360
+        val rgb = IntArray(w*h) { 0xff805030.toInt() }
+        for (y in 50..303) for (x in 40..165) rgb[y*w+x] = 0xff247958.toInt()
+        repeat(3) { n ->
+            val info = FrameInfo(next(),w,h)
+            val depth = DepthImage(info,"measured",2.0) { x,y ->
+                val z = when {
+                    x in 40..165 && y in 50..303 -> .0
+                    x == 39 && y in 110..210 -> 1.0
+                    x == 38 && y in 110..130 -> 42.0
+                    x == 38 && y in 140..160 -> 185.0
+                    x == 38 && y in 170..190 -> .0
+                    else -> return@DepthImage null
+                }
+                DepthSample(x*10.0,y*10.0,900.0-z)
+            }
+            val result = survey.observe(TablePhoto(info,rgb),depth,now)
+            if (n == 2) {
+                val mask = assertIs<TableDecision.Selected>(result).mask
+                assertTrue(mask.contains(39,120))
+                for (row in listOf(150,180,200)) assertFalse(mask.contains(39,row))
+            }
+        }
+    }
+
+    @Test
     fun optionalSupportCannotForceAnUnmeasuredOrMaskedRim() {
         for (profile in listOf(null,RailStrip(85.0,75.0),strip)) {
             val session = DepthSurvey(gate,profile)

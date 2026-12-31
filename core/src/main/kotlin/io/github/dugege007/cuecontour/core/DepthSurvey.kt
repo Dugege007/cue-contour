@@ -130,13 +130,40 @@ class DepthSurvey(private val selector: NearestTable, private val measuredRim: R
                         abs(rise - strip.heightMm) <= 2*tol -> true
                         // 竖直内侧面的深度从台面过渡到库顶，限拟合内沿的采样误差带。
                         abs(side) <= 30 && rise in (2*tol)..strip.heightMm -> true
-                        else -> abs(side) <= 30 && abs(rise) <= 2*tol && ClothAssist.isClothColor(photo.pixel(x,y))
+                        abs(side) > 30 || abs(rise) > 2*tol -> false
+                        ClothAssist.isClothColor(photo.pixel(x,y)) -> true
+                        else -> atRailFoot(x,y,p,photo,depth,outline,height,strip)
                     }
                 }
                 TableSight(tracks[i], depth.scale, fit.band, true, region, pixels)
             }
         }
         return selector.observe(info, sights, nowNs, source)
+    }
+
+    /** 立面底部可能与台布同高。仅接受一侧为台布、另一侧已升高的单像素过渡。 */
+    private fun atRailFoot(
+        x: Int, y: Int, point: DepthSample, photo: TablePhoto, depth: DepthImage,
+        outline: Footprint, height: Double, strip: RailStrip,
+    ): Boolean {
+        val tolerance = 2 * depth.errorMm
+        fun adjacent(col: Int, row: Int): DepthSample? {
+            if (!photo.visible(col,row)) return null
+            val p = depth.read(col,row) ?: return null
+            if (hypot(p.sideMm-point.sideMm,p.forwardMm-point.forwardMm) > 30.0) return null
+            return p.takeIf { abs(outline.setback(it)) <= 30.0 }
+        }
+        for (dx in -1..1) for (dy in -1..1) {
+            if (dx == 0 && dy == 0) continue
+            val inner = adjacent(x-dx,y-dy) ?: continue
+            if (abs(height-inner.downMm) > tolerance || !ClothAssist.isClothColor(photo.pixel(x-dx,y-dy))) continue
+            val outer = adjacent(x+dx,y+dy) ?: continue
+            val rise = height - outer.downMm
+            // 角部两侧读数可能各自靠近不同的边，比较时计入两次测距误差。
+            if (rise > tolerance && rise <= strip.heightMm + tolerance &&
+                outline.setback(inner) - outline.setback(outer) <= tolerance) return true
+        }
+        return false
     }
 
     private fun estimate(

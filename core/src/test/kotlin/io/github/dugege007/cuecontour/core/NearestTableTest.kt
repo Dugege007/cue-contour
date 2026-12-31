@@ -111,6 +111,16 @@ class NearestTableTest {
     }
 
     @Test
+    fun scaleChangeWithAReusedNumberIndicatesChangeNotRecovery() {
+        val old = lock()
+        fun moved(t: Long) = scan(t,sightings(t).map { it.copy(scale = "relocated") })
+        assertIs<TableDecision.Paused>(moved(4))
+        assertFalse(picker.accepts(old,4))
+        assertIs<TableDecision.Paused>(moved(5))
+        assertEquals(Acquisition.CHANGED,assertIs<TableDecision.Selected>(moved(6)).acquisition)
+    }
+
+    @Test
     fun missingScaleStaleFramesAndUnresolvedFragmentsCannotBeDiscarded() {
         fun rejected(at: Long, tables: List<TableSight>, reason: PauseReason) {
             assertEquals(TableDecision.Paused(reason), scan(at, tables))

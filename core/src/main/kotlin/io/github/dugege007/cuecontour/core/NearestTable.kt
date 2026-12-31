@@ -60,10 +60,13 @@ class NearestTable(
         require(stableFrames >= 2 && lifetimeNs > 0 && marginMm.isFinite() && marginMm >= 0)
     }
 
+    /** 每个粗选实例各自编号。切换来源或量测坐标时，碰巧同号也不能续用旧票。 */
+    internal class Source
+    private data class Target(val source: Source, val scale: String, val track: Long)
+    private val direct = Source()
     private var lastNs: Long? = null
-    private var lastTrack: Long? = null
-    private var scale: String? = null
-    private var pending: Long? = null
+    private var lastTarget: Target? = null
+    private var pending: Target? = null
     private var streak = 0
     private var epoch = 0L
     private var active: TableDecision.Selected? = null
@@ -91,7 +94,13 @@ class NearestTable(
     fun isolate(ticket: TableDecision.Selected, nowNs: Long, photo: TablePhoto): TablePhoto? =
         if (accepts(ticket, nowNs) && photo.info == ticket.mask.info) photo.masked(ticket.mask) else null
 
-    fun observe(info: FrameInfo, sights: List<TableSight>, nowNs: Long): TableDecision {
+    internal fun timely(info: FrameInfo, nowNs: Long): Boolean =
+        info.timestampNs in 0..nowNs && nowNs - info.timestampNs <= lifetimeNs
+
+    fun observe(info: FrameInfo, sights: List<TableSight>, nowNs: Long): TableDecision =
+        observe(info, sights, nowNs, direct)
+
+    internal fun observe(info: FrameInfo, sights: List<TableSight>, nowNs: Long, source: Source): TableDecision {
         fun reject(reason: PauseReason): TableDecision.Paused {
             pause()
             return TableDecision.Paused(reason)
@@ -100,7 +109,7 @@ class NearestTable(
         if (stamp < 0 || stamp > nowNs || stamp <= (lastNs ?: -1L)) return reject(PauseReason.STALE)
         expire(stamp)
         lastNs = stamp
-        if (nowNs - stamp > lifetimeNs) return reject(PauseReason.STALE)
+        if (!timely(info, nowNs)) return reject(PauseReason.STALE)
         if (sights.isEmpty()) return reject(PauseReason.MISSING)
         if (sights.any { !it.reliable || it.region.info != info || it.visible.info != info || it.distance == null } ||
             sights.distinctBy { it.track }.size != sights.size) return reject(PauseReason.UNRELIABLE)
@@ -110,10 +119,10 @@ class NearestTable(
         if (sights.any { it !== nearest && nearest.distance!!.highMm + marginMm >= it.distance!!.lowMm }) {
             return reject(PauseReason.AMBIGUOUS)
         }
-        if (scale != units || pending != nearest.track) {
+        val target = Target(source, units, nearest.track)
+        if (pending != target) {
             pause()
-            scale = units
-            pending = nearest.track
+            pending = target
         }
         val owned = if (nearest.region === nearest.visible) nearest.region else nearest.region.intersect(nearest.visible)
         // 邻桌的不可见部分仍可能与目标重叠，不能把无回波理解成可透视。
@@ -123,12 +132,12 @@ class NearestTable(
         if (streak < stableFrames) return TableDecision.Paused(PauseReason.STABILIZING)
         val mode = when {
             active != null -> Acquisition.CONTINUING
-            lastTrack == null -> Acquisition.FIRST
-            lastTrack == nearest.track -> Acquisition.RECOVERED
+            lastTarget == null -> Acquisition.FIRST
+            lastTarget == target -> Acquisition.RECOVERED
             else -> Acquisition.CHANGED
         }
         if (active == null) epoch++
-        lastTrack = nearest.track
+        lastTarget = target
         return TableDecision.Selected(nearest.track, epoch, mode, visible).also { active = it }
     }
 }

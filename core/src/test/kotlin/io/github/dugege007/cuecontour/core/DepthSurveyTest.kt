@@ -55,6 +55,36 @@ class DepthSurveyTest {
     }
 
     @Test
+    fun sameNumberFromAnotherProviderCannotKeepTheOldEpoch() {
+        repeat(2) { observe(render()) }
+        val before = assertIs<TableDecision.Selected>(observe(render()))
+        val replacement = DepthSurvey(gate)
+        fun fromNew(): TableDecision {
+            val raw = render()
+            return replacement.observe(raw.rgb, raw.depth, time)
+        }
+        assertIs<TableDecision.Paused>(fromNew())
+        assertFalse(gate.accepts(before, time))
+        assertIs<TableDecision.Paused>(fromNew())
+        val after = assertIs<TableDecision.Selected>(fromNew())
+        assertEquals(before.track,after.track)
+        assertTrue(after.epoch > before.epoch)
+        assertEquals(Acquisition.CHANGED,after.acquisition)
+    }
+
+    @Test
+    fun missingPixelsInTheSourceCannotBecomeValidInTheDepthTicket() {
+        repeat(2) { observe(render()) }
+        val raw = render()
+        val info = raw.rgb.info
+        val visible = TableMask.polygon(info, listOf(ImagePoint(.0,.0),ImagePoint(600.0,.0),
+            ImagePoint(600.0,420.0),ImagePoint(.0,420.0))).retaining { x,y -> x !in 23..28 || y !in 135..140 }
+        val first = assertIs<TableDecision.Selected>(survey.observe(raw.rgb.masked(visible),raw.depth,time))
+        assertTrue(first.mask.contains(25,128))
+        assertFalse(first.mask.contains(25,138))
+    }
+
+    @Test
     fun missingDataAndOverlappingBoundsAreNotVotesForTheBetterExposedTable() {
         repeat(3) { observe(render()) }
         repeat(4) { assertIs<TableDecision.Paused>(observe(render(lostLeft = true))) }

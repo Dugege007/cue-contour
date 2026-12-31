@@ -45,7 +45,11 @@
 
 **最近桌**　[定格与空间选择](tasks/CC-015.md)共用台布粗分。单图先排查多片台布，仅单片允许细化四角。多片要求显式人工框定最近桌，再检查选区。找球前按台布投影把外部像素清零，分类和距离变换跳过不可见区域。用户选择照片和相机定格走同一入口。原图仍用于人工核对。
 
-**空间输入契约**　[DepthSurvey](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/DepthSurvey.kt) 只接受同帧、重力对齐的毫米测距数据。完整台面拟合有界矩形，残片用平面高度下界和可见点距离上界。每帧通过 [NearestTable](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/NearestTable.kt) 串行复核。无效帧立即撤票，重新稳定分配新代次，先去除邻桌及不可见像素再交出目标帧。消费者应在写入、显示时复查票号和时间。单图不能代替该输入，当前 CameraX 未提供已验证的同步深度。
+**空间输入契约**　每帧通过 [NearestTable](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/NearestTable.kt) 串行复核。粗选来源、共尺度坐标和临时跟踪号共同区分目标。无效帧立即撤票，重新稳定分配新代次，先去除邻桌及不可见像素再交出目标帧。消费者应在写入、显示时复查票号和时间。
+
+- [DepthSurvey](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/DepthSurvey.kt) 只接受同帧、重力对齐的毫米测距数据。完整台面拟合有界矩形，残片用平面高度下界和可见点距离上界。原图中已排除的像素即使有测距回波也不交出。
+- [ParallaxSurvey](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/ParallaxSurvey.kt) 只接受同帧去畸变画面、独立的重力对齐毫米位姿、误差上限和前景排除结果。相机坐标可以整体平移，不预设台面标高。四条边约束台面高度区间，同一角的多帧反投影要在误差内重合。只缓存短期轮廓和位姿。任一疑似桌缺边、同一对应有多个解、方向变化缺乏平移或距离区间交叠都不交票。
+- 相机定格、导入图和仅有旋转的传感器不产生上述输入。当前 CameraX 没有已验证的测距或运动提供方，继续人工圈定一张桌。切换来源先停用旧会话并处理录像，不能用新的编号续接旧跟踪。
 
 **后续约束**　[实桌重建方案](TABLE_RECONSTRUCTION.md)要求观测、匹配、配准、显示和写档均绑定目标。桌型参考、实桌修订、本帧位姿和本局快照分别管理。旧历史不自动生成实桌身份，球路资格不因建模改变。
 

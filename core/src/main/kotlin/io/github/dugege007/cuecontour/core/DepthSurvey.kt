@@ -34,6 +34,7 @@ class DepthSurvey(private val selector: NearestTable) {
         }
     }
 
+    private val source = NearestTable.Source()
     private var previous = emptyMap<Long, Box>()
     private var nextTrack = 0L
 
@@ -75,13 +76,14 @@ class DepthSurvey(private val selector: NearestTable) {
             val usable = height != null && height > tol && inliers.size >= max(24, samples.size * 3 / 4)
             val distance = if (usable) estimate(inliers, height, patch.clipped, tol) else null
             val visible = if (distance == null) mask else mask.retaining { x, y ->
+                if (!photo.visible(x, y)) return@retaining false
                 val point = depth.read(x, y)
                 // 允许台面与球的高度，去掉明显前景、背景和无回波像素。
                 point != null && point.downMm in (height!! - 60.0 - tol)..(height + tol)
             }
             TableSight(tracks[i], depth.scale, distance, usable, mask, visible)
         }
-        return selector.observe(info, sights, nowNs)
+        return selector.observe(info, sights, nowNs, source)
     }
 
     private fun estimate(

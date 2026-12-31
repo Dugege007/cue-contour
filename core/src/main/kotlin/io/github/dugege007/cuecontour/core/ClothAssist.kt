@@ -250,7 +250,7 @@ object ClothAssist {
     }
 
     /** 枚举对角线，分别选两侧最大三角形。 */
-    private fun quad(hull: List<ImagePoint>): List<ImagePoint> {
+    internal fun quad(hull: List<ImagePoint>): List<ImagePoint> {
         var largest = 0.0
         var points = emptyList<ImagePoint>()
         for (i in hull.indices) for (j in i + 2 until hull.size) {

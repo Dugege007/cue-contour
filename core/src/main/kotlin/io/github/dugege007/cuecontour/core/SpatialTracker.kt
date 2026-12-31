@@ -13,7 +13,8 @@ data class StanceSample(
 /** 仅在绑定的显示帧有效。显示、触摸和延时回调均按调用时刻复核。 */
 class TrackedFrame internal constructor(
     val key: ScanKey, val table: TableSpec, val camera: PoseCamera, val preview: PreviewTransform,
-    private val mask: TableMask, private val checkTime: (Long) -> Boolean,
+    private val mask: TableMask, internal val predecessorNs: Long? = null,
+    private val checkTime: (Long) -> Boolean,
 ) {
     val stampNs get() = camera.info.timestampNs
     fun valid(nowNs: Long) = checkTime(nowNs)
@@ -96,6 +97,8 @@ class SpatialTracker(
         if (stamp <= latest) return null
         if (latest >= 0 && stamp - latest > lifetimeNs) pause()
         latest = stamp
+        // 丢测后首次恢复没有前驱。即使业务层漏掉一次空回调，也不能跨缺口累计球心复见。
+        val predecessor = current?.stampNs ?: -1L
         current = null
         val version = ++generation
         if (fit == null || !oriented || !table.sameGeometry(fit.table) || fit.camera.info != info ||
@@ -105,7 +108,7 @@ class SpatialTracker(
         }
         if (count < stableFrames) count++
         if (count < stableFrames) return null
-        val frame = TrackedFrame(key, table, fit.camera, preview, ticket.mask) { now ->
+        val frame = TrackedFrame(key, table, fit.camera, preview, ticket.mask, predecessor) { now ->
             when {
                 version != generation -> false
                 !activeSource() -> {

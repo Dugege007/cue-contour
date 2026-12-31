@@ -113,6 +113,12 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
     val live = image == null
     val moving = phoneMotion(live && feed != null)
     val record = rememberRecordControls(scan.round, feed, preview, live, permission, armed) { armed = it }
+    // 当前 CameraX 只提供定格，没有同步测点。仅已核准、已确认且仍属当前预览的会话能进入。
+    val liveAim = scan.liveAim(feed?.takeIf { live && it.ready && it.problem == null }?.stream,profile)
+    val registered = scan.aiming
+    LaunchedEffect(registered,liveAim) {
+        if (registered != null && registered === scan.aiming && liveAim == null) scan.endAiming()
+    }
     val busyRecording = record.active || record.saving || record.preparing
     val edited = session != null && (session.confirmed || session.editCount > 0)
     var pending by remember(scan.round) { mutableStateOf<ScanExit?>(null) }
@@ -127,7 +133,10 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                 chooseTable = true
             }
             ScanExit.REBUILD -> scan.newTable(rebuild = true)
-            ScanExit.HOME -> back()
+            ScanExit.HOME -> {
+                scan.endAiming()
+                back()
+            }
         }
     }
     fun leave(action: ScanExit) {
@@ -184,7 +193,9 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                 }
             }
         }
-        if (live) {
+        if (liveAim != null) {
+            AimingHud(liveAim,record,::leave,Modifier.fillMaxSize())
+        } else if (live) {
             LiveScan(
                 feed, moving, profile, scan, denied, { leave(ScanExit.HOME) }, record,
                 table = { chooseTable = true },

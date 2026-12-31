@@ -23,6 +23,8 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** 一个取景页只持有自己的 CameraX 用例。逐帧只统计时间，不保留预览缓冲。 */
 internal class CameraFeed(context: Context) {
+    // 只标识本次预览绑定，不携带设备信息，不跨采集来源复用。
+    val stream = PreviewStream()
     private val main = ContextCompat.getMainExecutor(context)
     private val analyzer = Executors.newSingleThreadExecutor()
     private val future = ProcessCameraProvider.getInstance(context)

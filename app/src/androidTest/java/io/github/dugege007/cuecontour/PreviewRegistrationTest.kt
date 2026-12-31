@@ -8,9 +8,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /** 同一条模拟取景流。不给设备发起录制，不赋予相机权限。 */
-internal class MeasuredPreview {
+internal class MeasuredPreview(val key: ScanKey = ScanKey("local",1,1)) {
     val table = TableProfiles.STUDY.table
-    val key = ScanKey("local",1,1)
     val nearest = NearestTable(2,120_000_000,.0)
     var recording = false
     val registration = PreviewRegistration(nearest,100_000_000,3.0) { recording }

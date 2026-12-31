@@ -152,9 +152,9 @@ private fun DrawScope.drawGhost(center: Offset, radius: Float) {
     drawCircle(Color.White, radius, center, style = Stroke(width, pathEffect = dash))
 }
 
-private fun DrawScope.drawAim(aim: CueAim, ball: Ball, contact: Boolean) {
+internal fun DrawScope.drawAim(aim: CueAim, ball: Ball, contact: Boolean, radiusPx: Float? = null) {
     // 锁定在上半屏的等径正交投影，和球桌的旋转、缩放、平移无关。
-    val r = minOf(size.height * .109f, size.width * .12f, 45.dp.toPx())
+    val r = radiusPx ?: minOf(size.height * .109f, size.width * .12f, 45.dp.toPx())
     val mid = Offset(size.width / 2, r * 1.55f)
     val delta = Offset(aim.signedOffset.toFloat() * r, 0f)
     val g = mid - delta

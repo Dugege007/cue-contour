@@ -12,6 +12,10 @@ import kotlinx.coroutines.*
 
 internal data class ScanRound(val session: String, val number: Int)
 
+internal class PreviewStream {
+    internal val id = UUID.randomUUID().toString()
+}
+
 /** 帧只驻留于此导航项。异步结果带递增票号，切桌、重扫、重拍均作废旧票号。 */
 internal class ScanState : ViewModel() {
     var round by mutableStateOf(ScanRound(UUID.randomUUID().toString(), 1))
@@ -45,6 +49,36 @@ internal class ScanState : ViewModel() {
     private var job: Job? = null
     private var completionKey: Pair<ScanRound,Long>? = null
     private var completion = ScanCompletion()
+    var aiming by mutableStateOf<AimingSession?>(null)
+        private set
+    private var aimSource: PreviewStream? = null
+
+    /** 来源必须先持有本轮标识，再以同一张近桌票定向、确认球局和连续核验球心。 */
+    fun aimingKey(source: PreviewStream, epoch: Long) =
+        ScanKey("${round.session}/${source.id}/$serial/$tracking",epoch,round.number.toLong())
+
+    fun beginAiming(source: PreviewStream, profile: TableProfiles, lesson: AimingSession): Boolean {
+        val view = lesson.observed ?: return false
+        if (aiming != null || session != null || frame != null || reference != null || rebuilding ||
+            status != null || (custom ?: profile) != lesson.profile ||
+            aimingKey(source,view.frame.key.targetEpoch) != view.frame.key ||
+            !lesson.accepts(view,lesson.nowNs())) return false
+        aimSource = source
+        aiming = lesson
+        return true
+    }
+
+    fun liveAim(source: PreviewStream?, profile: TableProfiles) = aiming?.takeIf {
+        source != null && source === aimSource && (custom ?: profile) == it.profile
+    }
+
+    fun endAiming() {
+        val previous = aiming ?: return
+        aiming = null
+        aimSource = null
+        tracking++
+        previous.close()
+    }
 
     fun nextRound(keepSelection: Boolean = false) {
         cancel()
@@ -72,6 +106,7 @@ internal class ScanState : ViewModel() {
     }
 
     fun cancel() {
+        endAiming()
         serial++
         job?.cancel()
         job = null
@@ -80,6 +115,7 @@ internal class ScanState : ViewModel() {
 
     /** 退到后台立即撤销跟踪。系统选图器托管期间保留尚未交回的选图票。 */
     fun pause() {
+        endAiming()
         tracking++
         if (job?.isActive == true) cancel()
     }
@@ -94,7 +130,7 @@ internal class ScanState : ViewModel() {
         nearest: NearestTable, target: TableDecision.Selected, measurements: TableShape, strip: RailStrip,
         catalog: TableCatalog, registration: PreviewRegistration, nowNs: () -> Long,
     ): TableRevisit? {
-        if (custom != null || reference != null || rebuilding || frame != null || session != null || status != null ||
+        if (custom != null || reference != null || rebuilding || frame != null || session != null || aiming != null || status != null ||
             !catalog.current() || catalog.unreadable > 0 || !measurements.identifiable() ||
             !nearest.accepts(target,nowNs())) return null
         val token = serial
@@ -136,13 +172,13 @@ internal class ScanState : ViewModel() {
     private fun importKey() = "${round.session}/${round.number}/$serial"
 
     fun requestImport(): String? {
-        if (status != null || frame != null || session != null) return null
+        if (status != null || frame != null || session != null || aiming != null) return null
         cancel()
         return importKey()
     }
 
     fun importPhoto(ticket: String, profile: TableProfiles, read: () -> FrozenFrame) {
-        if (ticket != importKey() || frame != null || session != null) return
+        if (ticket != importKey() || frame != null || session != null || aiming != null) return
         nextRound(keepSelection = true)
         load(profile,read)
     }

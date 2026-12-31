@@ -1,6 +1,7 @@
 package io.github.dugege007.cuecontour.ui
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
@@ -13,12 +14,14 @@ internal enum class LineStyle(val label: String) {
     RIBBON("台面渐隐带"), DASH("球心虚线"),
 }
 
-internal class ViewOptions(context: Context) {
-    private val settings = context.getSharedPreferences("appearance", Context.MODE_PRIVATE)
-    var style by mutableStateOf(LineStyle.entries.find { it.name == settings.getString("guide", null) }
+internal class ViewOptions(private val settings: SharedPreferences) {
+    constructor(context: Context) : this(context.getSharedPreferences("appearance", Context.MODE_PRIVATE))
+    var style by mutableStateOf(LineStyle.entries.find { it.name == settings.all["guide"] }
         ?: LineStyle.RIBBON)
         private set
-    var contact by mutableStateOf(settings.getBoolean("contact", true))
+    var contact by mutableStateOf(settings.all["contact"] as? Boolean ?: true)
+        private set
+    var automaticAim by mutableStateOf(settings.all["automaticAim"] as? Boolean ?: true)
         private set
     var experimental by mutableStateOf(false)
     fun choose(next: LineStyle) {
@@ -28,6 +31,10 @@ internal class ViewOptions(context: Context) {
     fun toggleContact() {
         contact = !contact
         settings.edit { putBoolean("contact", contact) }
+    }
+    fun toggleAutomaticAim() {
+        automaticAim = !automaticAim
+        settings.edit { putBoolean("automaticAim", automaticAim) }
     }
 }
 

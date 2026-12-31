@@ -36,14 +36,14 @@ internal val PocketId.label get() = when (this) {
     PocketId.BOTTOM_RIGHT -> "右下角袋"
 }
 
-private val CutDirection.label get() = when (this) {
+internal val CutDirection.label get() = when (this) {
     CutDirection.LEFT -> "左切"
     CutDirection.RIGHT -> "右切"
     CutDirection.STRAIGHT -> "直球"
 }
 
-private fun degrees(value: Double) = String.format(Locale.ROOT, "%.1f°", value)
-private val ShotPlan.level get() = when {
+internal fun degrees(value: Double) = String.format(Locale.ROOT, "%.1f°", value)
+internal val ShotPlan.level get() = when {
     score > .70 -> "较易"
     score > .51 -> "适中"
     else -> "较难"
@@ -244,29 +244,7 @@ private fun ViewDialog(options: ViewOptions, close: () -> Unit) {
         title = { Text("球路视图") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Row(
-                    Modifier.fillMaxWidth().clickable { options.toggleContact() },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("显示击球点", Modifier.weight(1f))
-                    Switch(options.contact, onCheckedChange = { options.toggleContact() })
-                }
-                Text("标出目标球的接触点、假想母球和引导线。", style = MaterialTheme.typography.bodySmall)
-                HorizontalDivider(Modifier.padding(vertical = 14.dp))
-                Text("母球引导线", fontWeight = FontWeight.Bold)
-                Column(Modifier.selectableGroup()) {
-                    for (style in LineStyle.entries) {
-                        val active = style == options.style
-                        Row(
-                            Modifier.fillMaxWidth().selectable(active, role = Role.RadioButton) { options.choose(style) }
-                                .heightIn(min = 48.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(style.label, Modifier.weight(1f))
-                            RadioButton(active, null, Modifier.padding(end = 10.dp))
-                        }
-                    }
-                }
+                GuideChoices(options)
                 HorizontalDivider(Modifier.padding(vertical = 14.dp))
                 Row(
                     Modifier.fillMaxWidth().clickable { options.experimental = !options.experimental },
@@ -297,27 +275,59 @@ private fun RouteDialog(result: ShotAnalysis, selected: ShotPlan?, close: () -> 
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(8.dp))
-                result.plans.forEachIndexed { i, item ->
-                    val ball = result.layout.balls.single { it.id == item.targetBallId }
-                    Row(
-                        Modifier.fillMaxWidth().selectable(item == selected, role = Role.RadioButton) { choose(i) }
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Canvas(Modifier.size(25.dp)) { drawBall(ball.kind, center, size.minDimension * .46f, ball.id) }
-                        Column(Modifier.weight(1f)) {
-                            Text("${item.pocketId.label} · ${item.level}", fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "${item.direction.label} ${degrees(item.cutAngleDeg)} · 厚度 ${(item.thickness * 100).roundToInt()}%",
-                                fontSize = 12.sp,
-                            )
-                        }
-                        RadioButton(item == selected, null)
-                    }
-                }
+                RouteChoices(result, selected, choose)
             }
         },
         confirmButton = { TextButton(close) { Text("返回") } },
     )
+}
+
+@Composable
+internal fun GuideChoices(options: ViewOptions) {
+    Row(
+        Modifier.fillMaxWidth().clickable { options.toggleContact() },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("显示击球点", Modifier.weight(1f))
+        Switch(options.contact, onCheckedChange = { options.toggleContact() })
+    }
+    Text("标出目标球的接触点、假想母球和引导线。", style = MaterialTheme.typography.bodySmall)
+    HorizontalDivider(Modifier.padding(vertical = 14.dp))
+    Text("母球引导线", fontWeight = FontWeight.Bold)
+    Column(Modifier.selectableGroup()) {
+        for (style in LineStyle.entries) {
+            val active = style == options.style
+            Row(
+                Modifier.fillMaxWidth().selectable(active, role = Role.RadioButton) { options.choose(style) }
+                    .heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(style.label, Modifier.weight(1f))
+                RadioButton(active, null, Modifier.padding(end = 10.dp))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RouteChoices(result: ShotAnalysis, selected: ShotPlan?, choose: (Int) -> Unit) {
+    result.plans.forEachIndexed { i, item ->
+        val ball = result.layout.balls.single { it.id == item.targetBallId }
+        Row(
+            Modifier.fillMaxWidth().selectable(item == selected, role = Role.RadioButton) { choose(i) }
+                .padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Canvas(Modifier.size(25.dp)) { drawBall(ball.kind, center, size.minDimension * .46f, ball.id) }
+            Column(Modifier.weight(1f)) {
+                Text("${item.pocketId.label} · ${item.level}", fontWeight = FontWeight.SemiBold)
+                Text(
+                    "${item.direction.label} ${degrees(item.cutAngleDeg)} · 厚度 ${(item.thickness * 100).roundToInt()}%",
+                    fontSize = 12.sp,
+                )
+            }
+            RadioButton(item == selected, null)
+        }
+    }
 }

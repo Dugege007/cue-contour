@@ -164,9 +164,11 @@ internal fun RecordButton(controls: RecordControls) {
 }
 
 @Composable
-internal fun RecordingStatus(controls: RecordControls, modifier: Modifier = Modifier) {
+internal fun RecordingStatus(controls: RecordControls, modifier: Modifier = Modifier, single: Boolean = false) {
     val running = controls.active && !controls.saving && !controls.preparing
     val clock = if (running) timeLabel(ClipRecorder.elapsedMs) + "   " else ""
-    Text(clock + controls.message, modifier.testTag("recordStatus"), fontSize = 12.sp, lineHeight = 16.sp,
+    val message = if (single && running) "无声" else controls.message
+    Text(clock + message, modifier.testTag("recordStatus"), fontSize = 12.sp, lineHeight = 16.sp,
+        maxLines = if (single) 1 else Int.MAX_VALUE, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         color = if (running) Color(0xFFFFBABC) else Color(0xFFE3E3E9))
 }

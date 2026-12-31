@@ -40,6 +40,29 @@ class FrameInk(private val frame: TrackedFrame, avoid: List<TablePoint> = emptyL
         return ImagePoint(p.xPx-preview.width/2.0,p.yPx-preview.height/2.0)
     }
 
+    /** 点、线和填充统一使用同一份可见区。margin 含抗锯齿边缘，以预览像素计。 */
+    internal fun clearAt(p: ImagePoint, margin: Double): Boolean {
+        if (p.xPx < margin || p.xPx >= preview.width-margin ||
+            p.yPx < margin || p.yPx >= preview.height-margin) return false
+        for (disc in discs) {
+            val x = p.xPx-disc.p.xPx
+            val y = p.yPx-disc.p.yPx
+            val safe = disc.r+margin+1
+            if (x*x+y*y <= safe*safe) return false
+        }
+        val raw = preview.raw(p) ?: return false
+        val x = raw.xPx.toInt()
+        val y = raw.yPx.toInt()
+        val crop = preview.crop
+        val padding = ceil(margin/preview.scale+.5).toInt()
+        if (padding > 24 || x-padding < crop.left || y-padding < crop.top ||
+            x+padding >= crop.left+crop.width || y+padding >= crop.top+crop.height) return false
+        for (i in y-padding..y+padding) for (j in x-padding..x+padding) {
+            if (!frame.owns(j,i)) return false
+        }
+        return true
+    }
+
     fun cut(a: ImagePoint, b: ImagePoint, strokePx: Double, nowNs: Long): List<InkSegment> {
         require(strokePx > 0 && strokePx.isFinite())
         if (!frame.valid(nowNs)) return emptyList()
@@ -64,33 +87,13 @@ class FrameInk(private val frame: TrackedFrame, avoid: List<TablePoint> = emptyL
         if (padding > 24) return emptyList()
         val steps = ceil((right-left)*extent*2 / min(1.0,preview.scale)).toInt().coerceAtLeast(1)
         if (steps > 65536) return emptyList()
-        fun visible(p: ImagePoint): Boolean {
-            if (p.xPx < margin || p.xPx >= preview.width-margin ||
-                p.yPx < margin || p.yPx >= preview.height-margin) return false
-            for (disc in discs) {
-                val x = p.xPx-disc.p.xPx
-                val y = p.yPx-disc.p.yPx
-                val safe = disc.r+margin+1
-                if (x*x+y*y <= safe*safe) return false
-            }
-            val raw = preview.raw(p) ?: return false
-            val x = raw.xPx.toInt()
-            val y = raw.yPx.toInt()
-            val crop = preview.crop
-            if (x-padding < crop.left || y-padding < crop.top ||
-                x+padding >= crop.left+crop.width || y+padding >= crop.top+crop.height) return false
-            for (i in y-padding..y+padding) for (j in x-padding..x+padding) {
-                if (!frame.owns(j,i)) return false
-            }
-            return true
-        }
         val lines = mutableListOf<InkSegment>()
         var start: ImagePoint? = null
         var last = a
         for (i in 0..steps) {
             val t = left+(right-left)*i/steps
             val p = ImagePoint(a.xPx+dx*t,a.yPx+dy*t)
-            if (visible(p)) {
+            if (clearAt(p,margin)) {
                 if (start == null) start = p
                 last = p
             } else if (start != null) {

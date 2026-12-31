@@ -37,6 +37,7 @@ internal class RecordControls(
     val saving: Boolean,
     val enabled: Boolean,
     val message: String,
+    val clipResult: String?,
     val toggle: () -> Unit,
 )
 
@@ -123,6 +124,7 @@ internal fun rememberRecordControls(
         active, preparing, saving,
         enabled = !saving && (active || armed || permission && (!live || ready && video != null)),
         message = detail,
+        clipResult = previous.takeIf { mine && !busy && !armed },
     ) {
         feedback = null
         when {

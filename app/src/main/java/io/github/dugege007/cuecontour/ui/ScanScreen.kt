@@ -30,7 +30,7 @@ import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.provider.Settings
-import android.view.Surface as SurfaceRotation
+import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -73,10 +73,12 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
         permission = it
         denied = !it
     }
+    var importTicket by rememberSaveable { mutableStateOf<String?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            scan.nextRound(keepSelection = true)
-            scan.load(latest) { FrozenFrame.read(context.contentResolver, uri) }
+        val ticket = importTicket
+        importTicket = null
+        if (uri != null && ticket != null) {
+            scan.importPhoto(ticket,latest) { FrozenFrame.read(context.contentResolver, uri) }
         }
     }
     var comparisonTicket by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -111,42 +113,39 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
     val live = image == null
     val moving = phoneMotion(live && feed != null)
     val record = rememberRecordControls(scan.round, feed, preview, live, permission, armed) { armed = it }
-    val reset = {
-        ClipRecorder.stop(scan.round)
-        scan.nextRound()
-    }
-    var pending by remember { mutableStateOf<String?>(null) }
-    fun exitStage(action: String) {
+    val busyRecording = record.active || record.saving || record.preparing
+    val edited = session != null && (session.confirmed || session.editCount > 0)
+    var pending by remember(scan.round) { mutableStateOf<ScanExit?>(null) }
+    fun exitStage(action: ScanExit) {
+        if (action != ScanExit.CALIBRATE && (armed || ClipRecorder.phase != RecordingPhase.IDLE)) return
+        pending = null
         when (action) {
-            "标定" -> scan.corners(scan.points)
-            "重扫" -> reset()
-            else -> back()
+            ScanExit.CALIBRATE -> scan.corners(scan.points)
+            ScanExit.RESCAN -> scan.nextRound(keepSelection = true)
+            ScanExit.SWITCH -> {
+                scan.newTable(rebuild = false)
+                chooseTable = true
+            }
+            ScanExit.REBUILD -> scan.newTable(rebuild = true)
+            ScanExit.HOME -> back()
         }
     }
-    fun leave(action: String) {
-        if (session != null && (session.confirmed || session.editCount > 0)) pending = action
+    fun leave(action: ScanExit) {
+        if (edited || busyRecording && action != ScanExit.CALIBRATE ||
+            action == ScanExit.RESCAN || action == ScanExit.REBUILD || action == ScanExit.SWITCH) pending = action
         else exitStage(action)
     }
-    BackHandler(enabled = !live || scan.status != null) {
+    BackHandler(enabled = !live || scan.status != null || busyRecording) {
         when {
             scan.status != null -> scan.cancel()
-            session != null -> leave("标定")
-            else -> reset()
+            session != null -> leave(ScanExit.CALIBRATE)
+            live -> leave(ScanExit.HOME)
+            else -> leave(ScanExit.RESCAN)
         }
     }
     pending?.let { action ->
-        AlertDialog(
-            onDismissRequest = { pending = null },
-            title = { Text("重新标定".takeIf { action == "标定" } ?: action) },
-            text = { Text("离开会放弃当前未保存的球位调整。") },
-            confirmButton = {
-                TextButton({
-                    pending = null
-                    exitStage(action)
-                }) { Text("继续") }
-            },
-            dismissButton = { TextButton({ pending = null }) { Text("取消") } },
-        )
+        val label = scan.reference?.current?.let { "${it.name} · 第 ${it.number} 版" } ?: profile.title
+        ScanExitDialog(action,record,label,edited,{ pending = null },::exitStage)
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (feed != null && preview != null) {
@@ -155,16 +154,30 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
             AndroidView(factory = { preview }, modifier = area.testTag("preview"))
             DisposableEffect(feed, owner) {
                 val manager = context.getSystemService(DisplayManager::class.java)
-                fun rotate() = feed.rotate(preview.display?.rotation ?: SurfaceRotation.ROTATION_0)
+                fun rotate() { preview.display?.let { feed.rotate(it.rotation) } }
+                var bound = false
+                fun attach() {
+                    rotate()
+                    if (!bound) {
+                        bound = true
+                        feed.bind(owner, preview) { ticket, frozen -> scan.accept(ticket, frozen, latest) }
+                    }
+                }
+                // 横屏启动或配置重建时 AndroidView 可能还没有 Display。不能假定此时是竖屏。
+                val attachment = object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(view: View) = attach()
+                    override fun onViewDetachedFromWindow(view: View) = Unit
+                }
                 val listener = object : DisplayManager.DisplayListener {
                     override fun onDisplayAdded(displayId: Int) = Unit
                     override fun onDisplayRemoved(displayId: Int) = Unit
                     override fun onDisplayChanged(displayId: Int) = rotate()
                 }
                 manager.registerDisplayListener(listener, null)
-                rotate()
-                feed.bind(owner, preview) { ticket, frozen -> scan.accept(ticket, frozen, latest) }
+                preview.addOnAttachStateChangeListener(attachment)
+                if (preview.isAttachedToWindow) attach()
                 onDispose {
+                    preview.removeOnAttachStateChangeListener(attachment)
                     manager.unregisterDisplayListener(listener)
                     ClipRecorder.stop(scan.round)
                     feed.close()
@@ -173,7 +186,7 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
         }
         if (live) {
             LiveScan(
-                feed, moving, profile, scan, denied, back, record,
+                feed, moving, profile, scan, denied, { leave(ScanExit.HOME) }, record,
                 table = { chooseTable = true },
                 grant = { grant.launch(Manifest.permission.CAMERA) },
                 settings = {
@@ -182,18 +195,25 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                 },
                 retry = { attempts++ },
                 gallery = {
-                    try { pick.launch(arrayOf("image/*")) }
-                    catch (_: ActivityNotFoundException) { scan.problem = "设备没有图片选择器" }
+                    importTicket = scan.requestImport()
+                    if (importTicket != null) {
+                        try { pick.launch(arrayOf("image/*")) }
+                        catch (_: ActivityNotFoundException) {
+                            importTicket = null
+                            scan.problem = "设备没有图片选择器"
+                        }
+                    }
                 },
             )
         } else {
             Column(Modifier.fillMaxSize()) {
                 Surface(Modifier.fillMaxWidth().weight(1f), color = MaterialTheme.colorScheme.background) {
                     if (session == null || pose == null) {
-                        CalibrationScreen(scan, requireNotNull(image), profile, reset, { chooseTable = true })
+                        CalibrationScreen(scan, requireNotNull(image), profile,
+                            { leave(ScanExit.RESCAN) }, { chooseTable = true })
                     } else {
                         TrainingBoard(
-                            session, { scan.session = it }, { leave("返回首页") }, scan.problem,
+                            session, { scan.session = it }, { leave(ScanExit.HOME) }, scan.problem,
                             if (scan.ambiguous) "手动框选 · 定格分析" else "定格分析",
                             "${session.draft.table.widthMm.mmText()} mm · ${session.origin.label}",
                             scene = FrozenScene(requireNotNull(image), pose),
@@ -211,8 +231,8 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                                 }
                             },
                             actions = {
-                                TextButton({ leave("标定") }) { Text("标定") }
-                                TextButton({ leave("重扫") }) { Text("重扫") }
+                                TextButton({ leave(ScanExit.CALIBRATE) }) { Text("标定") }
+                                TextButton({ leave(ScanExit.RESCAN) }) { Text("重扫") }
                             },
                         )
                     }
@@ -266,13 +286,19 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text("不能仅凭画面分辨相近桌宽。默认跟随设置，可为本次扫描手动锁定。")
-                    TextButton({ chooseTable = false; showTables = true }, enabled = !record.active) {
-                        Text(if (record.active) "停止录像后管理球桌" else "我的球桌")
+                    TextButton({ chooseTable = false; showTables = true }, enabled = !busyRecording) {
+                        Text(if (busyRecording) "停止录像后管理球桌" else "我的球桌")
+                    }
+                    if (scan.reference != null || image != null || scan.custom != null) {
+                        TextButton({ chooseTable = false; leave(ScanExit.SWITCH) }) { Text("换一张桌") }
+                    }
+                    if (scan.reference != null) {
+                        TextButton({ chooseTable = false; leave(ScanExit.REBUILD) }) { Text("重新建桌") }
                     }
                     TextButton({ choice = null; keepReference = false }) { Text("恢复跟随设置") }
                     TableSelector(if (keepReference) null else choice ?: default) { choice = it; keepReference = false }
                     Text(
-                        if (keepReference) "手动参考 · ${scan.reference?.current?.name}"
+                        if (keepReference) "手动参考 · ${scan.reference?.current?.name} · 第 ${scan.reference?.current?.number} 版"
                         else if (choice == null) "跟随设置 · ${default.title}" else "已选 · ${choice?.title}",
                         Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall,
                     )
@@ -305,6 +331,7 @@ private fun LiveScan(
         !ready -> "正在连接"
         moving == true -> "移动较快 · 请稍停"
         moving == null -> "取景中 · 请保持稳定"
+        scan.rebuilding -> "新桌 · 请重新取景"
         else -> "取景中 · 定格辅助"
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -313,8 +340,12 @@ private fun LiveScan(
         fun header() {
             ScreenHeader(stringResource(R.string.scan), status, back) {
                 TextButton(table) {
-                    Text(if (scan.reference != null) "手选 · ${scan.table(profile).widthMm.mmText()}"
-                        else if (scan.custom == null) profile.title else "锁定 · ${profile.table.widthMm.toInt()}")
+                    Text(when {
+                        scan.reference != null -> "手选 · ${scan.table(profile).widthMm.mmText()}"
+                        scan.rebuilding -> "新桌 · ${profile.table.widthMm.mmText()}"
+                        scan.custom == null -> profile.title
+                        else -> "锁定 · ${profile.table.widthMm.toInt()}"
+                    })
                 }
             }
         }
@@ -335,6 +366,7 @@ private fun LiveScan(
                         Text(if (feed == null) "拍下完整球桌" else "相机暂不可用",
                             fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
                     }
+                    if (scan.rebuilding) Text("原档已保留。核对新球局后，可另存球桌。",color = colors.primary)
                     Text(
                         error ?: if (denied) "未获相机权限。仍可选择一张照片，练习和历史不受影响。"
                         else "让四个库边内角都在画面内。照片只在本机处理，不会自动录制。",
@@ -369,7 +401,12 @@ private fun LiveScan(
             ).padding(horizontal = 16.dp).padding(top = 24.dp, bottom = if (wide) 6.dp else 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            val label = if (ready) "只拍最近桌，等球停稳后让四角入镜" else "正在等待相机画面"
+            val label = when {
+                !ready -> "正在等待相机画面"
+                scan.rebuilding -> "原档已保留，请拍全最近桌的四角"
+                scan.reference != null -> "手选 · ${scan.reference?.current?.name}，请重新核对四角"
+                else -> "只拍最近桌，等球停稳后让四角入镜"
+            }
             if (!record.active || error != null) {
                 Text(error ?: label, Modifier.padding(4.dp), color = if (error == null) Color.White else colors.error)
             }
@@ -399,7 +436,7 @@ internal fun CalibrationScreen(
     val points = scan.points
     val message = when {
         scan.problem != null -> scan.problem!!
-        scan.ambiguous && points.isEmpty() -> "可能有多张桌，单图无法判断远近。请只拍最近桌，或从短边起顺时针框出它的四角。"
+        scan.ambiguous && points.isEmpty() -> "单图无法判断远近。请从短边起顺时针框选最近桌的四角。"
         scan.ambiguous && points.size == 4 -> "请确认亮区只包含最近桌，金线为短边。看不全四角请重扫。"
         points.isEmpty() -> "请补拍全桌，或从一条短边起，顺时针点四个库边内沿交点。"
         points.size == 1 -> "点同一条短边的另一个内角，随后按顺时针继续。"
@@ -409,18 +446,22 @@ internal fun CalibrationScreen(
     }
     @Composable
     fun controls(modifier: Modifier) {
-        Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp)) {
             Text(message, Modifier.testTag("guidance"), fontSize = 13.sp, lineHeight = 19.sp,
                 color = if (scan.problem == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+            val pad = PaddingValues(horizontal = 4.dp)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                TextButton({ scan.corners(emptyList()) }) { Text("重选") }
-                TextButton({ scan.corners(points.dropLast(1)) }, enabled = points.isNotEmpty()) { Text("撤回") }
-                TextButton({ scan.corners(points.drop(1) + points.first()) }, enabled = points.size == 4) { Text("换短边") }
-                TextButton(reset) { Text("重扫") }
+                TextButton({ scan.corners(emptyList()) },contentPadding = pad) { Text("重选") }
+                TextButton({ scan.corners(points.dropLast(1)) }, enabled = points.isNotEmpty(),
+                    contentPadding = pad) { Text("撤回") }
+                TextButton({ scan.corners(points.drop(1) + points.first()) }, enabled = points.size == 4,
+                    contentPadding = pad) { Text("换短边") }
+                TextButton(reset, contentPadding = pad) { Text("重扫") }
             }
             Button(
                 { scan.locate(profile, manualNearTable = scan.ambiguous) }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 enabled = points.size == 4 && scan.status == null,
+                contentPadding = PaddingValues(horizontal = 6.dp),
             ) { Text(if (scan.ambiguous) "已框选最近桌，检查球位" else "检查球位") }
         }
     }
@@ -432,7 +473,7 @@ internal fun CalibrationScreen(
         }
         BoxWithConstraints(Modifier.weight(1f)) {
             if (maxWidth > maxHeight && maxWidth >= 440.dp) {
-                val panel = minOf(290.dp, maxWidth * .49f)
+                val panel = minOf(330.dp, maxWidth * .49f)
                 Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                     CornerCanvas(image, points, scan::corners, Modifier.weight(1f).fillMaxHeight())
                     controls(Modifier.width(panel))

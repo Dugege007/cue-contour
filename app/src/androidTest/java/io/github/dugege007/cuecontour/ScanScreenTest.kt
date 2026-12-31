@@ -16,6 +16,9 @@ import io.github.dugege007.cuecontour.core.*
 import io.github.dugege007.cuecontour.history.TableArchive
 import io.github.dugege007.cuecontour.history.newId
 import io.github.dugege007.cuecontour.ui.LocalTables
+import io.github.dugege007.cuecontour.ui.RecordControls
+import io.github.dugege007.cuecontour.ui.ScanExit
+import io.github.dugege007.cuecontour.ui.ScanExitDialog
 import io.github.dugege007.cuecontour.ui.ScanScreen
 import io.github.dugege007.cuecontour.ui.TrainingBoard
 import io.github.dugege007.cuecontour.ui.TrainingSession
@@ -207,6 +210,110 @@ class ScanScreenTest {
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    @Test
+    fun rescanKeepsOnlyTheChosenReferenceAndSwitchOrRebuildLeavesTheArchiveIntact() {
+        val root = File(ApplicationProvider.getApplicationContext<Context>().cacheDir,"rescan-${newId()}")
+        val store = TableArchive(root)
+        try {
+            val original = store.create("二号桌",TableShape.template(profile.table))
+            scan.useReference(original)
+            ui.setContent { CompositionLocalProvider(LocalTables provides store) { ScanScreen(profile,{},scan) } }
+            ui.runOnIdle { scan.load(profile) { testImage() } }
+            ui.waitUntil(12000) { scan.status == null }
+            click("检查球位")
+            ui.waitUntil(12000) { scan.session != null }
+            click("下一颗")
+            click("移除")
+            val edited = requireNotNull(scan.session)
+            val oldRound = scan.round
+            ui.onNodeWithText("重扫").performClick()
+            ui.onNodeWithText("二号桌 · 第 1 版").assertExists()
+            ui.onNodeWithText("取消").performClick()
+            assertSame(edited,scan.session)
+            assertEquals(oldRound,scan.round)
+            ui.onNodeWithText("重扫").performClick()
+            ui.onNodeWithText("重扫本局").performClick()
+            ui.waitForIdle()
+            assertEquals(original.head,scan.reference?.head)
+            assertEquals(oldRound.number+1,scan.round.number)
+            assertNull(scan.session)
+            assertNull(scan.review)
+            assertNull(scan.camera)
+            assertNull(scan.frame)
+            ui.onNodeWithText("手选 · 1260").performClick()
+            click("重新建桌")
+            ui.onNodeWithText("继续").performClick()
+            ui.waitForIdle()
+            assertTrue(scan.rebuilding)
+            assertNull(scan.reference)
+            assertEquals(original.head,store.open(original.head).head)
+            ui.onNodeWithText("新桌 · 1260").assertExists()
+            ui.runOnIdle { scan.useReference(original); scan.load(profile) { testImage() } }
+            ui.waitUntil(12000) { scan.frame != null }
+            click("重扫")
+            click("换一张桌")
+            ui.waitForIdle()
+            assertNull(scan.reference)
+            assertNull(scan.frame)
+            assertNull(scan.custom)
+            assertFalse(scan.rebuilding)
+            ui.onNodeWithText("当前球桌").assertExists()
+            assertEquals(listOf(original.head),store.catalog().entries.map { it.head })
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
+    fun cameraSelectionCannotBeOverwrittenByALatePhotoAndPickerPauseDoesNotLoseNewInput() {
+        ui.runOnIdle {
+            val stale = requireNotNull(scan.requestImport())
+            scan.setProfile(TableProfiles.HUACAI)
+            scan.importPhoto(stale,profile) { fail("不应读取过期图片"); testImage() }
+            assertNull(scan.status)
+            val next = requireNotNull(scan.requestImport())
+            scan.newTable(rebuild=false)
+            scan.importPhoto(next,profile) { fail("不应跨局读取"); testImage() }
+            assertNull(scan.custom)
+            assertNull(scan.status)
+            val current = requireNotNull(scan.requestImport())
+            scan.pause()
+            scan.importPhoto(current,profile) { testImage() }
+            scan.importPhoto(current,profile) { fail("不能重复交回"); testImage() }
+        }
+        ui.waitUntil(12000) { scan.status == null }
+        assertNotNull(scan.frame)
+        assertNull(scan.requestImport())
+    }
+
+    @Test
+    fun activeRecordingAndFinalizingBlockBothRescanChoicesUntilTheClipIsClosed() {
+        val phase = mutableStateOf(RecordingPhase.RECORDING)
+        var chosen: ScanExit? = null
+        var stopped = 0
+        ui.setContent {
+            val saving = phase.value == RecordingPhase.SAVING
+            val busy = phase.value != RecordingPhase.IDLE
+            val record = RecordControls(busy,false,saving,!saving,if (busy) "当前片段" else "无声录像",
+                if (busy) null else "本局录像已保存") {
+                stopped++
+                phase.value = RecordingPhase.SAVING
+            }
+            ScanExitDialog(ScanExit.RESCAN,record,"一号桌",true,{}, { chosen = it })
+        }
+        ui.onNodeWithText("重扫本局").assertIsNotEnabled()
+        ui.onNodeWithText("换一张桌").assertIsNotEnabled()
+        ui.onNodeWithText("停止").performClick()
+        ui.onNodeWithText("保存中").assertIsNotEnabled()
+        ui.onNodeWithText("重扫本局").assertIsNotEnabled()
+        ui.onNodeWithText("换一张桌").assertIsNotEnabled()
+        assertEquals(1,stopped)
+        assertNull(chosen)
+        ui.runOnIdle { phase.value = RecordingPhase.IDLE }
+        ui.onNodeWithText("本局录像已保存").assertExists()
+        ui.onNodeWithText("无声录像").assertDoesNotExist()
+        ui.onNodeWithText("重扫本局").performClick()
+        assertEquals(ScanExit.RESCAN,chosen)
     }
 
     @Test

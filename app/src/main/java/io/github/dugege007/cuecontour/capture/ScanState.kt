@@ -20,6 +20,8 @@ internal class ScanState : ViewModel() {
         private set
     var reference by mutableStateOf<ArchivedTable?>(null)
         private set
+    var rebuilding by mutableStateOf(false)
+        private set
     var tableChoice by mutableStateOf<String?>(null)
         private set
     var frame by mutableStateOf<FrozenFrame?>(null)
@@ -46,7 +48,10 @@ internal class ScanState : ViewModel() {
         cancel()
         round = round.copy(number = round.number + 1)
         frame = null
-        if (!keepSelection) reference = null
+        if (!keepSelection) {
+            reference = null
+            rebuilding = false
+        }
         tableChoice = null
         ambiguous = false
         points = emptyList()
@@ -55,6 +60,13 @@ internal class ScanState : ViewModel() {
         camera = null
         session = null
         problem = null
+    }
+
+    /** 换实桌或重建会清空选择，旧版本和已存球局保留。调用前由界面完成本局录像收尾。 */
+    fun newTable(rebuild: Boolean) {
+        nextRound()
+        custom = null
+        rebuilding = rebuild
     }
 
     fun cancel() {
@@ -80,7 +92,7 @@ internal class ScanState : ViewModel() {
         nearest: NearestTable, target: TableDecision.Selected, measurements: TableShape, strip: RailStrip,
         catalog: TableCatalog, registration: PreviewRegistration, nowNs: () -> Long,
     ): TableRevisit? {
-        if (custom != null || reference != null || frame != null || session != null || status != null ||
+        if (custom != null || reference != null || rebuilding || frame != null || session != null || status != null ||
             !catalog.current() || catalog.unreadable > 0 || !measurements.identifiable() ||
             !nearest.accepts(target,nowNs())) return null
         val token = serial
@@ -105,12 +117,27 @@ internal class ScanState : ViewModel() {
     fun useReference(entry: ArchivedTable) {
         requireNotNull(entry.current.forCalibration())
         setProfile(null)
+        rebuilding = false
         reference = entry
     }
 
     fun tableDecision(message: String) { tableChoice = message }
 
     fun table(profile: TableProfiles) = reference?.current?.forCalibration() ?: profile.table
+
+    private fun importKey() = "${round.session}/${round.number}/$serial"
+
+    fun requestImport(): String? {
+        if (status != null || frame != null || session != null) return null
+        cancel()
+        return importKey()
+    }
+
+    fun importPhoto(ticket: String, profile: TableProfiles, read: () -> FrozenFrame) {
+        if (ticket != importKey() || frame != null || session != null) return
+        nextRound(keepSelection = true)
+        load(profile,read)
+    }
 
     fun askForFrame(): Long {
         cancel()

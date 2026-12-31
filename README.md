@@ -2,7 +2,7 @@
 
 **CueContour** 是面向中式八球初、中级玩家的手机训练辅助项目。规划从手持扫桌或随机练习出发，沿出杆方向用[正交投影](docs/PRODUCT_REQUIREMENTS.md)解释击球厚度，支持[实景 AR 和双人点球切组](docs/AR_DESIGN.md)。仅用于允许辅助的训练场景。
 
-**Android 训练预览**　[试用说明](docs/TRAINING_PREVIEW.md) · [预览验收](docs/tasks/CC-013.md) · [后续建议](docs/NEXT_STEPS.md)
+**Android 训练预览**　[试用说明](docs/TRAINING_PREVIEW.md) · [当前版本复验](docs/tasks/CC-030.md) · [更新日志](CHANGELOG.md) · [后续建议](docs/NEXT_STEPS.md)
 
 **扫描开发**　[单图框选最近桌](docs/tasks/CC-015.md) · [多图对照](docs/tasks/CC-008.md) · [我的球桌](docs/tasks/CC-017.md) · [实桌高模与扫描反馈设计](docs/TABLE_RECONSTRUCTION.md) · [任务索引](docs/tasks/CC-014.md)
 
@@ -22,7 +22,7 @@
 
 在练习或已确认的定格球局中点「保存」，从「历史记录」继续使用。更改后可「另存」。仅保存球位和训练数据，不随球局保存原照片。数据仅在本机，卸载应用会丢失。见[历史约定](docs/tasks/CC-011.md)。
 
-在取景页点「录像」可独立保存无声原画。定格后也可继续录，底部小窗显示实际画面。重扫或切到后台会停录。历史可筛选录像、拖动回放、全屏与单段删除，详情见[录像与回放](docs/tasks/CC-012.md)。
+在取景页点「录像」可独立保存无声原画。定格后也可继续录，底部小窗显示实际画面。重扫前要先停录，等片段保存完成再换局。切到后台会自动停录。历史可筛选录像、拖动回放、全屏与单段删除，详情见[录像与回放](docs/tasks/CC-012.md)。
 
 ## 快速开始
 

@@ -12,13 +12,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.dugege007.cuecontour.capture.PhotoReview
+import io.github.dugege007.cuecontour.capture.Origin
 
 @Composable
 internal fun PhotoReviewPanel(
     review: PhotoReview, preview: Boolean, toggle: () -> Unit, request: (manual: Boolean) -> Unit,
+    recording: RecordControls? = null,
 ) {
     var explain by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
+    val shooting = review.origin == Origin.STILL
     val report = review.report
     if (preview) {
         Text("多图对照 · 只读", style = MaterialTheme.typography.titleMedium, color = colors.primary,
@@ -39,7 +42,11 @@ internal fun PhotoReviewPanel(
             }
         }
         if (review.canAdd) {
-            TextButton({ explain = true }) { Text(if (review.available) "再补一张" else "补一张照片") }
+            TextButton({ explain = true }) { Text(when {
+                shooting -> if (review.available) "再补拍" else "换角度补拍"
+                review.available -> "再补一张"
+                else -> "补一张照片"
+            }) }
         }
         if (!review.available) Text("同一局，换个角度核对", Modifier.weight(1f),
             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
@@ -48,12 +55,20 @@ internal fun PhotoReviewPanel(
         var manual by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { explain = false },
-            title = { Text("选择同一局的照片") },
+            title = {
+                if (shooting && recording != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RecordingStatus(recording,Modifier.weight(1f))
+                        RecordButton(recording)
+                    }
+                } else Text(if (shooting) "换个角度补拍同一局" else "选择同一局的照片")
+            },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text("请确认球没有动过，换个角度拍全同一张桌的四角。最多对照 8 张照片。")
                     Spacer(Modifier.height(10.dp))
-                    Text("只用于本次核对，不保存照片，也不会替换已经调整的球位。")
+                    Text(if (shooting) "补拍只用于核对，保留当前球位和撤销。录像仍由你单独控制。"
+                        else "只用于本次核对，不保存照片，也不会替换已经调整的球位。")
                     Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
                         Text("先核对补图四角",Modifier.weight(1f))
                         Switch(manual,{ manual = it },Modifier.testTag("manualSupplement").semantics {
@@ -62,7 +77,9 @@ internal fun PhotoReviewPanel(
                     }
                 }
             },
-            confirmButton = { TextButton({ explain = false; request(manual) }) { Text("选择对照图") } },
+            confirmButton = { TextButton({ explain = false; request(manual) }) {
+                Text(if (shooting) "开始补拍" else "选择对照图")
+            } },
             dismissButton = { TextButton({ explain = false }) { Text("取消") } },
         )
     }

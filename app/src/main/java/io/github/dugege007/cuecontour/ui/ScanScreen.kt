@@ -46,6 +46,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanState = viewModel()) {
@@ -104,7 +105,9 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
     val pose = scan.camera
     var armed by remember(scan.round) { mutableStateOf(false) }
     val recording = ClipRecorder.owner == scan.round && ClipRecorder.phase != RecordingPhase.IDLE
-    val useCamera = permission && (image == null || armed || recording)
+    val adding = scan.supplementLive
+    val live = image == null || adding
+    val useCamera = permission && (live || armed || recording)
     val feed = remember(useCamera, attempts, owner) { if (useCamera) CameraFeed(context) else null }
     val preview = remember(feed) {
         if (feed != null) PreviewView(context).apply {
@@ -112,7 +115,6 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
             scaleType = PreviewView.ScaleType.FIT_CENTER
         } else null
     }
-    val live = image == null
     val moving = phoneMotion(live && feed != null)
     val record = rememberRecordControls(scan.round, feed, preview, live, permission, armed) { armed = it }
     // 当前 CameraX 只提供定格，没有同步测点。仅已核准、已确认且仍属当前预览的会话能进入。
@@ -146,9 +148,9 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
             action == ScanExit.RESCAN || action == ScanExit.REBUILD || action == ScanExit.SWITCH) pending = action
         else exitStage(action)
     }
-    BackHandler(enabled = !live || scan.status != null || busyRecording) {
+    BackHandler(enabled = !live || adding || scan.status != null || busyRecording) {
         when {
-            scan.status != null -> scan.cancel()
+            scan.status != null || adding -> scan.cancel()
             supplement != null -> scan.discardSupplement()
             session != null -> leave(ScanExit.CALIBRATE)
             live -> leave(ScanExit.HOME)
@@ -163,7 +165,7 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
         if (feed != null && preview != null) {
             val area = if (live) Modifier.fillMaxSize()
             else Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 4.dp).size(78.dp, 54.dp)
-            AndroidView(factory = { preview }, modifier = area.testTag("preview"))
+            CameraPreviewSurface(preview, area)
             DisposableEffect(feed, owner) {
                 val manager = context.getSystemService(DisplayManager::class.java)
                 fun rotate() { preview.display?.let { feed.rotate(it.rotation) } }
@@ -172,7 +174,7 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                     rotate()
                     if (!bound) {
                         bound = true
-                        feed.bind(owner, preview) { ticket, frozen -> scan.accept(ticket, frozen, latest) }
+                        feed.bind(owner, preview) { ticket, frozen -> scan.accept(ticket, frozen, latest,feed.stream) }
                     }
                 }
                 // 横屏启动或配置重建时 AndroidView 可能还没有 Display。不能假定此时是竖屏。
@@ -200,7 +202,7 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
             AimingHud(liveAim,record,::leave,Modifier.fillMaxSize())
         } else if (live) {
             LiveScan(
-                feed, moving, profile, scan, denied, { leave(ScanExit.HOME) }, record,
+                feed, moving, profile, scan, denied, { if (adding) scan.cancel() else leave(ScanExit.HOME) }, record,
                 table = { chooseTable = true },
                 grant = { grant.launch(Manifest.permission.CAMERA) },
                 settings = {
@@ -236,7 +238,12 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                             round = scan.round.takeIf { session.origin == Origin.STILL },
                             afterConfirm = { RememberTable(scan, record.active) },
                             review = scan.review,
-                            addPhoto = { manual ->
+                            reviewRecording = record.takeIf { busyRecording },
+                            addPhoto = add@{ manual ->
+                                if (session.origin == Origin.STILL) {
+                                    scan.beginSupplementCapture(manual)
+                                    return@add
+                                }
                                 comparisonTicket = scan.requestComparison(manual)
                                 if (comparisonTicket != null) {
                                     try { compare.launch(arrayOf("image/*")) }
@@ -334,17 +341,45 @@ private fun Context.hasCameraAccess() =
     ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
 @Composable
+internal fun CameraPreviewSurface(preview: PreviewView, modifier: Modifier) {
+    // 重连时需要新窗口宿主，切换小窗时沿用同一个相机表面。
+    key(preview) {
+        AndroidView(factory = { preview }, modifier = modifier.testTag("preview"))
+    }
+}
+
+/** CameraX 报告已打开时，分析器仍可能收不到首帧。只为当前等待中的预览计时。 */
+@Composable
+internal fun previewTimedOut(waitingFor: PreviewStream?): Boolean {
+    var expired by remember(waitingFor) { mutableStateOf(false) }
+    LaunchedEffect(waitingFor) {
+        if (waitingFor != null) {
+            delay(12_000)
+            expired = true
+        }
+    }
+    return expired
+}
+
+@Composable
 private fun LiveScan(
     feed: CameraFeed?, moving: Boolean?, profile: TableProfiles, scan: ScanState, denied: Boolean,
     back: () -> Unit, record: RecordControls, table: () -> Unit, grant: () -> Unit, settings: () -> Unit,
     retry: () -> Unit, gallery: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val error = scan.problem ?: feed?.problem
+    val adding = scan.supplementLive
     val ready = feed?.ready == true && feed.problem == null
+    val timedOut = previewTimedOut(feed?.takeIf { !it.ready && it.problem == null }?.stream)
+    val error = when {
+        feed?.problem != null -> feed.problem
+        timedOut && adding -> "相机没有送来画面。请重新连接，或返回原图继续核对。"
+        timedOut -> "相机没有送来画面。请重新连接，或选择照片。"
+        else -> scan.problem
+    }
     val status = when {
         feed == null -> "定格辅助"
-        feed.problem != null -> "相机不可用"
+        feed.problem != null || timedOut -> "相机不可用"
         !ready -> "正在连接"
         moving == true -> "移动较快 · 请稍停"
         moving == null -> "取景中 · 请保持稳定"
@@ -355,6 +390,10 @@ private fun LiveScan(
         val wide = maxWidth > maxHeight
         @Composable
         fun header() {
+            if (adding) {
+                ScreenHeader("补拍同一局",status,back,backLabel="返回原图")
+                return
+            }
             ScreenHeader(stringResource(R.string.scan), status, back) {
                 TextButton(table) {
                     Text(when {
@@ -366,7 +405,7 @@ private fun LiveScan(
                 }
             }
         }
-        if (feed == null || feed.problem != null) {
+        if (feed == null || feed.problem != null || timedOut) {
             Column(
                 Modifier.fillMaxSize().background(Color.Black),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -385,11 +424,18 @@ private fun LiveScan(
                     }
                     if (scan.rebuilding) Text("原档已保留。核对新球局后，可另存球桌。",color = colors.primary)
                     Text(
-                        error ?: if (denied) "未获相机权限。仍可选择一张照片，练习和历史不受影响。"
+                        error ?: if (adding) "需要相机权限才能补拍。返回原图仍可继续核对。"
+                        else if (denied) "未获相机权限。仍可选择一张照片，练习和历史不受影响。"
                         else "让四个库边内角都在画面内。照片只在本机处理，不会自动录制。",
                         color = colors.onSurfaceVariant, fontSize = 14.sp, lineHeight = 21.sp,
                     )
                     if (denied) TextButton(settings) { Text("前往权限设置") }
+                }
+                if (record.active || record.preparing || record.saving) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),verticalAlignment = Alignment.CenterVertically) {
+                        RecordingStatus(record,Modifier.weight(1f))
+                        RecordButton(record)
+                    }
                 }
                 Row(
                     Modifier.widthIn(max = 460.dp).fillMaxWidth()
@@ -398,9 +444,11 @@ private fun LiveScan(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val button = Modifier.weight(1f).heightIn(min = 50.dp)
-                    OutlinedButton(gallery, button, enabled = scan.status == null && !record.active,
-                        contentPadding = PaddingValues(6.dp)) { Text("选择照片") }
-                    Button(if (feed == null) grant else retry, button, contentPadding = PaddingValues(6.dp)) {
+                    OutlinedButton(if (adding) back else gallery, button, enabled = scan.status == null && (adding || !record.active),
+                        contentPadding = PaddingValues(6.dp)) { Text(if (adding) "取消补拍" else "选择照片") }
+                    Button(if (feed == null) grant else retry, button,
+                        enabled = !record.active && !record.preparing && !record.saving,
+                        contentPadding = PaddingValues(6.dp)) {
                         Text(if (feed == null) "开启相机" else "重新连接")
                     }
                 }
@@ -420,6 +468,7 @@ private fun LiveScan(
         ) {
             val label = when {
                 !ready -> "正在等待相机画面"
+                adding -> "保持球位不变，换个角度拍全四角"
                 scan.rebuilding -> "原档已保留，请拍全最近桌的四角"
                 scan.reference != null -> "手选 · ${scan.reference?.current?.name}，请重新核对四角"
                 else -> "只拍最近桌，等球停稳后让四角入镜"
@@ -432,14 +481,17 @@ private fun LiveScan(
                 Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                TextButton(gallery, enabled = scan.status == null && !record.active,
-                    contentPadding = PaddingValues(horizontal = 6.dp)) { Text("选择照片") }
+                TextButton(if (adding) back else gallery, enabled = scan.status == null && (adding || !record.active),
+                    contentPadding = PaddingValues(horizontal = 6.dp)) { Text(if (adding) "取消补拍" else "选择照片") }
                 Button(
-                    onClick = { feed.freeze(scan.askForFrame()) },
+                    onClick = {
+                        if (adding) scan.askForSupplement(feed.stream)?.let(feed::freeze)
+                        else if (scan.frame == null) feed.freeze(scan.askForFrame(feed.stream))
+                    },
                     modifier = Modifier.heightIn(min = 54.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp),
                     enabled = ready && scan.status == null,
-                ) { Text("定格识别", fontWeight = FontWeight.SemiBold) }
+                ) { Text(if (adding) "定格补拍" else "定格识别", fontWeight = FontWeight.SemiBold) }
                 RecordButton(record)
             }
         }

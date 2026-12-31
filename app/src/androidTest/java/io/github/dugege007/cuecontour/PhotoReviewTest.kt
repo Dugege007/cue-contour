@@ -4,13 +4,23 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dugege007.cuecontour.capture.*
 import io.github.dugege007.cuecontour.core.*
+import io.github.dugege007.cuecontour.ui.CameraPreviewSurface
 import io.github.dugege007.cuecontour.ui.ScanScreen
+import io.github.dugege007.cuecontour.ui.previewTimedOut
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -68,10 +78,17 @@ class PhotoReviewTest {
         return FrozenFrame(bitmap, FrameInfo(time, 1600, 1200), Origin.IMPORT)
     }
 
-    private fun start() {
+    private fun FrozenFrame.asStill() = FrozenFrame(bitmap, info, Origin.STILL)
+
+    private fun start(still: Boolean = false) {
         val frame = render(1, .0)
         ui.setContent { ScanScreen(profile, {}, scan) }
-        ui.runOnIdle { scan.load(profile) { frame } }
+        ui.runOnIdle {
+            if (still) {
+                val stream = PreviewStream()
+                scan.accept(scan.askForFrame(stream),frame.asStill(),profile,stream)
+            } else scan.load(profile) { frame }
+        }
         ui.waitUntil(12000) { scan.status == null }
         assertEquals(4, scan.points.size)
         ui.runOnIdle { scan.locate(profile) }
@@ -86,6 +103,153 @@ class PhotoReviewTest {
     }
 
     private fun click(label: String) = ui.onNodeWithText(label).performScrollTo().performClick()
+
+    @Test
+    fun retryAttachesTheReplacementPreviewButMinimizingKeepsTheSameSurface() {
+        val stream = mutableStateOf(PreviewStream())
+        val small = mutableStateOf(false)
+        lateinit var view: PreviewView
+        ui.setContent {
+            val context = LocalContext.current
+            view = remember(stream.value) { PreviewView(context) }
+            CameraPreviewSurface(view, Modifier.size(if (small.value) 64.dp else 160.dp))
+        }
+        val original = ui.runOnIdle {
+            assertTrue(view.isAttachedToWindow)
+            small.value = true
+            view
+        }
+        ui.runOnIdle {
+            assertSame(original, view)
+            assertTrue(view.isAttachedToWindow)
+            stream.value = PreviewStream()
+        }
+        ui.runOnIdle {
+            assertNotSame(original, view)
+            assertTrue("重连后新的相机预览没有挂到窗口", view.isAttachedToWindow)
+            assertFalse(original.isAttachedToWindow)
+        }
+    }
+
+    @Test
+    fun previewWaitIsLimitedToOneStreamAndAFrameOrReconnectClearsIt() {
+        val source = mutableStateOf<PreviewStream?>(PreviewStream())
+        ui.mainClock.autoAdvance = false
+        ui.setContent { Text(if (previewTimedOut(source.value)) "timeout" else "ok") }
+        ui.mainClock.advanceTimeBy(11_800)
+        ui.onNodeWithText("ok").assertExists()
+        source.value = PreviewStream()
+        ui.mainClock.advanceTimeBy(500)
+        ui.onNodeWithText("ok").assertExists()
+        ui.mainClock.advanceTimeBy(12_000)
+        ui.onNodeWithText("timeout").assertExists()
+        source.value = PreviewStream()
+        ui.mainClock.advanceTimeBy(64)
+        ui.onNodeWithText("ok").assertExists()
+        source.value = null
+        ui.mainClock.advanceTimeBy(13_000)
+        ui.onNodeWithText("ok").assertExists()
+    }
+
+    @Test
+    fun cameraAddsOneViewFromTheCurrentStreamAndRetainsTheOriginalAndUndo() {
+        start(still = true)
+        ui.runOnIdle {
+            val session = requireNotNull(scan.session)
+            val first = session.draft.balls.first()
+            scan.session = session.withEdit(session.draft.edit(first.id,first.center + Vec(32.0,.0)))
+            assertNull(scan.requestComparison())
+        }
+        val original = scan.frame
+        val session = scan.session
+        val camera = scan.camera
+        val corners = scan.points
+        val round = scan.round
+        val phase = ClipRecorder.phase
+        ui.onNodeWithText("补一张照片").assertDoesNotExist()
+        click("换角度补拍")
+        ui.onNodeWithText("开始补拍").performClick()
+        ui.onNodeWithText("补拍同一局").assertExists()
+        ui.onNodeWithText("选择照片").assertDoesNotExist()
+        ui.onNodeWithText("取消补拍").performClick()
+        assertSame(session,scan.session)
+        assertFalse(scan.supplementLive)
+        click("换角度补拍")
+        ui.onNodeWithText("开始补拍").performClick()
+        val shot = render(2,34.0).asStill()
+        ui.runOnIdle {
+            val stream = PreviewStream()
+            val ticket = requireNotNull(scan.askForSupplement(stream))
+            assertNull(scan.askForSupplement(stream))
+            scan.accept(ticket,shot,profile,PreviewStream())
+            assertEquals("正在补拍",scan.status)
+            scan.accept(ticket,shot,profile,stream)
+            scan.accept(ticket,null,profile,stream)
+        }
+        ui.waitUntil(15000) { scan.status == null }
+        assertNull(scan.problem)
+        assertEquals(Origin.STILL,scan.review?.origin)
+        assertEquals(2,scan.review?.count)
+        assertSame(original,scan.frame)
+        assertSame(camera,scan.camera)
+        assertEquals(corners,scan.points)
+        assertSame(round,scan.round)
+        assertEquals(phase,ClipRecorder.phase)
+        click("查看多图对照")
+        ui.onNodeWithText("确认球位").assertDoesNotExist()
+        click("返回当前球位")
+        assertSame(session,scan.session)
+        click("撤销")
+        assertNotEquals(session?.draft?.balls,scan.session?.draft?.balls)
+    }
+
+    @Test
+    fun interruptedCameraReviewIgnoresLateMixedAndStaleFramesAndCanRetryManually() {
+        start(still = true)
+        val session = scan.session
+        val original = scan.review
+        val shot = render(2,34.0)
+        val stream = PreviewStream()
+        fun request(manual: Boolean = false): Long {
+            assertTrue(scan.beginSupplementCapture(manual))
+            assertFalse(scan.beginSupplementCapture(manual))
+            return requireNotNull(scan.askForSupplement(stream))
+        }
+        ui.runOnIdle {
+            val old = request()
+            scan.pause()
+            assertFalse(scan.supplementLive)
+            val next = request()
+            scan.accept(old,shot.asStill(),profile,stream)
+            assertEquals("正在补拍",scan.status)
+            scan.accept(next,shot,profile,stream)
+            assertTrue(scan.problem.orEmpty().contains("重新拍摄"))
+            assertFalse(scan.supplementLive)
+            scan.accept(request(),null,profile,stream)
+            assertNull(scan.status)
+            scan.accept(request(),render(1,34.0).asStill(),profile,stream)
+        }
+        ui.waitUntil(15000) { scan.status == null }
+        assertTrue(scan.problem.orEmpty().contains("过期"))
+        assertSame(original,scan.review)
+        assertSame(session,scan.session)
+        ui.runOnIdle { scan.accept(request(manual = true),shot.asStill(),profile,stream) }
+        ui.waitUntil(15000) { scan.status == null }
+        ui.onNodeWithText("补图标定").assertExists()
+        click("加入对照")
+        ui.waitUntil(15000) { scan.status == null }
+        assertEquals(1,scan.review?.manualSupplements)
+        assertSame(session,scan.session)
+        ui.runOnIdle {
+            val late = request()
+            scan.nextRound()
+            scan.accept(late,shot.asStill(),profile,stream)
+            assertNull(scan.frame)
+            assertNull(scan.review)
+            assertNull(scan.session)
+            assertNull(scan.status)
+        }
+    }
 
     @Test
     fun failedOutlineCanUseFourTapsWithoutReplacingTheInitialEditOrItsUndo() {
@@ -244,6 +408,7 @@ class PhotoReviewTest {
     @Test
     fun duplicatesMultipleTablesAndObsoleteFilePickerResultsDoNotChangeCandidates() {
         start()
+        ui.runOnIdle { assertFalse(scan.beginSupplementCapture(false)) }
         val before = scan.review
         offer(render(2, .0))
         assertSame(before, scan.review)

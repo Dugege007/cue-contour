@@ -4,9 +4,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -15,6 +19,7 @@ import io.github.dugege007.cuecontour.capture.*
 import io.github.dugege007.cuecontour.core.*
 import io.github.dugege007.cuecontour.history.TableArchive
 import io.github.dugege007.cuecontour.history.newId
+import io.github.dugege007.cuecontour.ui.BallTally
 import io.github.dugege007.cuecontour.ui.LocalTables
 import io.github.dugege007.cuecontour.ui.RecordControls
 import io.github.dugege007.cuecontour.ui.ScanExit
@@ -53,6 +58,21 @@ class ScanScreenTest {
     private fun click(text: String) = ui.onNodeWithText(text).performScrollTo().performClick()
 
     @Test
+    fun narrowReviewWrapsOnlyBetweenCompleteCategoryCounts() {
+        val layout = Practice.generate(123, solids = 1, stripes = 1).getOrThrow()
+        ui.setContent { Box(Modifier.width(124.dp)) { BallTally(layout.balls) } }
+        val labels = listOf("全色 1","花色 1","母球 1","黑八 1","待定 0")
+        val area = ui.onNodeWithTag("ballTally").fetchSemanticsNode().boundsInRoot
+        val items = labels.map { ui.onNodeWithText(it,useUnmergedTree = true).fetchSemanticsNode().boundsInRoot }
+        assertTrue(items.last().top >= items.first().bottom)
+        for (item in items) {
+            assertTrue(item.height > 0 && item.width > 0)
+            assertEquals(items.first().height,item.height,1f)
+            assertTrue(item.left >= area.left && item.right <= area.right && item.bottom <= area.bottom)
+        }
+    }
+
+    @Test
     fun sameTotalDoesNotHideIncorrectGroupsAndProblemSelectionCycles() {
         val layout = Practice.generate(123, solids = 1, stripes = 1).getOrThrow()
         val draft = LayoutDraft(layout.table, layout.balls)
@@ -65,7 +85,7 @@ class ScanScreenTest {
         }
         fun tally(solid: Int, stripe: Int, unknown: Int) {
             ui.onNodeWithTag("ballTally").assertTextEquals(
-                "全色 $solid  花色 $stripe  母球 1  黑八 1  待定 $unknown",
+                "全色 $solid","花色 $stripe","母球 1","黑八 1","待定 $unknown",
             )
             ui.onNodeWithText("初检 4 颗 · 当前 4 颗").assertExists()
         }

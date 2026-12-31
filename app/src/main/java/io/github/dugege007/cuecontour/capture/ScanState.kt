@@ -44,8 +44,11 @@ internal class ScanState : ViewModel() {
     )
     var supplement by mutableStateOf<Supplement?>(null)
         private set
-    private class Picker(val original: TrainingSession, val review: PhotoReview, val manual: Boolean)
-    private var picker: Picker? = null
+    private class Addition(val original: TrainingSession, val review: PhotoReview, val manual: Boolean)
+    private var addition by mutableStateOf<Addition?>(null)
+    val supplementLive get() = addition?.original?.origin == Origin.STILL
+    private class Exposure(val stream: PreviewStream?)
+    private var exposure: Exposure? = null
     var camera by mutableStateOf<CameraCalibration?>(null)
         private set
     var session by mutableStateOf<TrainingSession?>(null)
@@ -119,7 +122,8 @@ internal class ScanState : ViewModel() {
         job?.cancel()
         job = null
         status = null
-        picker = null
+        addition = null
+        exposure = null
         supplement = null
     }
 
@@ -127,7 +131,7 @@ internal class ScanState : ViewModel() {
     fun pause() {
         endAiming()
         tracking++
-        if (job?.isActive == true) cancel()
+        if (supplementLive || job?.isActive == true) cancel()
     }
 
     override fun onCleared() {
@@ -193,11 +197,24 @@ internal class ScanState : ViewModel() {
         load(profile,read)
     }
 
-    fun askForFrame(): Long {
+    fun askForFrame(source: PreviewStream? = null): Long {
+        check(frame == null && session == null && aiming == null)
         cancel()
+        return freeze(source)
+    }
+
+    /** 补拍沿用原局与录像。拍摄请求独占当前预览，回调不能退回首图通路。 */
+    fun askForSupplement(source: PreviewStream): Long? {
+        val current = addition ?: return null
+        if (!supplementLive || status != null || current.original !== session || current.review !== review) return null
+        return freeze(source)
+    }
+
+    private fun freeze(source: PreviewStream?): Long {
         val ticket = serial
+        exposure = Exposure(source)
         problem = null
-        status = "正在定格"
+        status = if (supplementLive) "正在补拍" else "正在定格"
         job = viewModelScope.launch {
             delay(5000)
             if (serial == ticket) {
@@ -212,10 +229,17 @@ internal class ScanState : ViewModel() {
         problem = message
     }
 
-    fun accept(ticket: Long, image: FrozenFrame?, profile: TableProfiles) {
-        if (ticket != serial) return
-        if (image == null) cancelFrame("未能读取图像，请重新拍摄")
-        else load(profile) { image }
+    fun accept(ticket: Long, image: FrozenFrame?, profile: TableProfiles, source: PreviewStream? = null) {
+        val pending = exposure ?: return
+        if (ticket != serial || pending.stream !== source) return
+        exposure = null
+        val current = addition
+        when {
+            image == null || image.origin != Origin.STILL -> cancelFrame("未能读取图像，请重新拍摄")
+            current == null -> load(profile) { image }
+            !supplementLive || session !== current.original || review !== current.review -> cancel()
+            else -> comparePhoto(current.original,current.review,current.manual,null) { image }
+        }
     }
 
     fun load(profile: TableProfiles, read: () -> FrozenFrame) {
@@ -246,25 +270,31 @@ internal class ScanState : ViewModel() {
         }
     }
 
-    fun requestComparison(manual: Boolean = false): Long? {
+    fun requestComparison(manual: Boolean = false) = requestAddition(Origin.IMPORT,manual)
+
+    fun beginSupplementCapture(manual: Boolean) = requestAddition(Origin.STILL,manual) != null
+
+    private fun requestAddition(origin: Origin, manual: Boolean): Long? {
         val active = session ?: return null
         val prior = review ?: return null
-        if (active.confirmed || !prior.canAdd || status != null || supplement != null) return null
+        if (active.confirmed || active.origin != origin || prior.origin != origin || frame?.origin != origin ||
+            !prior.canAdd || status != null || supplement != null || supplementLive) return null
         cancel()
-        picker = Picker(active,prior,manual)
+        problem = null
+        addition = Addition(active,prior,manual)
         return serial
     }
 
     fun compare(ticket: Long, read: () -> FrozenFrame) {
-        val current = picker ?: return
-        if (ticket != serial) return
-        picker = null
+        val current = addition ?: return
+        if (ticket != serial || supplementLive) return
+        addition = null
         if (session !== current.original || review !== current.review) return
         comparePhoto(current.original,current.review,current.manual,null,read)
     }
 
     fun cancelComparison(ticket: Long) {
-        if (ticket == serial) picker = null
+        if (ticket == serial && !supplementLive) addition = null
     }
 
     fun supplementCorners(image: FrozenFrame, next: List<ImagePoint>) {
@@ -314,7 +344,7 @@ internal class ScanState : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                if (request == serial) problem = "无法对照这张照片，请重新选择。"
+                if (request == serial) problem = "无法对照这张照片，请换一张。"
             } finally {
                 if (request == serial) status = null
             }
@@ -350,14 +380,14 @@ internal class ScanState : ViewModel() {
             problem = e.message
             return
         }
-        val compareRound = round.takeIf { shot.origin == Origin.IMPORT && !ambiguous }
+        val compareRound = round.takeIf { !ambiguous }
         status = "正在检查球位"
         job = viewModelScope.launch {
             try {
                 val (found, initial) = withContext(Dispatchers.Default) {
                     val photo = shot.photo()
                     val hits = ClothAssist.locate(photo, calibration)
-                    hits to compareRound?.let { PhotoReview.start(it, calibration, photo, hits) }
+                    hits to compareRound?.let { PhotoReview.start(it, calibration, photo, hits,shot.origin) }
                 }
                 if (serial != ticket) return@launch
                 val balls = found.mapIndexed { i, b -> Ball("found-$i", b.observation.kind, b.center) }

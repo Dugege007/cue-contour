@@ -21,6 +21,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import kotlin.math.roundToInt
 import kotlin.random.Random
 import androidx.compose.foundation.clickable
@@ -131,6 +132,7 @@ internal fun TrainingBoard(
     onDetail: (() -> Unit)? = null,
     afterConfirm: @Composable () -> Unit = {},
     review: PhotoReview? = null,
+    reviewRecording: RecordControls? = null,
     addPhoto: (manual: Boolean) -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
 ) {
@@ -207,15 +209,7 @@ internal fun TrainingBoard(
                             else "初检 ${session.initialCandidates} 颗 · 当前 ${draft.balls.size} 颗",
                             fontSize = 13.sp, lineHeight = 19.sp,
                         )
-                        // 漏检与误报可能互相抵消，总数相同也要逐组复核。
-                        val tally = remember(draft.balls) { draft.balls.groupingBy { it.kind }.eachCount() }
-                        fun count(kind: BallKind) = tally[kind] ?: 0
-                        Text(
-                            "全色 ${count(BallKind.SOLID)}  花色 ${count(BallKind.STRIPE)}  " +
-                                "母球 ${count(BallKind.CUE)}  黑八 ${count(BallKind.EIGHT)}  待定 ${count(BallKind.UNKNOWN)}",
-                            Modifier.testTag("ballTally"), fontSize = 12.sp, lineHeight = 18.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        BallTally(draft.balls)
                     }
                     if (scene != null) {
                         TextButton({ showTable = !showTable }) { Text(if (showTable) "看照片" else "看球位") }
@@ -223,7 +217,7 @@ internal fun TrainingBoard(
                 }
             }
             if (!session.confirmed && review != null) {
-                PhotoReviewPanel(review, comparing, { viewing = !comparing }, addPhoto)
+                PhotoReviewPanel(review, comparing, { viewing = !comparing }, addPhoto, reviewRecording)
             }
             if (editing) {
                 EditControls(
@@ -264,6 +258,25 @@ internal fun TrainingBoard(
                 }
             }
         }
+    }
+}
+
+/** 总数可能掩盖分类误差。窄面板按组换行，数量紧跟所属类别。 */
+@Composable
+internal fun BallTally(balls: List<Ball>) {
+    val labels = remember(balls) {
+        val counts = balls.groupingBy { it.kind }.eachCount()
+        listOf(BallKind.SOLID, BallKind.STRIPE, BallKind.CUE, BallKind.EIGHT, BallKind.UNKNOWN).map {
+            val label = if (it == BallKind.UNKNOWN) "待定" else it.label
+            "$label ${counts[it] ?: 0}"
+        }
+    }
+    FlowRow(
+        Modifier.testTag("ballTally").semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (label in labels) Text(label, fontSize = 12.sp, lineHeight = 18.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

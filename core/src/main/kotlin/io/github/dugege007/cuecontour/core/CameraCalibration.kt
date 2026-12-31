@@ -129,7 +129,9 @@ class CameraCalibration private constructor(
 
     companion object {
         /** 实时定位已经解出光心与完整内参，直接展开针孔投影，避免二次求焦距丢掉主点偏移。 */
-        internal fun fromPose(table: TableSpec, camera: PoseCamera): CameraCalibration? {
+        internal fun fromPose(
+            table: TableSpec, camera: PoseCamera, metricResidual: Double = .0,
+        ): CameraCalibration? {
             val k = camera.optics
             val origin = camera.cameraPoint(ModelPoint(.0,.0,.0))
             if (origin.z <= 0 || table.pockets.values.any {
@@ -144,7 +146,7 @@ class CameraCalibration private constructor(
                 y.x,y.y,k.fyPx*origin.y*depth+k.cyPx,
                 z.x,z.y,depth,x.z,y.z,z.z,
             )
-            return CameraCalibration(table,k.info,sqrt(k.fxPx*k.fyPx),Optics.PROVIDED,.0,h)
+            return CameraCalibration(table,k.info,sqrt(k.fxPx*k.fyPx),Optics.PROVIDED,metricResidual,h)
         }
 
         fun fit(

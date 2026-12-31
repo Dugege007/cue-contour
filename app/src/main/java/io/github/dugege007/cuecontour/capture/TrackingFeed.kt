@@ -14,7 +14,9 @@ import androidx.compose.runtime.*
 import io.github.dugege007.cuecontour.core.*
 import kotlinx.coroutines.*
 
-internal class TrackedShot(val corners: List<ImagePoint>, val balls: LiveBallFrame?)
+internal class TrackedShot(
+    val corners: List<ImagePoint>, val alignment: TableAlignment, val balls: LiveBallFrame?,
+)
 
 /** 只有确认同源、同帧、同裁剪的结果才能随本次快门进入球位核对。 */
 internal class TrackingPreview(
@@ -33,7 +35,7 @@ internal class TrackingPreview(
         val corners = lock.bedCorners.map {
             ImagePoint(it.xPx*frame.info.widthPx/info.widthPx,it.yPx*frame.info.heightPx/info.heightPx)
         }
-        return TrackedShot(corners,balls?.takeIf { it.info == info })
+        return TrackedShot(corners,lock,balls?.takeIf { it.info == info })
     }
 
     companion object { const val LIFETIME_NS = 250_000_000L }

@@ -4,8 +4,11 @@ import kotlin.math.*
 
 /** 颜色只用来找直线。台布面积、像素高低和画面中心均不能作为远近排序。 */
 internal class LiveRails(
-    val edges: List<Edge>, val tone: Int, val center: Vec, val coverage: Double,
+    val tone: Int, val center: Vec, val coverage: Double, measure: () -> List<Edge>,
 ) {
+    // 小色块只在可能与已解出的台布同色、需要排除邻桌时才测边。
+    val edges by lazy(LazyThreadSafetyMode.NONE,measure)
+
     /** 法向指向台面内部。端点由可见像素给出，不能把裁剪处当作角袋。 */
     class Edge(val normal: Vec, val offset: Double, val hits: List<Vec>) {
         fun distance(p: Vec) = normal.dot(p) - offset
@@ -16,8 +19,11 @@ internal class LiveRails(
         }
     }
 
+    class Hint(val tone: Int, val edges: List<Edge>)
+
     companion object {
-        fun find(photo: TablePhoto): List<LiveRails> {
+        @JvmOverloads
+        fun find(photo: TablePhoto, hint: Hint? = null): List<LiveRails> {
             val step = max(1, (max(photo.info.widthPx, photo.info.heightPx)+119) / 240)
             val w = photo.info.widthPx / step
             val h = photo.info.heightPx / step
@@ -83,8 +89,12 @@ internal class LiveRails(
                     }
                 }
                 val support = end.toDouble() / grid.size
-                val edges = lines(outline,center,step,photo,tone).sortedBy { atan2(it.normal.y,it.normal.x) }
-                if (edges.size >= 2) patches += LiveRails(edges,tone,center,support)
+                patches += LiveRails(tone,center,support) {
+                    val fast = if (hint != null && abs(hint.tone-tone) <= 5 && support >= .045) {
+                        follow(hint,outline,center,step,photo,tone)
+                    } else null
+                    fast ?: lines(outline,center,step,photo,tone)
+                }
             }
             return patches
         }
@@ -129,47 +139,88 @@ internal class LiveRails(
                 if (best < 4) return edges
                 val group = points.filter { abs(initial.distance(it)) < step * 1.6 }
                 points = points.filter { abs(initial.distance(it)) >= step * 2.1 }
-                val rough = fitLine(group,center,span) ?: return@repeat
-                val fine = mutableListOf<Vec>()
-                // 在原图重新量接缝。不能把低分辨率网格台阶带入位姿。
-                for (j in group.indices step max(1,group.size/100)) {
-                    val p = group[j]
-                    val n = rough.normal
-                    var blank = 0
-                    var run = 0
-                    var closest = Double.POSITIVE_INFINITY
-                    val radius = step * 3 + 3
-                    for (k in -radius..radius) {
-                        val x = floor(p.x + k*n.x).toInt()
-                        val y = floor(p.y + k*n.y).toInt()
-                        if (!photo.visible(x,y)) {
-                            blank = 0
-                            run = 0
-                        } else if (abs(ClothAssist.clothTone(photo.pixel(x,y)) - tone) <= 5) {
-                            run++
-                            if (run == 2 && blank >= 2 && abs(k-1.5) < abs(closest)) closest = k-1.5
-                        } else {
-                            if (run > 0) blank = 0
-                            run = 0
-                            blank++
-                        }
-                    }
-                    if (closest.isFinite()) {
-                        // 跨界两次实际采样的像素中心取中点，避免整行采样固定偏半个像素。
-                        fun midpoint(value: Double, component: Double) =
-                            (floor(value+(closest-.5)*component)+floor(value+(closest+.5)*component)+1)*.5
-                        fine += Vec(midpoint(p.x,n.x),midpoint(p.y,n.y))
-                    }
-                }
-                var support: List<Vec> = fine
-                for (error in listOf(2.6,1.65)) {
-                    val candidate = fitLine(support,center,span) ?: return@repeat
-                    support = fine.filter { abs(candidate.distance(it)) < error }
-                }
-                val edge = fitLine(support,center,span) ?: return@repeat
-                if (support.size >= max(10, fine.size / 2)) edges += edge
+                refine(group,center,span,step,photo,tone)?.let(edges::add)
             }
             return edges
+        }
+
+        /** 只用预测值限定搜索带。沿法向累计本帧轮廓票数，找到后从原像素重新确定方向和位置。 */
+        private fun follow(
+            hint: Hint, outline: List<Vec>, center: Vec, step: Int, photo: TablePhoto, tone: Int,
+        ): List<Edge>? {
+            val span = max(photo.info.widthPx,photo.info.heightPx)*.068
+            val window = 16
+            val histogram = IntArray(2*window+1)
+            val measured = mutableListOf<Edge>()
+            for (line in hint.edges) {
+                histogram.fill(0)
+                for (p in outline) {
+                    val bin = (line.distance(p)/step).roundToInt()+window
+                    if (bin in histogram.indices) histogram[bin]++
+                }
+                var peak = window
+                var best = 0
+                for (j in 1 until histogram.lastIndex) {
+                    val count = histogram[j-1]+2*histogram[j]+histogram[j+1]
+                    if (count > best) {
+                        peak = j
+                        best = count
+                    }
+                }
+                if (best < 16) continue
+                val shift = (peak-window)*step
+                val points = outline.filter { abs(line.distance(it)-shift) < step*2.1 }
+                val seed = fitLine(points,center,span) ?: continue
+                if (seed.normal.dot(line.normal) < .98) continue
+                val group = outline.filter { abs(seed.distance(it)) < step*1.6 }
+                val edge = refine(group,center,span,step,photo,tone) ?: continue
+                if (edge.normal.dot(line.normal) > .98) measured += edge
+            }
+            return measured.takeIf { it.size == 4 }
+        }
+
+        private fun refine(
+            group: List<Vec>, center: Vec, span: Double, step: Int, photo: TablePhoto, tone: Int,
+        ): Edge? {
+            val rough = fitLine(group,center,span) ?: return null
+            val fine = mutableListOf<Vec>()
+            // 在原图重新量接缝。不能把低分辨率网格台阶带入位姿。
+            for (j in group.indices step max(1,group.size/100)) {
+                val p = group[j]
+                val n = rough.normal
+                var blank = 0
+                var run = 0
+                var closest = Double.POSITIVE_INFINITY
+                val radius = step * 3 + 3
+                for (k in -radius..radius) {
+                    val x = floor(p.x + k*n.x).toInt()
+                    val y = floor(p.y + k*n.y).toInt()
+                    if (!photo.visible(x,y)) {
+                        blank = 0
+                        run = 0
+                    } else if (abs(ClothAssist.clothTone(photo.pixel(x,y)) - tone) <= 5) {
+                        run++
+                        if (run == 2 && blank >= 2 && abs(k-1.5) < abs(closest)) closest = k-1.5
+                    } else {
+                        if (run > 0) blank = 0
+                        run = 0
+                        blank++
+                    }
+                }
+                if (closest.isFinite()) {
+                    // 跨界两次实际采样的像素中心取中点，避免整行采样固定偏半个像素。
+                    fun midpoint(value: Double, component: Double) =
+                        (floor(value+(closest-.5)*component)+floor(value+(closest+.5)*component)+1)*.5
+                    fine += Vec(midpoint(p.x,n.x),midpoint(p.y,n.y))
+                }
+            }
+            var support: List<Vec> = fine
+            for (error in listOf(2.6,1.65)) {
+                val candidate = fitLine(support,center,span) ?: return null
+                support = fine.filter { abs(candidate.distance(it)) < error }
+            }
+            val edge = fitLine(support,center,span) ?: return null
+            return edge.takeIf { support.size >= max(10, fine.size / 2) }
         }
 
         private fun fitLine(points: List<Vec>, center: Vec, span: Double): Edge? {

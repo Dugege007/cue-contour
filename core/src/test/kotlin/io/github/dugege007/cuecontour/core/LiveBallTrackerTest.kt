@@ -146,6 +146,68 @@ class LiveBallTrackerTest {
     }
 
     @Test
+    fun aLongDarkRailShadowCannotReplaceTheBallAtTheRail() {
+        val point = TablePoint(610.0,82.0)
+        val (original,alignment) = scene(1,positions=listOf(point))
+        val camera = assertNotNull(CameraCalibration.fromPose(table,alignment.camera))
+        val at = camera.ballPixel(point)
+        val radius = camera.radiusPx(point)
+        val info = original.info
+        fun photo(ball: Boolean) = TablePhoto(info,IntArray(info.widthPx*info.heightPx) {
+            val x = it%info.widthPx
+            val y = it/info.widthPx
+            val rgb = original.pixel(x,y)
+            when {
+                ball && rgb != felt -> rgb
+                abs(y+.5-at.yPx) < .78*radius -> 0xff123517.toInt()
+                else -> felt
+            }
+        })
+        val shadow = photo(false)
+        assertFalse(LiveBallDetector.distinctFromRail(shadow,camera,point,at,radius))
+        val cloth = assertNotNull(ClothAssist.localFelt(shadow,camera,alignment.tone))
+        assertNotEquals(BallPatch.State.PRESENT,BallPatch(shadow,camera,cloth).check(point).state)
+        assertTrue(LiveBallDetector.distinctFromRail(photo(true),camera,point,at,radius))
+    }
+
+    @Test
+    fun differentViewsReduceKnownPositionErrorWithoutCountingDuplicatesOrRevisits() {
+        val fusion = BallFusion(ScanKey("test",0,0),table)
+        val r = table.ballDiameterMm/2
+        val independent = mutableListOf<Double>()
+        val combined = mutableListOf<Double>()
+        for (i in 0..6) {
+            val pose = scene(i+1,320.0*(i-3)).second.camera
+            val single = layout.mapIndexed { j,at ->
+                val p = assertNotNull(pose.project(at.atHeight(r)))
+                val pixel = ImagePoint(p.xPx+.66*cos(i*2.0+j),p.yPx+.46*sin(i*2.43+j))
+                val measured = assertNotNull(pose.ray(pixel).plane(r))
+                LocatedBall(measured,BallObservation(pixel,BallKind.UNKNOWN,.94))
+            }
+            val unordered = if (i%2 == 0) single.reversed() else single
+            assertEquals(ViewDecision.ACCEPTED,fusion.offerPreview(pose,unordered+unordered.first(),.9))
+            val evidence = fusion.previewEvidence()
+            assertEquals(layout.size,evidence.size)
+            for ((j,truth) in layout.withIndex()) {
+                val current = evidence.single { it.ball.center.distanceTo(truth) < r }
+                assertEquals(i+1,current.views)
+                if (i > 0) {
+                    independent += single[j].center.distanceTo(truth)
+                    combined += current.ball.center.distanceTo(truth)
+                }
+            }
+            val turned = pose.predict(pose.optics.copy(
+                info=pose.info.copy(timestampNs=pose.info.timestampNs+10_000_000L),
+            ),Vec3(.0,.035,.0))
+            assertFalse(fusion.hasBaseline(turned))
+            assertEquals(ViewDecision.REPEATED,fusion.offerPreview(turned,single,.95))
+            assertEquals(evidence,fusion.previewEvidence())
+        }
+        assertTrue(combined.median() < independent.median()*.75)
+        assertTrue(combined.sorted()[22] < independent.sorted()[22])
+    }
+
+    @Test
     fun projectionAndBallHeightStayConsistentWithAnOffCentreLens() {
         val pose = scene(1,335.0).second.camera
         val cal = assertNotNull(CameraCalibration.fromPose(table,pose))

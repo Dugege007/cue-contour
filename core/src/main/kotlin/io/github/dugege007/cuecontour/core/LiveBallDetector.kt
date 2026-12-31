@@ -32,6 +32,7 @@ internal object LiveBallDetector {
             val center = camera.ballAt(at) ?: continue
             val toSide = min(min(center.xMm,table.widthMm-center.xMm),min(center.yMm,table.heightMm-center.yMm))
             if (toSide < table.ballDiameterMm*.23) continue
+            if (!distinctFromRail(photo,camera,center,at,r)) continue
             val index = at.yPx.toInt()*native.w+at.xPx.toInt()
             val (coverage,kind) = native.appearance(index,r,felt,requiredSurround=.34) ?: continue
             if (toSide < table.ballDiameterMm*2.1) {
@@ -46,6 +47,34 @@ internal object LiveBallDetector {
             candidates += LocatedBall(center,BallObservation(at,kind,score.coerceIn(.0,1.0)))
         }
         return ClothAssist.keepCandidates(candidates,table.ballDiameterMm)
+    }
+
+    /** 远端库底的阴影也可能在上下两边有弧形边缘。沿最近的库边，左右都要看到球的终点。 */
+    internal fun distinctFromRail(
+        photo: TablePhoto, camera: CameraCalibration, center: TablePoint, at: ImagePoint, radius: Double,
+    ): Boolean {
+        val spec = camera.table
+        val dx = min(center.xMm,spec.widthMm-center.xMm)
+        val dy = min(center.yMm,spec.heightMm-center.yMm)
+        if (min(dx,dy) >= spec.ballDiameterMm*2.4) return true
+        val next = camera.ballPixel(center + if (dx < dy) Vec(.0,1.0) else Vec(1.0,.0))
+        val along = Vec(next.xPx-at.xPx,next.yPx-at.yPx)
+        if (along.length < 1e-5) return false
+        val axis = along.unit*radius
+        for (sign in listOf(-1,1)) {
+            var ends = 0
+            for (j in -2..2) {
+                fun sample(k: Double) = photo.pixel(
+                    floor(at.xPx+axis.x*sign*k-axis.y*j*.21).toInt(),
+                    floor(at.yPx+axis.y*sign*k+axis.x*j*.21).toInt(),
+                )
+                val inside = sample(.60)
+                val outside = sample(1.49)
+                if (inside != 0 && outside != 0 && channelDifference(inside,outside) >= 64) ends++
+            }
+            if (ends < 2) return false
+        }
+        return true
     }
 
     private fun bounded(photo: TablePhoto, felt: Cloth, p: ImagePoint, r: Double, pocket: Boolean): Boolean {

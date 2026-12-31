@@ -23,12 +23,28 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
 
     class Result(val observation: TableObservation?, val multiple: Boolean = false)
 
+    fun hint(camera: PoseCamera, tone: Int): LiveRails.Hint? {
+        val points = rim.map {
+            val p = camera.project(it.atHeight(z)) ?: return null
+            Vec(p.xPx,p.yPx)
+        }
+        return LiveRails.Hint(tone,points.indices.map { i ->
+            val along = points[(i+1)%4]-points[i]
+            if (along.length < 25) return null
+            val normal = along.unit.right
+            LiveRails.Edge(normal,normal.dot(points[i]),emptyList())
+        })
+    }
+
     @JvmOverloads
-    fun locate(photo: TablePhoto, lens: CameraIntrinsics?, nominal: CameraIntrinsics? = null): Result {
-        if (lens != null && lens.info != photo.info) return Result(null)
-        val patches = LiveRails.find(photo)
+    fun locate(
+        photo: TablePhoto, lens: CameraIntrinsics?, nominal: CameraIntrinsics? = null,
+        recent: CameraIntrinsics? = null, hint: LiveRails.Hint? = null,
+    ): Result {
+        if (lens != null && lens.info != photo.info || recent != null && recent.info != photo.info) return Result(null)
+        val patches = LiveRails.find(photo,hint)
         val candidates = patches.mapNotNull { patch ->
-            if (patch.edges.size < 3 || patch.coverage < .045) return@mapNotNull null
+            if (patch.coverage < .045 || patch.edges.size < 3) return@mapNotNull null
             val edges = patch.edges.sortedByDescending { it.hits.size }.fold(mutableListOf<LiveRails.Edge>()) { kept,e ->
                 if (kept.none { it.normal.dot(e.normal) > .98 }) kept.add(e)
                 kept
@@ -39,7 +55,7 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
                     val initial = if (ordered.contains(null)) {
                         if (k == null) return
                         val pose = partial(k,ordered) ?: return
-                        if (ordered[2] == null) refineDepth(photo,pose,patch.tone) else pose
+                        if (ordered[2] == null) refineDepth(photo,pose,patch.tone,ordered,k === recent) else pose
                     } else full(photo.info,k,ordered.filterNotNull())
                     if (initial == null) return
                     validate(photo,patch,initial,ordered)
@@ -59,13 +75,13 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
                 tryFull(lens)
                 // 标称值不反映所有裁剪和镜头切换。只有完整四边求不出尺度时才尝试，复用同组边线。
                 if (fits.isEmpty() && lens == null && nominal?.info == photo.info) tryFull(nominal)
-            } else if (edges.size == 3 && lens != null) {
+            } else if (edges.size == 3 && (lens ?: recent) != null) {
                 for (i in edges.indices) {
                     val a = edges[i]
                     val b = edges[(i+1)%3]
                     val c = edges[(i+2)%3]
-                    attempt(listOf(b,c,null,a))
-                    attempt(listOf(a,b,c,null))
+                    attempt(listOf(b,c,null,a),lens ?: recent)
+                    attempt(listOf(a,b,c,null),lens ?: recent)
                 }
             }
             // 三边有两个自洽比例时没有定向依据。
@@ -142,11 +158,26 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
      * 低视角时远端一行像素的量化会沿长库放大。两只中袋都能量到开口、修正同向且
      * 幅度相近时，用更近的中袋缓解纵向漂移。不能用单个暗斑改动距离。
      */
-    private fun refineDepth(photo: TablePhoto, camera: PoseCamera, tone: Int): PoseCamera {
+    private fun refineDepth(
+        photo: TablePhoto, camera: PoseCamera, tone: Int, edges: List<LiveRails.Edge?>, checkScale: Boolean,
+    ): PoseCamera {
         val gaps = PocketGaps(photo,camera,tone)
         val left = gaps.centerOffset(-d+12,table.heightMm/2,z) ?: return camera
         val right = gaps.centerOffset(w-d-12,table.heightMm/2,z) ?: return camera
         if (abs(left-right) > 15 || left*right <= 0 || max(abs(left),abs(right)) > 32) return camera
+        // 刚重新取得三边时，利用两条远角到中袋的已知距离核对上次自标的焦距。
+        // 每次重新定位只修一次。实测镜头和连续跟踪中的镜头不参加，防止焦距逐帧漂移。
+        if (checkScale && abs(left-right) <= 6 && max(abs(left),abs(right)) <= 16) {
+            val scale = (h/(h+left+right)).coerceIn(.99,1.01)
+            val k = camera.optics
+            val updated = partial(k.copy(fxPx=k.fxPx*scale,fyPx=k.fyPx*scale),edges)
+            if (updated != null) {
+                val check = PocketGaps(photo,updated,tone)
+                val a = check.centerOffset(-d+12,table.heightMm/2,z)
+                val b = check.centerOffset(w-d-12,table.heightMm/2,z)
+                if (a != null && b != null && abs(a)+abs(b) < abs(left)+abs(right)) return updated
+            }
+        }
         val eye = camera.eye+Vec3(.0,-(left+right)*.25,.0)
         return PoseCamera.known(camera.optics,eye,camera.right,camera.down)
     }

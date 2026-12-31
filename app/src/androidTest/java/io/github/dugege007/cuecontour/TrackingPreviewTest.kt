@@ -43,6 +43,56 @@ class TrackingPreviewTest {
     }
 
     @Test
+    fun conversionClampsEachColourChannelAtTheSameVideoRangeBoundaries() {
+        val values = listOf(0,1,16,87,127,128,190,235,254,255)
+        val side = values.size
+        val y = ByteBuffer.allocate(side*side*4)
+        val u = ByteBuffer.allocate(side*side)
+        val v = ByteBuffer.allocate(side*side)
+        for (j in values.indices) for (i in values.indices) {
+            u.put(values[i].toByte())
+            v.put(values[j].toByte())
+        }
+        u.rewind()
+        v.rewind()
+        for (luma in values) {
+            y.array().fill(luma.toByte())
+            val copy = TrackingPixels.convert(10,FrameCrop(0,0,2*side,2*side,0),
+                TrackingPixels.Plane(y,2*side,1),TrackingPixels.Plane(u,side,1),TrackingPixels.Plane(v,side,1))
+            for (j in values.indices) for (i in values.indices) {
+                val b = values[i]-128
+                val r = values[j]-128
+                fun channel(delta: Int) = ((298*(luma-16)+delta+128) shr 8).coerceIn(0,255)
+                val expected = Color.rgb(channel(409*r),channel(-100*b-208*r),channel(516*b))
+                assertEquals(expected,copy.photo.pixel(2*i+1,2*j))
+            }
+        }
+    }
+
+    @Test
+    fun trackingShutterOwnsTheFullStridedInputAndDecodesOnlyOnce() {
+        val bytes = ByteArray(832*10) { (16+(it%832)%215).toByte() }
+        val uv = ByteArray(832*5) { 128.toByte() }
+        val gray = TrackingPixels.Plane(ByteBuffer.wrap(bytes),832,1)
+        val chroma = TrackingPixels.Plane(ByteBuffer.wrap(uv),832,2)
+        val crop = FrameCrop(3,1,817,7,270)
+        val copy = TrackingPixels.capture(71,crop,gray,chroma,chroma)
+        assertEquals(FrameInfo(71,7,817),copy.info)
+        assertEquals(crop,copy.crop)
+        assertEquals(Origin.STILL,copy.origin)
+        bytes.fill(0)
+        uv.fill(0)
+        val bitmap = copy.bitmap
+        assertSame(bitmap,copy.bitmap)
+        val photo = copy.photo()
+        for (x in listOf(3,5,808,819)) {
+            val pixel = crop.rotate(ImagePoint(x+.5,2.5))
+            val channel = (298*(x%215)+128) shr 8
+            assertEquals(Color.rgb(channel,channel,channel),photo.pixel(pixel.xPx.toInt(),pixel.yPx.toInt()))
+        }
+    }
+
+    @Test
     fun sensorAxesApplyTheAnalysisTransformCropAndRotationOnce() {
         val lens = TrackingLens(90,true,floatArrayOf(1000f,1020f,960f,540f))
         val transform = Matrix().apply { setScale(.5f,.5f) }
@@ -138,6 +188,8 @@ class TrackingPreviewTest {
             assertNull(reading.freeze(FrozenFrame(shot.bitmap,shot.info,Origin.IMPORT,shot.crop)))
             assertNull(reading.freeze(FrozenFrame(shot.bitmap,shot.info,Origin.STILL,FrameCrop(2,0,800,600,0))))
             assertNull(reading.freeze(FrozenFrame(shot.bitmap,shot.info.copy(timestampNs=1),Origin.STILL,shot.crop)))
+            val lazy = FrozenFrame.tracked(1,requireNotNull(shot.crop)) { error("过期快门不得解码") }
+            assertNull(reading.freeze(lazy))
             for (expired in listOf(null,preview(shot,lock,0))) {
                 val ticket = scan.askForFrame(stream,true)
                 scan.accept(ticket,shot,profile,stream,tracked=expired)

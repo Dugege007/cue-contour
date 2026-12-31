@@ -482,7 +482,8 @@ internal class ScanState : ViewModel() {
         tracked: TrackedShot? = null, multiple: Boolean = ambiguous,
     ) {
         val calibration = try {
-            CameraCalibration.fit(spec,shot.info,tracked?.corners ?: points)
+            if (tracked != null) requireNotNull(tracked.alignment.calibrationFor(spec,shot.info))
+            else CameraCalibration.fit(spec,shot.info,points)
         } catch (e: IllegalArgumentException) {
             problem = if (tracked != null) "视角不稳，请拉远拍全台面" else e.message
             return

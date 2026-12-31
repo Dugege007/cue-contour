@@ -2,6 +2,10 @@ package io.github.dugege007.cuecontour.core
 
 import kotlin.math.*
 
+internal fun channelDifference(a: Int, b: Int): Int =
+    abs((a and 255)-(b and 255)) + abs((a shr 8 and 255)-(b shr 8 and 255)) +
+        abs((a shr 16 and 255)-(b shr 16 and 255))
+
 /** 只查球心附近。空台布、遮挡和当前仍有球是三种不同证据。 */
 internal class BallPatch(
     private val photo: TablePhoto, private val camera: CameraCalibration, private val cloth: Cloth,
@@ -53,7 +57,7 @@ internal class BallPatch(
             if (!felt(inner)) ball++
             if (!felt(outer)) continue
             surround++
-            if (contrast(inner,outer) < 62 || contrast(near,far) < 52) continue
+            if (channelDifference(inner,outer) < 62 || channelDifference(near,far) < 52) continue
             sharp++
             if (i >= 10 && covered and (1 shl (i-10)) != 0) opposite++
             covered = covered or (1 shl i)
@@ -62,13 +66,10 @@ internal class BallPatch(
         val center = photo.pixel(p.xPx.toInt(),p.yPx.toInt())
         if (ball <= 1 && sharp <= 1 && surround >= 16 && felt(center)) return Check(State.CLEAR,p,r,.0)
         if (ball < visible*.65 || surround < 7 || sharp < 5) return hidden()
+        if (!LiveBallDetector.distinctFromRail(photo,camera,point,p,r)) return hidden()
         val quality = (.35*ball/visible+.45*sharp/visible+.20*opposite/10).coerceIn(.0,1.0)
         return Check(State.PRESENT,p,r,quality)
     }
-
-    private fun contrast(a: Int, b: Int): Int =
-        abs((a and 255)-(b and 255)) + abs((a shr 8 and 255)-(b shr 8 and 255)) +
-            abs((a shr 16 and 255)-(b shr 16 and 255))
 
     companion object {
         private val directions = List(20) { Vec(cos(it*PI/10),sin(it*PI/10)) }

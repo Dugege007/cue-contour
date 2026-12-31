@@ -19,7 +19,25 @@ class TableAlignment internal constructor(
     internal val segment: Any,
     internal val tone: Int,
     internal val table: TableSpec,
-)
+) {
+    /** 调用方已核对同一裁剪和旋转。完整快门先复核四角，再保留原相机的主点与双轴焦距。 */
+    fun calibrationFor(spec: TableSpec, output: FrameInfo): CameraCalibration? {
+        val input = camera.info
+        if (!table.sameGeometry(spec) || input.timestampNs != output.timestampNs || bedCorners.size != 4) return null
+        val sx = output.widthPx.toDouble()/input.widthPx
+        val sy = output.heightPx.toDouble()/input.heightPx
+        if (abs(sx-sy)*min(input.widthPx,input.heightPx) > max(sx,sy)) return null
+        val corners = bedCorners.map { ImagePoint(it.xPx*sx,it.yPx*sy) }
+        val check = try {
+            CameraCalibration.fit(spec,output,corners)
+        } catch (_: IllegalArgumentException) { return null }
+        if (check.metricResidual > .15) return null
+        val k = camera.optics
+        val scaled = CameraIntrinsics(output,sx*k.fxPx,sy*k.fyPx,sx*k.cxPx,sy*k.cyPx)
+        val full = PoseCamera.known(scaled,camera.eye,camera.right,camera.down)
+        return CameraCalibration.fromPose(spec,full,check.metricResidual)
+    }
+}
 
 class AlignmentResult internal constructor(val state: AlignmentState, val alignment: TableAlignment? = null)
 
@@ -34,8 +52,15 @@ class LiveTableTracker(
     private var lastTone = -1
     private var consecutive = 0
     private var segment = Any()
+    private var observedLens: CameraIntrinsics? = null
+    private var fullSince = -1L
+    private var scaleWindowNs = 0L
+    private var suppliedLens: CameraIntrinsics? = null
+    private var nominal = false
 
     private fun lost(state: AlignmentState): AlignmentResult {
+        if (state != AlignmentState.FIND_TABLE) observedLens = null
+        fullSince = -1L
         if (consecutive > 0) segment = Any()
         history.clear()
         consecutive = 0
@@ -52,24 +77,35 @@ class LiveTableTracker(
         val info = photo.info
         val stamp = info.timestampNs
         if (stamp <= lastTime || lens != null && lens.info != info) return lost(AlignmentState.INCONSISTENT)
-        val old = history.lastOrNull()
-        if (old != null && (stamp-lastTime > 250_000_000L ||
-            info.widthPx != old.info.widthPx || info.heightPx != old.info.heightPx ||
-            !nominalLens && lens != null && lens != old.optics.copy(info=info))) lost(AlignmentState.FIND_TABLE)
+        val old = history.lastOrNull()?.info ?: observedLens?.info
+        if (stamp-lastTime > 250_000_000L || nominal != nominalLens ||
+            old != null && (info.widthPx != old.widthPx || info.heightPx != old.heightPx) ||
+            suppliedLens?.copy(info=info) != lens) {
+            observedLens = null
+            lost(AlignmentState.FIND_TABLE)
+        }
+        suppliedLens = lens
+        nominal = nominalLens
         lastTime = stamp
         val previous = history.lastOrNull()
         val sensors = motion?.read(previous?.info?.timestampNs,stamp,sensorToImageDegrees)
         if (sensors?.fast == true) return lost(AlignmentState.TOO_FAST)
         val k = lens?.takeUnless { nominalLens } ?: previous?.optics?.copy(info=info)
-        val result = locator.locate(photo,k,lens?.takeIf { nominalLens })
+        // 只短时借用同一连续取景曾经验证的焦距。短暂缺边后从当前三边重解，
+        // 不保留上一桌的方向、光心、段号或球位。四边可见时独立重估。
+        val recent = observedLens?.takeIf { k == null && stamp-it.info.timestampNs <= scaleWindowNs }
+        val turn = sensors?.turn
+        val predicted = if (previous != null && turn != null && k != null) previous.predict(k,turn) else null
+        val reference = predicted ?: previous
+        val hint = reference?.let { locator.hint(it,lastTone) }
+        val result = locator.locate(photo,k,lens?.takeIf { nominalLens },recent?.copy(info=info),hint)
         if (result.multiple) return lost(AlignmentState.MULTIPLE)
         val measured = result.observation ?: return lost(AlignmentState.FIND_TABLE)
+        if (recent != null && stamp-recent.info.timestampNs > 1_200_000_000L &&
+            measured.edges == 3 && measured.pockets < 3) return lost(AlignmentState.FIND_TABLE)
         val raw = measured.camera
         val up = sensors?.up
         if (up != null && raw.tilt().dot(up) < cos(Math.toRadians(12.0))) return lost(AlignmentState.INCONSISTENT)
-        val turn = sensors?.turn
-        val predicted = if (previous != null && turn != null) previous.predict(raw.optics,turn) else null
-        val reference = predicted ?: previous
         val reverse = if (reference == null) raw.eye.y < table.heightMm/2
             else raw.orientationError(reference) > flip(raw).orientationError(reference)
         val expected = if (reverse && predicted != null) flip(predicted) else predicted
@@ -87,8 +123,14 @@ class LiveTableTracker(
         lastTone = observation.tone
         history.addLast(camera)
         while (history.size > 32 || stamp-history.first().info.timestampNs > 440_000_000L) history.removeFirst()
+        if (observation.edges != 4) fullSince = -1L else if (fullSince < 0) fullSince = stamp
         if (consecutive < 3) consecutive++
         if (consecutive < 3) return AlignmentResult(AlignmentState.STABILIZING)
+        if (fullSince >= 0) {
+            observedLens = camera.optics
+            // 同一镜头连续看清四边至少半秒，绕到桌对面时才可延长尺度复核窗口。
+            scaleWindowNs = if (stamp-fullSince >= 500_000_000L) 8_000_000_000L else 1_200_000_000L
+        }
         val base = history.first()
         val delta = (camera.eye-base.eye).takeIf { stamp-base.info.timestampNs >= 140_000_000L }
         val corners = listOf(PocketId.TOP_LEFT,PocketId.TOP_RIGHT,PocketId.BOTTOM_RIGHT,PocketId.BOTTOM_LEFT)

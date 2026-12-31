@@ -17,12 +17,18 @@ internal enum class Origin(val label: String) {
     PRACTICE("合成练习"), STILL("相机定格"), IMPORT("导入照片"),
 }
 
-internal class FrozenFrame(
-    val bitmap: Bitmap, val info: FrameInfo, val origin: Origin,
-    val crop: FrameCrop? = null, val selection: CaptureRequest.Selection? = null,
-    private val captured: StripeCalibration = StripeStore.active,
+internal class FrozenFrame private constructor(
+    pixels: Lazy<Bitmap>, val info: FrameInfo, val origin: Origin,
+    val crop: FrameCrop?, val selection: CaptureRequest.Selection?,
+    private val captured: StripeCalibration,
 ) {
-    init {
+    val bitmap by pixels
+
+    constructor(
+        bitmap: Bitmap, info: FrameInfo, origin: Origin,
+        crop: FrameCrop? = null, selection: CaptureRequest.Selection? = null,
+        captured: StripeCalibration = StripeStore.active,
+    ) : this(lazyOf(bitmap),info,origin,crop,selection,captured) {
         require(info.widthPx == bitmap.width && info.heightPx == bitmap.height)
         require(origin != Origin.PRACTICE)
     }
@@ -34,6 +40,15 @@ internal class FrozenFrame(
     }
 
     companion object {
+        /** 仅供相机快门。先用曝光、方向和裁剪核对定位，解码只在预检读取首图时发生一次。 */
+        fun tracked(stamp: Long, crop: FrameCrop, decode: () -> Bitmap): FrozenFrame {
+            val info = FrameInfo(stamp,crop.uprightWidth,crop.uprightHeight)
+            val pixels = lazy {
+                decode().also { require(it.width == info.widthPx && it.height == info.heightPx) }
+            }
+            return FrozenFrame(pixels,info,Origin.STILL,crop,null,StripeStore.active)
+        }
+
         /** 随包配置只读，导入参数可撤回。 */
         internal val calibration: StripeCalibration? by lazy {
             try {

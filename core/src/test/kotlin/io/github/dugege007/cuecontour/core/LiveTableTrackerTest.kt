@@ -174,6 +174,90 @@ class LiveTableTrackerTest {
     }
 
     @Test
+    fun aBriefMissCanReuseScaleButNotAnOldAlignmentAndAChangedLensCannot() {
+        fun read(i: Int, missing: Boolean = false, replacement: Boolean = false): AlignmentResult {
+            val scene = Scene(i,x=675.0,y=if (i < 3) 3700.0 else 3210.0)
+            return tracker.observe(
+                TablePhoto(scene.info,if (missing) IntArray(800*600) { green } else scene.pixels()),
+                if (replacement) scene.lens else null,nominalLens=replacement,
+            )
+        }
+        read(0)
+        read(1)
+        val first = assertNotNull(read(2).alignment)
+        assertEquals(AlignmentState.FIND_TABLE,read(3,missing=true).state)
+        assertEquals(AlignmentState.STABILIZING,read(4).state)
+        assertNull(read(5).alignment)
+        val near = checkPose(Scene(6,x=675.0,y=3210.0),read(6))
+        assertNotSame(first.segment,near.segment)
+        assertEquals(3,near.edges)
+        assertTrue(near.bedCorners.isEmpty())
+        assertEquals(AlignmentState.FIND_TABLE,read(7,replacement=true).state)
+        assertEquals(AlignmentState.FIND_TABLE,read(8).state)
+    }
+
+    @Test
+    fun anExpiredScaleCannotStartThreeEdgeTrackingAfterAnInterruption() {
+        for (i in 0..2) {
+            val scene = Scene(i,x=675.0)
+            val result = tracker.observe(TablePhoto(scene.info,scene.pixels()))
+            if (i == 2) assertNotNull(result.alignment)
+        }
+        for (i in 3..15) {
+            val scene = Scene(i)
+            assertNull(tracker.observe(TablePhoto(scene.info,IntArray(800*600) { green })).alignment)
+        }
+        val near = Scene(16,x=675.0,y=3210.0)
+        assertEquals(AlignmentState.FIND_TABLE,tracker.observe(TablePhoto(near.info,near.pixels())).state)
+    }
+
+    @Test
+    fun longVisibilityExtendsOnlyTheScaleAndNoShutterMayUseThreeEdges() {
+        for (i in 0..6) {
+            val scene = Scene(i,x=675.0)
+            tracker.observe(TablePhoto(scene.info,scene.pixels()))
+        }
+        fun gap(range: IntRange) {
+            val blank = IntArray(800*600) { green }
+            for (i in range) assertNull(tracker.observe(TablePhoto(Scene(i).info,blank)).alignment)
+        }
+        gap(7..24)
+        for (i in 25..27) {
+            val near = Scene(i,x=675.0,y=3210.0)
+            val hit = tracker.observe(TablePhoto(near.info,near.pixels()))
+            if (i < 27) assertNull(hit.alignment)
+            else {
+                val lock = checkPose(near,hit)
+                assertNull(lock.calibrationFor(table,near.info))
+                assertTrue(lock.pockets >= 3)
+            }
+        }
+        gap(28..86)
+        val expired = Scene(87,x=675.0,y=3210.0)
+        assertEquals(AlignmentState.FIND_TABLE,tracker.observe(TablePhoto(expired.info,expired.pixels())).state)
+    }
+
+    @Test
+    fun exactExposureCarriesOffCentreOpticsToTheFullSizeShutter() {
+        val scene = Scene(3)
+        val info = scene.info
+        val lens = scene.lens.copy(fxPx=633.0,cxPx=414.0,cyPx=285.0)
+        val pose = PoseCamera.known(lens,scene.eye,Vec3(1.0,.0,.0),Vec3(.0,sin(.42),-cos(.42)))
+        val corners = listOf(PocketId.TOP_LEFT,PocketId.TOP_RIGHT,PocketId.BOTTOM_RIGHT,PocketId.BOTTOM_LEFT)
+            .map { assertNotNull(pose.project(it.anchor(table.widthMm,table.heightMm).atHeight(.0))) }
+        val alignment = TableAlignment(pose,emptyList(),4,6,false,false,CameraMove.STILL,null,corners,Any(),24,table)
+        val big = info.copy(widthPx=1920,heightPx=1440)
+        val shutter = assertNotNull(alignment.calibrationFor(table,big))
+        assertTrue((assertNotNull(shutter.eye())-pose.eye).length < 1e-6)
+        val at = TablePoint(195.0,2270.0)
+        val hit = assertNotNull(pose.project(at.atHeight(table.ballDiameterMm/2)))
+        assertTrue(assertNotNull(shutter.ballAt(ImagePoint(hit.xPx*2.4,hit.yPx*2.4))).distanceTo(at) < 1e-6)
+        assertNull(alignment.calibrationFor(table,big.copy(timestampNs=0)))
+        assertNull(alignment.calibrationFor(table,big.copy(heightPx=1080)))
+        assertNull(alignment.calibrationFor(TableProfiles.HUACAI.table,big))
+    }
+
+    @Test
     fun inferredFocalLengthAndFourDisplayRotationsKeepTheSamePhysicalLocation() {
         for (quarter in 0..3) {
             val follow = LiveTableTracker(table)

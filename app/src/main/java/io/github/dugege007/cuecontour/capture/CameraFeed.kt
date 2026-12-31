@@ -118,7 +118,9 @@ internal class CameraFeed(context: Context) {
                         shot = request()
                         work = runCatching { tracking.prepare(image) }.getOrNull()
                         if (shot == null && work == null) return@setAnalyzer
-                        frozen = if (shot != null) runCatching { FrozenFrame.capture(image) }.getOrNull() else null
+                        frozen = if (shot != null) runCatching {
+                            if (shot.withTracking) TrackingPixels.capture(image) else FrozenFrame.capture(image)
+                        }.getOrNull() else null
                     } finally {
                         image.close()
                     }

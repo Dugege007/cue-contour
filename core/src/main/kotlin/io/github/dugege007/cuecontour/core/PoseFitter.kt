@@ -105,7 +105,8 @@ class PoseFitter(private val maxErrorPx: Double) {
         }
         val ids = plane.indices.toList()
         consider(ids)
-        if (best.size != plane.size) {
+        // 四个点仅有一组最小样本。退化时重排同一组无法补充约束。
+        if (plane.size > 4 && best.size != plane.size) {
             // 固定顺序和上限，既覆盖单个错配，又避免对大量共线库边点做全组合。
             for (i in ids) consider(ids - i)
             val random = Random(19)

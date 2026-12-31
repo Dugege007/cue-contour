@@ -32,6 +32,41 @@ class TableMask private constructor(val info: FrameInfo, private val pixels: Boo
         return TableMask(info, BooleanArray(pixels.size) { pixels[it] && other.pixels[it] })
     }
 
+    /** 只用于测距粗分。保留源遮挡边界用于排除邻桌，增量必须与本桌可见区四连通。 */
+    internal fun connectedRim(visible: TableMask, supported: (Int, Int) -> Boolean): Pair<TableMask,TableMask> {
+        require(visible.info == info)
+        val w = info.widthPx
+        val checked = pixels.copyOf()
+        val included = visible.pixels.copyOf()
+        val queue = IntArray(pixels.size)
+        var count = 0
+        for (i in included.indices) if (included[i]) {
+            require(pixels[i])
+            queue[count++] = i
+        }
+        val original = count
+        fun admit(index: Int) {
+            if (index !in checked.indices || checked[index]) return
+            checked[index] = true
+            if (!supported(index % w, index / w)) return
+            included[index] = true
+            queue[count++] = index
+        }
+        var read = 0
+        while (read < count) {
+            val p = queue[read++]
+            if (p % w > 0) admit(p - 1)
+            if (p % w < w - 1) admit(p + 1)
+            admit(p - w)
+            admit(p + w)
+            if (count - original > original) return this to visible
+        }
+        if (count == original) return this to visible
+        val region = pixels.copyOf()
+        for (i in original until count) region[queue[i]] = true
+        return TableMask(info,region) to TableMask(info,included)
+    }
+
     fun retaining(test: (x: Int, y: Int) -> Boolean): TableMask {
         val copy = pixels.copyOf()
         for (i in copy.indices) {

@@ -489,7 +489,7 @@ private fun LiveScan(
             }
             return@BoxWithConstraints
         }
-        if (tracking && ready) TrackingLayer(feed.tracking)
+        if (tracking && ready) TrackingOverlay { feed.tracking.preview }
         val compact = tracking && wide && maxWidth >= 540.dp
         Column(
             Modifier.align(Alignment.TopCenter).background(

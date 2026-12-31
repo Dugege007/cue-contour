@@ -106,14 +106,14 @@ class TrackingPreviewTest {
     }
 
     /** 独立投影到像素，整桌、六个缺口和两颗球，不使用相机权限。 */
-    private fun scene(): Pair<FrozenFrame,TableAlignment> {
+    private fun tableImage(cameraX: Double): Bitmap {
         val bmp = Bitmap.createBitmap(800,600,Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         canvas.drawColor(0xff7b4f2d.toInt())
         val paint = Paint()
         fun point(x: Double, y: Double, z: Double = 42.0): PointF {
             val k = 640/((3700-y)*cos(.42)+(1000-z)*sin(.42))
-            return PointF((400+(x-630)*k).toFloat(),(300+((y-3700)*sin(.42)+(1000-z)*cos(.42))*k).toFloat())
+            return PointF((400+(x-cameraX)*k).toFloat(),(300+((y-3700)*sin(.42)+(1000-z)*cos(.42))*k).toFloat())
         }
         fun box(left: Double,top: Double,right: Double,bottom: Double,color: Int) {
             val corners = listOf(point(left,top),point(right,top),point(right,bottom),point(left,bottom))
@@ -132,6 +132,11 @@ class TrackingPreviewTest {
             paint.color = color
             canvas.drawCircle(q.x,q.y,8f,paint)
         }
+        return bmp
+    }
+
+    private fun scene(): Pair<FrozenFrame,TableAlignment> {
+        val bmp = tableImage(630.0)
         val tracker = LiveTableTracker(profile.table)
         val crop = FrameCrop(0,0,800,600,0)
         val shot = FrozenFrame(bmp,FrameInfo(300_000_000L,800,600),Origin.STILL,crop)
@@ -146,6 +151,40 @@ class TrackingPreviewTest {
 
     private fun preview(shot: FrozenFrame, lock: TableAlignment, end: Long = SystemClock.elapsedRealtimeNanos()+TrackingPreview.LIFETIME_NS) =
         TrackingPreview(Any(),end,requireNotNull(shot.crop),AlignmentState.TRACKING,lock,shot.bitmap)
+
+    @Test
+    fun movingSidewaysAddsEvidenceAndOnlyTheMatchingExposureCanReachTheShutter() {
+        val tracker = LiveTableTracker(profile.table)
+        val map = LiveBallTracker(profile.table)
+        val crop = FrameCrop(0,0,800,600,0)
+        val epoch = Any()
+        var previous: LiveBallFrame? = null
+        for (i in 1..7) {
+            val bmp = tableImage(if (i <= 4) 480.0 else 780.0)
+            val info = FrameInfo(i*100_000_000L,800,600)
+            val data = IntArray(800*600)
+            bmp.getPixels(data,0,800,0,0,800,600)
+            val photo = TablePhoto(info,data)
+            val lens = CameraIntrinsics(info,640.0,640.0,400.0,300.0)
+            val result = tracker.observe(photo,lens)
+            val balls = map.update(photo,result.alignment)
+            if (i == 4) assertEquals(1,requireNotNull(balls).views)
+            if (i == 7) {
+                val lock = requireNotNull(result.alignment)
+                val frame = FrozenFrame(bmp,info,Origin.STILL,crop)
+                fun preview(dots: LiveBallFrame?) = TrackingPreview(epoch,SystemClock.elapsedRealtimeNanos()+
+                    TrackingPreview.LIFETIME_NS,crop,result.state,lock,bmp,dots)
+                assertNull(preview(previous).balls)
+                assertNull(requireNotNull(preview(previous).freeze(frame)).balls)
+                val rendered = preview(balls)
+                assertEquals(2,requireNotNull(balls).views)
+                assertEquals(2,balls.repeated)
+                assertTrue(rendered.trackingMessage().contains("2 个视角"))
+                assertSame(balls,requireNotNull(rendered.freeze(frame)).balls)
+            }
+            previous = balls
+        }
+    }
 
     @Test
     fun onlyTheExactExposureCanMoveStraightToAnUnconfirmedDraft() {
@@ -209,7 +248,7 @@ class TrackingPreviewTest {
     fun missingObservationHasNoOverlay() {
         val (shot,lock) = scene()
         val observed = androidx.compose.runtime.mutableStateOf(preview(shot,lock))
-        ui.setContent { TrackingOverlay(observed.value) }
+        ui.setContent { TrackingOverlay { observed.value } }
         ui.onNodeWithTag("tableAlignment").assertExists()
         ui.runOnIdle {
             observed.value = TrackingPreview(Any(),0,requireNotNull(shot.crop),AlignmentState.MULTIPLE,null,null)

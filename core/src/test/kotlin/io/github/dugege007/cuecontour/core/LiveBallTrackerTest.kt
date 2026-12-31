@@ -37,7 +37,7 @@ class LiveBallTrackerTest {
             for (row in cy.toInt()-24..cy.toInt()+24) for (col in cx.toInt()-24..cx.toInt()+24) {
                 if (row !in 0..479 || col !in 0..639) continue
                 if (cover && i == 0) data[row*640+col] = 0xffac6848.toInt()
-                else if (hypot(row+.5-cy,col+.5-cx) <= radius) data[row*640+col] = colors[i]
+                else if (hypot(row+.5-cy,col+.5-cx) <= radius) data[row*640+col] = colors[i%colors.size]
             }
         }
         val frame = TableAlignment(pose,emptyList(),4,6,false,false,CameraMove.STILL,null,emptyList(),
@@ -282,6 +282,42 @@ class LiveBallTrackerTest {
         }
         assertTrue(combined.median() < independent.median()*.75)
         assertTrue(combined.sorted()[22] < independent.sorted()[22])
+    }
+
+    @Test
+    fun anIntactRackMayGiveExtraHintsButNeitherAPlainRowNorACoverMayFillInMissingBalls() {
+        val d = table.ballDiameterMm
+        val points = buildList {
+            for (row in 4 downTo 0) for (j in 0 until 5-row) {
+                add(TablePoint(630.0+d*(j-2+row*.5),2010.0-d*row*sqrt(.75)))
+            }
+        }
+        fun check(input: List<TablePoint>, hidden: Boolean = false, uniform: Boolean = false): List<ImagePoint> {
+            val (photo,lock) = scene(1,positions=input)
+            val camera = assertNotNull(CameraCalibration.fromPose(table,lock.camera))
+            val row = points.takeLast(5)
+            val visible = listOf(row.first(),row.last()).mapIndexed { i,p ->
+                val e = BallEvidence(Ball("end-$i",BallKind.UNKNOWN,p),2,.0,false)
+                LiveBall(camera.ballPixel(p),camera.radiusPx(p),e)
+            }
+            val group = RackPreview.propose(table,visible.map { it.evidence })
+            val cloth = assertNotNull(ClothAssist.localFelt(photo,camera,lock.tone))
+            val covered = if (!uniform) photo else TablePhoto(photo.info,IntArray(640*480) {
+                if (photo.pixel(it%640,it/640) == felt) felt else 0xff9c6255.toInt()
+            })
+            return RackPreview.hints(group,covered,camera,cloth,if (hidden) visible.take(1) else visible)
+        }
+        val dots = check(points)
+        assertTrue(dots.size in 9..13,"hints = ${dots.size}")
+        val pose = scene(1).second.camera
+        for (p in dots) {
+            val at = assertNotNull(pose.ray(p).plane(d/2))
+            assertEquals(1,points.count { it.distanceTo(at)<1 })
+        }
+        assertTrue(check(points.takeLast(5)).isEmpty())
+        assertTrue(check(points,hidden=true).isEmpty())
+        assertTrue(check(points,uniform=true).isEmpty())
+        assertTrue(check(points.drop(1)).isEmpty())
     }
 
     @Test

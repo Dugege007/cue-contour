@@ -22,8 +22,9 @@ internal class TrackedShot(
 internal class TrackingPreview(
     val epoch: Any, val deadlineNs: Long, val crop: FrameCrop,
     val state: AlignmentState, val alignment: TableAlignment?, val bitmap: Bitmap?,
-    val balls: LiveBallFrame? = null,
+    balls: LiveBallFrame? = null,
 ) {
+    val balls = balls?.takeIf { it.info == alignment?.camera?.info }
     fun visible(now: Long) = now in deadlineNs-LIFETIME_NS..deadlineNs
     val canFreeze get() = alignment?.bedCorners?.size == 4 && balls?.moved != true
 
@@ -35,7 +36,7 @@ internal class TrackingPreview(
         val corners = lock.bedCorners.map {
             ImagePoint(it.xPx*frame.info.widthPx/info.widthPx,it.yPx*frame.info.heightPx/info.heightPx)
         }
-        return TrackedShot(corners,lock,balls?.takeIf { it.info == info })
+        return TrackedShot(corners,lock,balls)
     }
 
     companion object { const val LIFETIME_NS = 250_000_000L }

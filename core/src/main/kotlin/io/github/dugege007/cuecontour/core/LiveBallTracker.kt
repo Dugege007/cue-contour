@@ -8,6 +8,8 @@ class LiveBall internal constructor(val image: ImagePoint, val radiusPx: Double,
 class LiveBallFrame internal constructor(
     val info: FrameInfo, val visible: List<LiveBall>, val views: Int,
     val sampled: Boolean, val moved: Boolean, private val table: TableSpec,
+    /** 受摆法约束的临时像素提示。与 visible 分开，定格时不采纳。 */
+    val rackHints: List<ImagePoint> = emptyList(),
 ) {
     val repeated get() = visible.count { it.evidence.views >= 2 }
 
@@ -81,6 +83,7 @@ class LiveBallTracker(private val table: TableSpec) {
     private var settling: Settling? = null
     private var fusion = newFusion()
     private var known = emptyList<BallEvidence>()
+    private var racks = emptyList<RackPreview>()
     private var views = 0
 
     private fun newFusion() = BallFusion(ScanKey("preview",0,0),table)
@@ -93,6 +96,7 @@ class LiveBallTracker(private val table: TableSpec) {
         fusion = newFusion()
         views = 0
         known = emptyList()
+        racks = emptyList()
         followUpUntil = -1L
         settling = null
         lastMove = -1L
@@ -192,6 +196,7 @@ class LiveBallTracker(private val table: TableSpec) {
             // 已证实移球时，遮挡中的旧点也不能继续占用新位置，恢复后必须重新取得。
             for (i in remove) fusion.forgetPreview(known[i].ball.id)
             known = known.filterIndexed { i,_ -> i !in remove }
+            racks = emptyList()
             inspected = inspected.filterIndexed { i,_ -> i !in remove }
             version = Any()
             movement(stamp)
@@ -202,6 +207,7 @@ class LiveBallTracker(private val table: TableSpec) {
             ViewDecision.MOVED, ViewDecision.CONFLICT -> return moved()
             ViewDecision.ACCEPTED, ViewDecision.REPEATED -> {
                 known = fusion.previewEvidence()
+                racks = RackPreview.propose(table,known)
                 if (decision == ViewDecision.ACCEPTED) views++
                 inspected = known.map { patch.check(it.ball.center) }
             }
@@ -217,7 +223,8 @@ class LiveBallTracker(private val table: TableSpec) {
             (settling != null || stamp <= followUpUntil || fusion.hasBaseline(pose))
         if (sample) request(photo,camera,alignment,patch,launch)
         val moving = settling != null || lastMove >= 0 && stamp-lastMove < 350_000_000L
-        return LiveBallFrame(photo.info,dots,views,sample,moving,table)
+        val hints = if (moving || racks.isEmpty()) emptyList() else RackPreview.hints(racks,photo,camera,background,dots)
+        return LiveBallFrame(photo.info,dots,views,sample,moving,table,hints)
     }
 
     private companion object {

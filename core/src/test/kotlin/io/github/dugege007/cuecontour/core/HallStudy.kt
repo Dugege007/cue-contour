@@ -8,7 +8,7 @@ object HallStudy {
     )
     private val rim = RailStrip(85.0,42.0)
 
-    private class Trial(val catalog: List<TableMemory>) {
+    private class Trial(val catalog: List<TableMemory>, val recheck: Boolean) {
         val gate = NearestTable(3,150_000_000,50.0)
         private val coarse = DepthSurvey(gate,rim)
         private val shape = surveyedShape()
@@ -31,6 +31,7 @@ object HallStudy {
             val target = decision as TableDecision.Selected
             row.ticket = target
             val key = ScanKey("joint",target.epoch,1)
+            var opening: RevisitResult? = null
             if (reader?.key != key) {
                 tracker?.close()
                 survey?.stop()
@@ -54,6 +55,7 @@ object HallStudy {
                     val currentSpec = requireNotNull(stored.shape.calibrationSpec(stored.revision))
                     table = currentSpec
                     survey = ScanSurvey.returnVisit(key,currentSpec,match)
+                    if (recheck) opening = match
                 } else return row
                 tracker = SpatialTracker(key,requireNotNull(table),gate,150_000_000)
                 check(requireNotNull(survey).report().estimate.balls.isEmpty())
@@ -61,7 +63,9 @@ object HallStudy {
             val spec = requireNotNull(table)
             val pose = raw.fit(spec,target)
             row.residual = pose?.validationMaxPx
-            val frame = requireNotNull(tracker).observe(key,target,pose,raw.preview,time,oriented = true) ?: return row
+            val active = requireNotNull(tracker)
+            val frame = (if (opening != null) active.beginReturn(opening,target,pose,raw.preview,time,PoseFitter(3.0))
+                else active.observe(key,target,pose,raw.preview,time,oriented = true)) ?: return row
             row.registered = true
             val outline = listOf(PocketId.TOP_LEFT,PocketId.TOP_RIGHT,PocketId.BOTTOM_RIGHT,PocketId.BOTTOM_LEFT)
                 .map { id -> requireNotNull(frame.camera.project(spec.pockets.getValue(id).entry.atHeight(.0))) }
@@ -107,6 +111,7 @@ object HallStudy {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        require(args.isEmpty() || args.contentEquals(arrayOf("--recheck")))
         val memory = (101..112).associateWith { VisitFixture().save("saved-$it",it) }
         println("sample\tpath\tframe\tstamp\tticket\tselection\tidentity\tarchived\tdirection\tresidual\tpose\tview\tready\tevent\tmissing\tballs\tforeign\tprocessingNs")
         for (index in 0..11) {
@@ -117,7 +122,7 @@ object HallStudy {
             val modes = if (index % 2 == 0) listOf("new","return") else listOf("return","new")
             for (mode in modes + "unknown") {
                 val sample = if (mode == "unknown") 201 + index else target
-                val trial = Trial(if (mode == "new") emptyList() else collection)
+                val trial = Trial(if (mode == "new") emptyList() else collection,args.isNotEmpty())
                 val side = if (index % 3 == 0) -1 else 1
                 val ballX = 62.0 + 3 * index
                 for ((i, at) in path.withIndex()) {

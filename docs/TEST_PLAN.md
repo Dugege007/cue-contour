@@ -95,6 +95,29 @@ JVM 测试报告位于 `core/build/reports/tests/test/index.html`，Lint 报告�
 
 **合成同型复算**　在 `:core:test` 后，以 Kotlin 标准库、`core/build/classes/kotlin/main` 和 `core/build/classes/kotlin/test` 为类路径，执行 `io.github.dugege007.cuecontour.core.FamilyStudy` 的 main。标准输出按批次、加入顺序、结构组和盲测桌列出三种起点的 P95、最差点、补扫与拒判。标准错误输出整组首次及重复评估的纳秒耗时和污染反例。保留所有桌，复用相同留出输入不扩充分母。
 
+### 双桌回放和重启复验
+
+[CC-022](tasks/CC-022.md) 是受控联验。先运行 `:core:test`。将下列 `CP` 替换为上面同型复算的三个类路径，用系统类路径分隔符连接。标准输出保存为 UTF-8，使用新的空目录。默认逐帧累计，增加 `--recheck` 后在回访命中帧用当前档案重新计算直接相邻的前帧测点。两种方式共用色图、测距、桌面、测点、顺序和采样预算。
+
+```sh
+java -Xmx768m -cp "CP" io.github.dugege007.cuecontour.core.HallStudy > control.tsv
+java -Xmx768m -cp "CP" io.github.dugege007.cuecontour.core.HallStudy --recheck > paired.tsv
+java -cp "CP" io.github.dugege007.cuecontour.core.HallAudit control.tsv
+java -cp "CP" io.github.dugege007.cuecontour.core.HallAudit paired.tsv
+```
+
+每份 432 行观测，12 张建档桌和 12 张同型未知桌。按样本编号配对，核对选择、拒判、错绑、朝向、越界像素、覆盖、球位和完成事件。输出首次可核对的回放时标、12 帧处理耗时及球心误差的中位数、P95、最大值。检查非零退出，保留原始行。另用 `HallSequenceTest` 逐帧验证近桌残片、三桌切换、齐距、无回波和旧帧撤销。不可把固定采样时标当成手机端处理耗时。
+
+在独立测试设备上按上方说明安装两套 Debug 包。普通 `ReturnProcessTest` 只复核同进程重开。跨进程步骤将两处 `TOKEN` 替换为同一个新生成的小写 UUID。每次确认 `OK (1 test)`，中途不重装、不清数据。
+
+```sh
+adb -s SERIAL shell am instrument -w -e hallToken TOKEN -e hallPhase enroll -e class io.github.dugege007.cuecontour.ReturnProcessTest io.github.dugege007.cuecontour.test/androidx.test.runner.AndroidJUnitRunner
+adb -s SERIAL shell am force-stop io.github.dugege007.cuecontour
+adb -s SERIAL shell am instrument -w -e hallToken TOKEN -e hallPhase reopen -e class io.github.dugege007.cuecontour.ReturnProcessTest io.github.dugege007.cuecontour.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+测试只用独立缓存下的两份同名测量档案、合成球局及无声短片。第一阶段不发视频完成事件。第二阶段核对测试进程标记已变化，反向进桌、换局、存储不足、修订和撤回、过期写入、忘记后旧历史与录像仍可读。验证完清理该次缓存。相机、真实运动和现场耗时另验。
+
 ## 真机与球房证据
 
 按设备档位、光照、反光、遮挡、斜视角度和球局难度分层。区分开发样本与独立验证样本，固定版本和场景编号。合成、录制回放、模拟器、真机采集、人工纠正前后分别统计。失败样本和补扫均计入，不能只保留成功帧。

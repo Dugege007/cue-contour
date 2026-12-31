@@ -173,7 +173,8 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                     } else {
                         TrainingBoard(
                             session, { scan.session = it }, { leave("返回首页") }, scan.problem,
-                            "定格分析", "${profile.table.widthMm.toInt()} mm · ${session.origin.label}",
+                            if (scan.ambiguous) "手动框选 · 定格分析" else "定格分析",
+                            "${profile.table.widthMm.toInt()} mm · ${session.origin.label}",
                             scene = FrozenScene(requireNotNull(image), pose),
                             round = scan.round.takeIf { session.origin == Origin.STILL },
                             actions = {
@@ -319,7 +320,7 @@ private fun LiveScan(
             ).padding(horizontal = 16.dp).padding(top = 24.dp, bottom = if (wide) 6.dp else 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            val label = if (ready) "保持台面静止，四角完整入镜" else "正在等待相机画面"
+            val label = if (ready) "只拍最近桌，等球停稳后让四角入镜" else "正在等待相机画面"
             if (!record.active || error != null) {
                 Text(error ?: label, Modifier.padding(4.dp), color = if (error == null) Color.White else colors.error)
             }
@@ -349,10 +350,12 @@ internal fun CalibrationScreen(
     val points = scan.points
     val message = when {
         scan.problem != null -> scan.problem!!
+        scan.ambiguous && points.isEmpty() -> "可能有多张桌，单图无法判断远近。请只拍最近桌，或从短边起顺时针框出它的四角。"
+        scan.ambiguous && points.size == 4 -> "请确认亮区只包含最近桌，金线为短边。看不全四角请重扫。"
         points.isEmpty() -> "请补拍全桌，或从一条短边起，顺时针点四个库边内沿交点。"
         points.size == 1 -> "点同一条短边的另一个内角，随后按顺时针继续。"
         points.size < 4 -> "继续沿顺时针点第 ${points.size + 1} 个内沿交点。"
-        scan.suggested -> "已建议四角。拖动圆点对齐内沿交点，金色线应为短边。"
+        scan.suggested -> "请核对亮区是最近桌，金线为短边。可拖动四角对齐内沿。"
         else -> "请核对四角。金色为短边，按住圆点可微调。球心高度按估算校正。"
     }
     @Composable
@@ -367,9 +370,9 @@ internal fun CalibrationScreen(
                 TextButton(reset) { Text("重扫") }
             }
             Button(
-                { scan.locate(profile) }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                { scan.locate(profile, manualNearTable = scan.ambiguous) }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 enabled = points.size == 4 && scan.status == null,
-            ) { Text("检查球位") }
+            ) { Text(if (scan.ambiguous) "已框选最近桌，检查球位" else "检查球位") }
         }
     }
     Column(Modifier.fillMaxSize()) {

@@ -22,6 +22,8 @@ internal class ScanState : ViewModel() {
         private set
     var suggested by mutableStateOf(false)
         private set
+    var ambiguous by mutableStateOf(false)
+        private set
     var camera by mutableStateOf<CameraCalibration?>(null)
         private set
     var session by mutableStateOf<TrainingSession?>(null)
@@ -35,6 +37,7 @@ internal class ScanState : ViewModel() {
         cancel()
         round = round.copy(number = round.number + 1)
         frame = null
+        ambiguous = false
         points = emptyList()
         suggested = false
         camera = null
@@ -90,13 +93,14 @@ internal class ScanState : ViewModel() {
         job = viewModelScope.launch {
             try {
                 val shot = withContext(Dispatchers.IO) { read() }
-                val corners = withContext(Dispatchers.Default) { ClothAssist.corners(shot.photo(), profile.table) }
+                val survey = withContext(Dispatchers.Default) { ClothAssist.survey(shot.photo(), profile.table) }
                 if (serial != ticket) return@launch
                 frame = shot
                 session = null
                 camera = null
-                suggested = corners.size == 4
-                points = corners
+                ambiguous = survey.ambiguous
+                suggested = survey.suggestion.size == 4
+                points = survey.suggestion
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -117,9 +121,13 @@ internal class ScanState : ViewModel() {
         session = null
     }
 
-    fun locate(profile: TableProfiles) {
+    fun locate(profile: TableProfiles, manualNearTable: Boolean = false) {
         val shot = frame ?: return
         cancel()
+        if (ambiguous && !manualNearTable) {
+            problem = "单图不能判断远近，请只框选最近桌。"
+            return
+        }
         val ticket = serial
         val input = points.toList()
         problem = null
@@ -138,6 +146,8 @@ internal class ScanState : ViewModel() {
                 camera = calibration
                 session = TrainingSession(LayoutDraft(profile.table, balls), null, confirmed = false,
                     origin = shot.origin, initialCandidates = balls.size)
+            } catch (e: AmbiguousCrop) {
+                if (serial == ticket) problem = e.message
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

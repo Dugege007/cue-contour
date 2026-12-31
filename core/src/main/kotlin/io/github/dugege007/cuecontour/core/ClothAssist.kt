@@ -3,27 +3,65 @@ package io.github.dugege007.cuecontour.core
 import kotlin.math.*
 
 /** 已按相机或图片方向转正的 ARGB 像素。同步只读借用，不带平台 Bitmap。 */
-class TablePhoto(val info: FrameInfo, private val argb: IntArray) {
+class TablePhoto private constructor(val info: FrameInfo, private val argb: IntArray, private val mask: TableMask?) {
+    constructor(info: FrameInfo, argb: IntArray) : this(info, argb, null)
     init {
         require(info.widthPx.toLong() * info.heightPx == argb.size.toLong())
     }
 
-    fun pixel(x: Int, y: Int) = argb[y * info.widthPx + x]
+    fun visible(x: Int, y: Int) = mask?.contains(x, y) ?: (x in 0 until info.widthPx && y in 0 until info.heightPx)
+    fun pixel(x: Int, y: Int) = if (visible(x, y)) argb[y * info.widthPx + x] else 0
+
+    /** 复制时直接清空无权读取的像素。二次裁剪不能恢复已排除区域。 */
+    fun masked(region: TableMask): TablePhoto {
+        require(region.info == info)
+        val allowed = mask?.intersect(region) ?: region
+        val copy = IntArray(argb.size)
+        for (y in 0 until info.heightPx) for (x in 0 until info.widthPx) {
+            val i = y * info.widthPx + x
+            if (allowed.contains(x, y)) copy[i] = argb[i]
+        }
+        return TablePhoto(info, copy, allowed)
+    }
 }
 
 data class LocatedBall(val center: TablePoint, val observation: BallObservation)
+
+/** 连通台布的粗轮廓，不表示距离、身份或已核准的四角。 */
+data class ClothPatch(val outline: List<ImagePoint>, val clipped: Boolean, val support: Double)
+
+data class TableSurvey(val regions: List<ClothPatch>, val suggestion: List<ImagePoint>) {
+    val ambiguous get() = regions.size > 1
+}
+
+class AmbiguousCrop : IllegalArgumentException("框内无法分出一张球桌，请只拍最近桌，或重新标出它的四角。")
 
 /**
  * 单张静态照片的颜色辅助。需要用户确认内沿和球类，不能估计视频跟踪质量。
  * 不认识的台呢不猜位置，返回空结果以便手动校正或补拍。
  */
 object ClothAssist {
-    fun corners(photo: TablePhoto, table: TableSpec): List<ImagePoint> {
+    fun corners(photo: TablePhoto, table: TableSpec) = survey(photo, table).suggestion
+
+    fun survey(photo: TablePhoto, table: TableSpec): TableSurvey {
+        val regions = regions(photo)
+        val suggestion = if (regions.size == 1) suggest(photo, table) else emptyList()
+        return TableSurvey(regions, suggestion)
+    }
+
+    /** 全帧只做粗分。不能让靠近边缘的另一种台呢颜色被中心色或大面积压掉。 */
+    fun regions(photo: TablePhoto): List<ClothPatch> {
         val image = Grid(photo, 384)
-        val felt = image.felt(null) ?: return emptyList()
-        val mask = BooleanArray(image.size) { felt.matches(image[it]) }
-        val area = image.largest(mask)
-        if (area.size < image.size / 16) return emptyList()
+        val mask = BooleanArray(image.size) {
+            val rgb = image[it]
+            isClothColor(rgb)
+        }
+        return image.components(mask, separateTones = true).mapNotNull { area -> patch(image, area) }
+    }
+
+    internal fun isClothColor(rgb: Int) = rgb.bright >= 47 && rgb.chroma >= 27 && hue(rgb) in 15..49
+
+    private fun patch(image: Grid, area: IntArray): ClothPatch? {
         // 每行取两个极端点再计算凸包，降低大面积台布的计算开销。
         val left = IntArray(image.h) { image.w }
         val right = IntArray(image.h) { -1 }
@@ -40,8 +78,22 @@ object ClothAssist {
                 add(image.point(y * image.w + right[y]))
             }
         }
-        if (contour.size < 4) return emptyList()
+        if (contour.size < 4) return null
         val hull = hull(contour)
+        if (hull.size < 3) return null
+        val clipped = area.any {
+            it % image.w == 0 || it % image.w == image.w - 1 || it < image.w || it >= image.size - image.w
+        }
+        return ClothPatch(hull, clipped, area.size.toDouble() / image.size)
+    }
+
+    private fun suggest(photo: TablePhoto, table: TableSpec): List<ImagePoint> {
+        // 粗分的色域包含库边。只有排除多桌后才按单桌的台呢色调细化边线。
+        val image = Grid(photo, 384)
+        val felt = image.felt(null) ?: return emptyList()
+        val area = image.components(BooleanArray(image.size) { felt.matches(image[it]) })
+            .singleOrNull { it.size >= image.size / 16 } ?: return emptyList()
+        val hull = patch(image, area)?.outline ?: return emptyList()
         if (hull.size < 4) return emptyList()
         val candidates = quad(hull)
         // 一角贴住图像边界时最大四边形可能只是裁剪框，改请用户补拍或手选。
@@ -118,11 +170,21 @@ object ClothAssist {
         require(photo.info == camera.info) { "标定与定格图不匹配" }
         val table = camera.table
         val d = table.ballDiameterMm
-        val image = Grid(photo, 1440)
-        val poly = listOf(
+        val bounds = listOf(
             TablePoint(0.0, 0.0), TablePoint(table.widthMm, 0.0),
             TablePoint(table.widthMm, table.heightMm), TablePoint(0.0, table.heightMm),
-        ).map { camera.ballPixel(it) }
+        )
+        val poly = bounds.map { camera.ballPixel(it) }
+        val region = TableMask.polygon(photo.info, bounds.map { camera.project(it) })
+        val patches = regions(photo)
+        if (patches.size > 8) throw AmbiguousCrop()
+        if (patches.size > 1) {
+            // 仅用于单图人工框定。任何第二片台布进入选区都需要人工重新取景。
+            val inside = patches.asSequence().filter { region.overlaps(TableMask.polygon(photo.info, it.outline)) }
+                .take(2).toList()
+            if (inside.size != 1) throw AmbiguousCrop()
+        }
+        val image = Grid(photo.masked(region), 1440)
         val felt = image.felt(poly) ?: return emptyList()
         val dist = image.distance(poly, felt)
         val candidates = mutableListOf<LocatedBall>()
@@ -233,6 +295,9 @@ private class Grid(private val photo: TablePhoto, maxEdge: Int) {
     fun point(i: Int) = ImagePoint((i % w + .5) * step, (i / w + .5) * step)
     operator fun get(i: Int) = photo.pixel(((i % w + .5) * step).toInt(), ((i / w + .5) * step).toInt())
 
+    private fun visible(i: Int) =
+        photo.visible(((i % w + .5) * step).toInt(), ((i / w + .5) * step).toInt())
+
     fun felt(poly: List<ImagePoint>?): Cloth? {
         val bins = IntArray(72)
         val levels = DoubleArray(72)
@@ -240,7 +305,7 @@ private class Grid(private val photo: TablePhoto, maxEdge: Int) {
         var samples = 0
         for (y in h / 8 until h * 7 / 8 step 2) for (x in w / 8 until w * 7 / 8 step 2) {
             val i = y * w + x
-            if (poly != null && !inside(poly, point(i))) continue
+            if (!visible(i) || (poly != null && !inside(poly, point(i)))) continue
             samples++
             val color = get(i)
             val tone = hue(color)
@@ -256,8 +321,8 @@ private class Grid(private val photo: TablePhoto, maxEdge: Int) {
         return Cloth(best, levels[best] / count, chromas[best] / count)
     }
 
-    fun largest(mask: BooleanArray): IntArray {
-        var best = IntArray(0)
+    fun components(mask: BooleanArray, separateTones: Boolean = false): List<IntArray> {
+        val regions = mutableListOf<IntArray>()
         val queue = IntArray(size)
         for (i in mask.indices) {
             if (!mask[i]) continue
@@ -265,22 +330,22 @@ private class Grid(private val photo: TablePhoto, maxEdge: Int) {
             var tail = 1
             queue[0] = i
             mask[i] = false
-            fun visit(n: Int) {
-                if (n in mask.indices && mask[n]) {
+            fun visit(n: Int, from: Int) {
+                if (n in mask.indices && mask[n] && (!separateTones || abs(hue(get(n)) - hue(get(from))) <= 6)) {
                     queue[tail++] = n
                     mask[n] = false
                 }
             }
             while (tail > head) {
                 val j = queue[head++]
-                if (j % w != 0) visit(j - 1)
-                if (j % w < w - 1) visit(j + 1)
-                visit(j + w)
-                visit(j - w)
+                if (j % w != 0) visit(j - 1, j)
+                if (j % w < w - 1) visit(j + 1, j)
+                visit(j + w, j)
+                visit(j - w, j)
             }
-            if (tail > best.size) best = queue.copyOf(tail)
+            if (tail >= max(16, size / 600)) regions += queue.copyOf(tail)
         }
-        return best
+        return regions
     }
 
     /** 3-4 倒角距离，两遍得到非台呢区域到边界的距离，紧邻的球也可能保留不同峰值。 */
@@ -288,7 +353,7 @@ private class Grid(private val photo: TablePhoto, maxEdge: Int) {
         val d = IntArray(size)
         for (y in 1 until h - 1) for (x in 1 until w - 1) {
             val i = y * w + x
-            if (felt.matches(get(i)) || !inside(poly, point(i))) continue
+            if (!visible(i) || !inside(poly, point(i)) || felt.matches(get(i))) continue
             d[i] = min(3 + min(d[i - 1], d[i - w]), 4 + min(d[i - w - 1], d[i - w + 1]))
         }
         for (y in h - 2 downTo 1) for (x in w - 2 downTo 1) {
@@ -312,7 +377,12 @@ private class Grid(private val photo: TablePhoto, maxEdge: Int) {
             if (y + dy !in 0 until h || x + dx !in 0 until w) continue
             val dist = (dx * dx + dy * dy) / (radius * radius)
             if (dist > 2.35 || (dist > .76 && dist < 1.57)) continue
-            val rgb = get(i + dy * w + dx)
+            val sample = i + dy * w + dx
+            if (!visible(sample)) {
+                if (dist <= .76) return null
+                continue
+            }
+            val rgb = get(sample)
             if (dist > 1.5) {
                 outer++
                 if (felt.matches(rgb)) cloth++

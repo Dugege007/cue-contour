@@ -4,7 +4,7 @@
 
 **Android 训练预览**　[试用说明](docs/TRAINING_PREVIEW.md) · [预览验收](docs/tasks/CC-013.md) · [后续建议](docs/NEXT_STEPS.md)
 
-**扫描设计（待实现）**　[只扫最近桌、复用实桌高模与扫描反馈](docs/TABLE_RECONSTRUCTION.md) · [任务索引](docs/tasks/CC-014.md)
+**扫描开发**　[单图框选最近桌](docs/tasks/CC-015.md) · [实桌高模与扫描反馈设计](docs/TABLE_RECONSTRUCTION.md) · [任务索引](docs/tasks/CC-014.md)
 
 进入「随机练习」即可点球换组、查看直进路线和出杆方向的等径瞄准示意。双指缩放，点「调整球位」纠错。点顶部局号可选六种练习示例，或输入数字并调整每组球数。第一次可选「半球切」，生成后查看 30° 切球的半球重叠。设置可换桌和切换极简黑、台呢绿。当前球路仅用于合成练习，见[几何依据](docs/TABLE_GEOMETRY.md)和[CC-005](docs/tasks/CC-005.md)。
 

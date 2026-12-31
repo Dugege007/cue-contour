@@ -53,6 +53,34 @@ class ClothAssistTest {
     }
 
     @Test
+    fun edgeOfAnotherClothPreventsSuggestingTheLargeCentralTable() {
+        for (edgeTone in listOf(0xff188867.toInt(), 0xff15599f.toInt())) {
+            val pixels = IntArray(720 * 1280)
+            for (x in 80..639) for (y in 80..1199) pixels[y * 720 + x] = 0xff188867.toInt()
+            for (x in 0..34) for (y in 760..1279) pixels[y * 720 + x] = edgeTone
+            assertTrue(ClothAssist.corners(TablePhoto(frame, pixels), Practice.table).isEmpty())
+        }
+    }
+
+    @Test
+    fun pixelsFromExcludedAreasCannotGenerateOrClassifyABall() {
+        val bytes = IntArray(720 * 1280) { 0xff248c58.toInt() }
+        for (x in 10..710) for (y in 400..450) {
+            if (hypot(x - 182.0, y - 425.0) < 14 || hypot(x - 460.0, y - 425.0) < 14) {
+                bytes[y * 720 + x] = if (x < 300) -1 else 0xff141316.toInt()
+            }
+        }
+        val photo = TablePhoto(frame, bytes)
+        assertEquals(2, ClothAssist.locate(photo, fit).size)
+        val occluded = TableMask.polygon(frame, listOf(
+            ImagePoint(410.0, 350.0), ImagePoint(540.0, 350.0), ImagePoint(490.0, 540.0),
+        ))
+        val mask = TableMask.polygon(frame, corners).excluding(listOf(occluded))
+        val found = ClothAssist.locate(photo.masked(mask), fit)
+        assertEquals(BallKind.CUE, found.single().observation.kind)
+    }
+
+    @Test
     fun roughInnerCornersAreOnlySuggestedForAWholeClothRegion() {
         val pixels = IntArray(720 * 1280)
         for (x in 80..639) for (y in 80..1199) pixels[y * 720 + x] = 0xff188867.toInt()

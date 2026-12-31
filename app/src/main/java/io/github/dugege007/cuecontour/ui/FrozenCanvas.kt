@@ -18,6 +18,7 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -194,6 +195,16 @@ private fun FrozenCanvas(
             drawImage(image, dstOffset = IntOffset(mapping.left.roundToInt(), mapping.top.roundToInt()), dstSize = area)
             val pts = marks.mapIndexed { i, mark -> active?.takeIf { it.first == i }?.second ?: screen(mark.point) }
             if (corners) {
+                if (pts.size == 4) {
+                    val outside = Path().apply {
+                        fillType = PathFillType.EvenOdd
+                        addRect(Rect(Offset.Zero, size))
+                        moveTo(pts[0].x, pts[0].y)
+                        for (i in 1..3) lineTo(pts[i].x, pts[i].y)
+                        close()
+                    }
+                    drawPath(outside, Color.Black.copy(.58f))
+                }
                 for (i in pts.indices) {
                     if (i == pts.lastIndex && pts.size != 4) break
                     val a = pts[i]

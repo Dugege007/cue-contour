@@ -82,6 +82,54 @@ class ScanScreenTest {
     }
 
     @Test
+    fun stillAndPhotoRequireAnExplicitSingleTableCropBeforeDetection() {
+        val near = listOf(
+            ImagePoint(80.0, 80.0), ImagePoint(640.0, 80.0),
+            ImagePoint(640.0, 1200.0), ImagePoint(80.0, 1200.0),
+        )
+        ui.setContent { ScanScreen(profile, {}, scan) }
+        for (source in listOf(Origin.STILL, Origin.IMPORT)) {
+            val frame = testImage()
+            val paint = Paint()
+            val surface = Canvas(frame.bitmap)
+            paint.color = 0xff2268a2.toInt()
+            surface.drawRect(660f, 80f, 720f, 920f, paint)
+            paint.color = 0xFFFFFFFF.toInt()
+            surface.drawCircle(690f, 320f, 13f, paint)
+            ui.runOnIdle {
+                val shot = FrozenFrame(frame.bitmap, frame.info, source)
+                if (source == Origin.STILL) scan.accept(scan.askForFrame(), shot, profile)
+                else scan.load(profile) { shot }
+            }
+            ui.waitUntil(12000) { scan.status == null }
+            assertTrue(scan.ambiguous)
+            assertTrue(scan.points.isEmpty())
+            ui.onNodeWithText("单图无法判断远近", substring = true).assertExists()
+            val check = "已框选最近桌，检查球位"
+            ui.onNodeWithText(check).assertIsNotEnabled()
+            ui.runOnIdle {
+                scan.corners(near)
+                scan.locate(profile)
+                assertNotNull(scan.problem)
+                assertNull(scan.session)
+                scan.corners(near.map { if (it.xPx > 600) it.copy(xPx = 715.0) else it })
+            }
+            click(check)
+            ui.waitUntil(12000) { scan.status == null }
+            ui.onNodeWithText("框内无法分出", substring = true).assertExists()
+            assertNull(scan.session)
+            ui.runOnIdle { scan.corners(near) }
+            click(check)
+            ui.waitUntil(12000) { scan.status == null }
+            assertEquals(4, scan.session?.initialCandidates)
+            assertEquals(source, scan.session?.origin)
+            ui.onNodeWithText("手动框选 · 定格分析").assertExists()
+            ui.runOnIdle { scan.nextRound() }
+            assertFalse(scan.ambiguous)
+        }
+    }
+
+    @Test
     fun staleFramesCannotCrossCancelTableChangeOrRound() {
         val frame = testImage()
         ui.runOnIdle {

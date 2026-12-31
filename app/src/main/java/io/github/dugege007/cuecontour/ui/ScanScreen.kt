@@ -85,8 +85,9 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
     val compare = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val ticket = comparisonTicket
         comparisonTicket = null
-        if (ticket != null && uri != null) {
-            scan.compare(ticket) { FrozenFrame.read(context.contentResolver, uri) }
+        if (ticket != null) {
+            if (uri == null) scan.cancelComparison(ticket)
+            else scan.compare(ticket) { FrozenFrame.read(context.contentResolver, uri) }
         }
     }
     DisposableEffect(owner) {
@@ -98,6 +99,7 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
     val image = scan.frame
+    val supplement = scan.supplement
     val session = scan.session
     val pose = scan.camera
     var armed by remember(scan.round) { mutableStateOf(false) }
@@ -147,6 +149,7 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
     BackHandler(enabled = !live || scan.status != null || busyRecording) {
         when {
             scan.status != null -> scan.cancel()
+            supplement != null -> scan.discardSupplement()
             session != null -> leave(ScanExit.CALIBRATE)
             live -> leave(ScanExit.HOME)
             else -> leave(ScanExit.RESCAN)
@@ -219,7 +222,9 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
         } else {
             Column(Modifier.fillMaxSize()) {
                 Surface(Modifier.fillMaxWidth().weight(1f), color = MaterialTheme.colorScheme.background) {
-                    if (session == null || pose == null) {
+                    if (supplement != null) {
+                        CalibrationScreen(scan,supplement.image,profile,scan::discardSupplement,{},supplement)
+                    } else if (session == null || pose == null) {
                         CalibrationScreen(scan, requireNotNull(image), profile,
                             { leave(ScanExit.RESCAN) }, { chooseTable = true })
                     } else {
@@ -231,11 +236,12 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                             round = scan.round.takeIf { session.origin == Origin.STILL },
                             afterConfirm = { RememberTable(scan, record.active) },
                             review = scan.review,
-                            addPhoto = {
-                                comparisonTicket = scan.requestComparison()
+                            addPhoto = { manual ->
+                                comparisonTicket = scan.requestComparison(manual)
                                 if (comparisonTicket != null) {
                                     try { compare.launch(arrayOf("image/*")) }
                                     catch (_: ActivityNotFoundException) {
+                                        comparisonTicket?.let(scan::cancelComparison)
                                         comparisonTicket = null
                                         scan.problem = "设备没有图片选择器"
                                     }
@@ -443,12 +449,19 @@ private fun LiveScan(
 @Composable
 internal fun CalibrationScreen(
     scan: ScanState, image: FrozenFrame, profile: TableProfiles, reset: () -> Unit, table: () -> Unit,
+    supplement: ScanState.Supplement? = null,
 ) {
-    val points = scan.points
+    val points = supplement?.points ?: scan.points
+    val ambiguous = supplement == null && scan.ambiguous
+    fun update(next: List<ImagePoint>) {
+        if (supplement == null) scan.corners(next) else scan.supplementCorners(image,next)
+    }
     val message = when {
         scan.problem != null -> scan.problem!!
-        scan.ambiguous && points.isEmpty() -> "单图无法判断远近。请从短边起顺时针框选最近桌的四角。"
-        scan.ambiguous && points.size == 4 -> "请确认亮区只包含最近桌，金线为短边。看不全四角请重扫。"
+        ambiguous && points.isEmpty() -> "单图无法判断远近。请从短边起顺时针框选最近桌的四角。"
+        ambiguous && points.size == 4 -> "请确认亮区只包含最近桌，金线为短边。看不全四角请重扫。"
+        supplement != null && points.isEmpty() -> "请从短边起，顺时针点出补图的四个内沿交点。看不全时请取消补图。"
+        supplement != null && points.size == 4 -> "拖动圆点对齐内沿，金线为短边。只用于对照，保留原图球位。"
         points.isEmpty() -> "请补拍全桌，或从一条短边起，顺时针点四个库边内沿交点。"
         points.size == 1 -> "点同一条短边的另一个内角，随后按顺时针继续。"
         points.size < 4 -> "继续沿顺时针点第 ${points.size + 1} 个内沿交点。"
@@ -462,37 +475,48 @@ internal fun CalibrationScreen(
                 color = if (scan.problem == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
             val pad = PaddingValues(horizontal = 4.dp)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                TextButton({ scan.corners(emptyList()) },contentPadding = pad) { Text("重选") }
-                TextButton({ scan.corners(points.dropLast(1)) }, enabled = points.isNotEmpty(),
+                TextButton({ update(emptyList()) },contentPadding = pad) { Text("重选") }
+                TextButton({ update(points.dropLast(1)) }, enabled = points.isNotEmpty(),
                     contentPadding = pad) { Text("撤回") }
-                TextButton({ scan.corners(points.drop(1) + points.first()) }, enabled = points.size == 4,
+                TextButton({ update(points.drop(1) + points.first()) }, enabled = points.size == 4,
                     contentPadding = pad) { Text("换短边") }
-                TextButton(reset, contentPadding = pad) { Text("重扫") }
+                TextButton(reset, contentPadding = pad) { Text(if (supplement == null) "重扫" else "取消补图") }
             }
             Button(
-                { scan.locate(profile, manualNearTable = scan.ambiguous) }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                {
+                    if (supplement == null) scan.locate(profile,manualNearTable=ambiguous)
+                    else scan.submitSupplement(supplement)
+                }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 enabled = points.size == 4 && scan.status == null,
                 contentPadding = PaddingValues(horizontal = 6.dp),
-            ) { Text(if (scan.ambiguous) "已框选最近桌，检查球位" else "检查球位") }
+            ) { Text(when {
+                supplement != null -> "加入对照"
+                ambiguous -> "已框选最近桌，检查球位"
+                else -> "检查球位"
+            }) }
         }
     }
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("四点标定", "${image.origin.label} · ${image.info.widthPx} × ${image.info.heightPx}", reset, backLabel = "返回取景") {
-            TextButton(table) {
-                Text(if (scan.reference == null) profile.title else "手选 · ${scan.table(profile).widthMm.mmText()}")
+        if (supplement != null) {
+            ScreenHeader("补图标定","第 ${supplement.review.count+1} 张 · 仅用于对照",reset,backLabel="返回原图")
+        } else {
+            ScreenHeader("四点标定", "${image.origin.label} · ${image.info.widthPx} × ${image.info.heightPx}", reset, backLabel = "返回取景") {
+                TextButton(table) {
+                    Text(if (scan.reference == null) profile.title else "手选 · ${scan.table(profile).widthMm.mmText()}")
+                }
             }
         }
         BoxWithConstraints(Modifier.weight(1f)) {
             if (maxWidth > maxHeight && maxWidth >= 440.dp) {
                 val panel = minOf(330.dp, maxWidth * .49f)
                 Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                    CornerCanvas(image, points, scan::corners, Modifier.weight(1f).fillMaxHeight())
+                    CornerCanvas(image, points, ::update, Modifier.weight(1f).fillMaxHeight())
                     controls(Modifier.width(panel))
                 }
             } else {
                 val limit = maxHeight * .47f
                 Column(Modifier.fillMaxSize()) {
-                    CornerCanvas(image, points, scan::corners, Modifier.weight(1f).fillMaxWidth())
+                    CornerCanvas(image, points, ::update, Modifier.weight(1f).fillMaxWidth())
                     controls(Modifier.fillMaxWidth().heightIn(max = limit))
                 }
             }

@@ -8,12 +8,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.dugege007.cuecontour.capture.PhotoReview
 
 @Composable
 internal fun PhotoReviewPanel(
-    review: PhotoReview, preview: Boolean, toggle: () -> Unit, request: () -> Unit,
+    review: PhotoReview, preview: Boolean, toggle: () -> Unit, request: (manual: Boolean) -> Unit,
 ) {
     var explain by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
@@ -25,6 +27,10 @@ internal fun PhotoReviewPanel(
             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }
     if (preview || review.count > 1 || report.zoneViews.containsValue(0)) PhotoCoverage(report)
+    if (review.manualSupplements > 0) {
+        Text("共 ${review.count} 张 · ${review.manualSupplements} 张补图经手动标定",
+            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (review.available) {
@@ -39,6 +45,7 @@ internal fun PhotoReviewPanel(
             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }
     if (explain) {
+        var manual by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { explain = false },
             title = { Text("选择同一局的照片") },
@@ -47,9 +54,15 @@ internal fun PhotoReviewPanel(
                     Text("请确认球没有动过，换个角度拍全同一张桌的四角。最多对照 8 张照片。")
                     Spacer(Modifier.height(10.dp))
                     Text("只用于本次核对，不保存照片，也不会替换已经调整的球位。")
+                    Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
+                        Text("先核对补图四角",Modifier.weight(1f))
+                        Switch(manual,{ manual = it },Modifier.testTag("manualSupplement").semantics {
+                            contentDescription = "先核对补图四角"
+                        })
+                    }
                 }
             },
-            confirmButton = { TextButton({ explain = false; request() }) { Text("选择对照图") } },
+            confirmButton = { TextButton({ explain = false; request(manual) }) { Text("选择对照图") } },
             dismissButton = { TextButton({ explain = false }) { Text("取消") } },
         )
     }

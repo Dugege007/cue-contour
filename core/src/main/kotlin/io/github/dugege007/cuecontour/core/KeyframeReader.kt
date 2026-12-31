@@ -1,6 +1,6 @@
 package io.github.dugege007.cuecontour.core
 
-/** 受控多视角输入。多片台布或缺角直接退回，不对每个背景目标逐一尝试精识。 */
+/** 受控多视角输入。多片台布一律退回。人工四角只在单桌照片中作为显式输入。 */
 class KeyframeReader(private val table: TableSpec, private val band: RailBand? = null) {
     enum class Failure { MULTIPLE, INCOMPLETE, EDGE, INVALID }
 
@@ -13,8 +13,21 @@ class KeyframeReader(private val table: TableSpec, private val band: RailBand? =
         val survey = ClothAssist.survey(photo, table)
         if (survey.ambiguous) return Result.Skip(Failure.MULTIPLE)
         if (survey.suggestion.size != 4) return Result.Skip(Failure.INCOMPLETE)
+        return extract(key,photo,survey.suggestion)
+    }
+
+    /** 手标的是台面内沿，不能再按顶面接缝二次偏移。也不能把多桌裁成一桌后冒充单桌。 */
+    fun readMarked(key: ScanKey, photo: TablePhoto, points: List<ImagePoint>): Result {
+        if (band != null) return Result.Skip(Failure.EDGE)
+        val regions = ClothAssist.regions(photo)
+        if (regions.size > 1) return Result.Skip(Failure.MULTIPLE)
+        if (regions.isEmpty() || points.size != 4) return Result.Skip(Failure.INCOMPLETE)
+        return extract(key,photo,points)
+    }
+
+    private fun extract(key: ScanKey, photo: TablePhoto, points: List<ImagePoint>): Result {
         return try {
-            val initial = CameraCalibration.fit(table, photo.info, survey.suggestion)
+            val initial = CameraCalibration.fit(table, photo.info, points)
             val camera = if (band == null) initial else band.refine(photo, initial) ?: return Result.Skip(Failure.EDGE)
             val balls = ClothAssist.locate(photo, camera, refineContour = band != null)
             Result.Read(ScanView.fromCamera(key, camera, balls.map { it.observation },

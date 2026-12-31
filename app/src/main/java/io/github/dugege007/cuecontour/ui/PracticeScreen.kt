@@ -131,7 +131,7 @@ internal fun TrainingBoard(
     onDetail: (() -> Unit)? = null,
     afterConfirm: @Composable () -> Unit = {},
     review: PhotoReview? = null,
-    addPhoto: () -> Unit = {},
+    addPhoto: (manual: Boolean) -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     var viewing by rememberSaveable(session.confirmed) { mutableStateOf(false) }

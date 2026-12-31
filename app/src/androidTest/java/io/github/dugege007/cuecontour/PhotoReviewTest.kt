@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -26,7 +27,10 @@ class PhotoReviewTest {
     private val profile = TableProfiles.STUDY
 
     // 用独立针孔相机画四边形和球，补图端只接收像素。
-    private fun render(time: Long, degrees: Double, multiple: Boolean = false): FrozenFrame {
+    private fun render(
+        time: Long, degrees: Double, multiple: Boolean = false,
+        spill: Boolean = false, corners: MutableList<ImagePoint>? = null,
+    ): FrozenFrame {
         val theta = degrees * PI / 180
         val bitmap = Bitmap.createBitmap(1600, 1200, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
@@ -41,11 +45,14 @@ class PhotoReviewTest {
         val path = Path()
         for ((i, corner) in listOf(-630 to -1270, 630 to -1270, 630 to 1270, -630 to 1270).withIndex()) {
             val (x,y) = project(corner.first.toDouble(), corner.second.toDouble(), .0)
+            corners?.add(ImagePoint(x.toDouble(),y.toDouble()))
             if (i == 0) path.moveTo(x,y) else path.lineTo(x,y)
         }
         path.close()
         paint.color = 0xff228757.toInt()
         canvas.drawPath(path, paint)
+        // 相邻同色横幅接触图像边缘，令外轮廓无法代表仍清晰可见的四个内沿交点。
+        if (spill) canvas.drawRect(.0f,535f,800f,575f,paint)
         if (multiple) {
             paint.color = 0xff2268a2.toInt()
             canvas.drawRect(10f, 40f, 190f, 1120f, paint)
@@ -73,12 +80,100 @@ class PhotoReviewTest {
         assertEquals(1, scan.review?.count)
     }
 
-    private fun offer(frame: FrozenFrame) {
-        ui.runOnIdle { scan.compare(requireNotNull(scan.requestComparison())) { frame } }
+    private fun offer(frame: FrozenFrame, manual: Boolean = false) {
+        ui.runOnIdle { scan.compare(requireNotNull(scan.requestComparison(manual))) { frame } }
         ui.waitUntil(15000) { scan.status == null }
     }
 
     private fun click(label: String) = ui.onNodeWithText(label).performScrollTo().performClick()
+
+    @Test
+    fun failedOutlineCanUseFourTapsWithoutReplacingTheInitialEditOrItsUndo() {
+        start()
+        ui.runOnIdle {
+            val session = requireNotNull(scan.session)
+            val first = session.draft.balls.first()
+            scan.session = session.withEdit(session.draft.edit(first.id,first.center + Vec(28.0,.0)))
+        }
+        val first = scan.frame
+        val session = scan.session
+        val camera = scan.camera
+        val original = scan.points
+        val expected = mutableListOf<ImagePoint>()
+        val other = render(2,34.0,spill=true,corners=expected)
+        offer(other)
+        ui.onNodeWithText("补图标定").assertExists()
+        ui.onNodeWithText("加入对照").assertIsNotEnabled()
+        ui.onNodeWithText("确认球位").assertDoesNotExist()
+        assertSame(other,scan.supplement?.image)
+        assertTrue(scan.supplement!!.points.isEmpty())
+        for (corner in expected) {
+            ui.onNodeWithTag("corners").performTouchInput {
+                val pt = FitFrame(1600,1200,width,height).screen(corner)
+                click(Offset(pt.xPx.toFloat(),pt.yPx.toFloat()))
+            }
+            ui.waitForIdle()
+        }
+        ui.onNodeWithText("加入对照").assertIsEnabled()
+        click("加入对照")
+        ui.waitUntil(15000) { scan.status == null }
+        assertNull(scan.problem)
+        assertNull(scan.supplement)
+        ui.onNodeWithText("共 2 张 · 1 张补图经手动标定").assertExists()
+        assertEquals(2,scan.review?.count)
+        assertSame(session,scan.session)
+        assertSame(first,scan.frame)
+        assertSame(camera,scan.camera)
+        assertEquals(original,scan.points)
+        click("撤销")
+        assertNotEquals(session?.draft?.balls,scan.session?.draft?.balls)
+    }
+
+    @Test
+    fun manualReviewCanRetryOrCancelButCannotTakeANeighbourOrOverwriteAnotherRound() {
+        start()
+        click("补一张照片")
+        ui.onNodeWithTag("manualSupplement").assertIsOff().performClick().assertIsOn()
+        ui.onNodeWithText("取消").performClick()
+        val prior = scan.review
+        val session = scan.session
+        offer(render(2,34.0,multiple=true),manual=true)
+        assertNull(scan.supplement)
+        assertTrue(scan.problem.orEmpty().contains("多张桌"))
+        val frame = render(3,34.0)
+        offer(frame,manual=true)
+        val old = requireNotNull(scan.supplement)
+        assertEquals(4,old.points.size)
+        ui.runOnIdle { scan.pause() }
+        assertSame(old,scan.supplement)
+        click("撤回")
+        assertEquals(3,scan.supplement?.points?.size)
+        ui.runOnIdle {
+            scan.submitSupplement(old)
+            assertNull(scan.status)
+            scan.supplementCorners(frame,old.points.reversed())
+        }
+        click("加入对照")
+        ui.waitUntil(15000) { scan.status == null }
+        assertTrue(scan.problem.orEmpty().contains("顺时针"))
+        assertSame(session,scan.session)
+        assertSame(prior,scan.review)
+        click("取消补图")
+        assertNull(scan.supplement)
+        assertNull(scan.problem)
+        assertSame(prior,scan.review)
+        offer(render(4,34.0),manual=true)
+        ui.runOnIdle {
+            val attempt = requireNotNull(scan.supplement)
+            scan.nextRound()
+            scan.supplementCorners(attempt.image,old.points)
+            scan.submitSupplement(attempt)
+        }
+        assertNull(scan.supplement)
+        assertNull(scan.status)
+        assertNull(scan.review)
+        assertNull(scan.session)
+    }
 
     @Test
     fun supplementalPictureIsReadOnlyAndLeavesTheEditedDraftAndUndoHistoryIntact() {
@@ -158,6 +253,9 @@ class PhotoReviewTest {
         assertTrue(scan.problem.orEmpty().contains("多张桌"))
         val opened = AtomicBoolean()
         ui.runOnIdle {
+            val dismissed = requireNotNull(scan.requestComparison(manual=true))
+            scan.cancelComparison(dismissed)
+            scan.compare(dismissed) { opened.set(true); render(4, 35.0) }
             val old = requireNotNull(scan.requestComparison())
             scan.cancel()
             scan.compare(old) { opened.set(true); render(4, 35.0) }

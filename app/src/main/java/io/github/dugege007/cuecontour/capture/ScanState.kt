@@ -38,6 +38,14 @@ internal class ScanState : ViewModel() {
         private set
     var review by mutableStateOf<PhotoReview?>(null)
         private set
+    /** 只保留本次未提交的补图。首图相机、角点和编辑栈始终由原球局持有。 */
+    internal class Supplement(
+        val image: FrozenFrame, val points: List<ImagePoint>, val original: TrainingSession, val review: PhotoReview,
+    )
+    var supplement by mutableStateOf<Supplement?>(null)
+        private set
+    private class Picker(val original: TrainingSession, val review: PhotoReview, val manual: Boolean)
+    private var picker: Picker? = null
     var camera by mutableStateOf<CameraCalibration?>(null)
         private set
     var session by mutableStateOf<TrainingSession?>(null)
@@ -111,6 +119,8 @@ internal class ScanState : ViewModel() {
         job?.cancel()
         job = null
         status = null
+        picker = null
+        supplement = null
     }
 
     /** 退到后台立即撤销跟踪。系统选图器托管期间保留尚未交回的选图票。 */
@@ -236,25 +246,69 @@ internal class ScanState : ViewModel() {
         }
     }
 
-    fun requestComparison(): Long? {
-        if (session?.confirmed != false || review?.canAdd != true || status != null) return null
+    fun requestComparison(manual: Boolean = false): Long? {
+        val active = session ?: return null
+        val prior = review ?: return null
+        if (active.confirmed || !prior.canAdd || status != null || supplement != null) return null
         cancel()
+        picker = Picker(active,prior,manual)
         return serial
     }
 
     fun compare(ticket: Long, read: () -> FrozenFrame) {
-        val previous = review ?: return
-        if (ticket != serial || !previous.canAdd || session?.confirmed != false) return
+        val current = picker ?: return
+        if (ticket != serial) return
+        picker = null
+        if (session !== current.original || review !== current.review) return
+        comparePhoto(current.original,current.review,current.manual,null,read)
+    }
+
+    fun cancelComparison(ticket: Long) {
+        if (ticket == serial) picker = null
+    }
+
+    fun supplementCorners(image: FrozenFrame, next: List<ImagePoint>) {
+        val prior = supplement ?: return
+        if (image !== prior.image || status != null || session !== prior.original || review !== prior.review) return
+        require(next.size <= 4)
+        supplement = Supplement(image,next.toList(),prior.original,prior.review)
+        problem = null
+    }
+
+    fun submitSupplement(input: Supplement) {
+        if (supplement !== input || status != null || input.points.size != 4 ||
+            session !== input.original || review !== input.review) return
+        comparePhoto(input.original,input.review,false,input) { input.image }
+    }
+
+    fun discardSupplement() {
+        if (supplement == null) return
         cancel()
+        problem = null
+    }
+
+    private fun comparePhoto(
+        before: TrainingSession, previous: PhotoReview, manual: Boolean, pending: Supplement?, read: () -> FrozenFrame,
+    ) {
+        cancel()
+        supplement = pending
         val request = serial
-        val before = session
         problem = null
         status = "正在核对共同球位"
         job = viewModelScope.launch {
             try {
                 val other = withContext(Dispatchers.IO) { read() }
-                val change = withContext(Dispatchers.Default) { previous.add(other) }
-                if (request != serial || session !== before || review !== previous) return@launch
+                val change = withContext(Dispatchers.Default) { previous.add(other,manual,pending?.points) }
+                if (request != serial) return@launch
+                if (session !== before || review !== previous) {
+                    supplement = null
+                    return@launch
+                }
+                supplement = when {
+                    change.mark != null -> Supplement(other,change.mark,before,previous)
+                    change.review === previous -> pending
+                    else -> null
+                }
                 review = change.review
                 problem = change.message
             } catch (e: CancellationException) {

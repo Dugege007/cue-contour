@@ -62,12 +62,36 @@ class KeyframeReaderTest {
     }
 
     @Test
+    fun suppliedIntersectionsOnlyRecoverASingleVisibleCloth() {
+        val reader = KeyframeReader(table)
+        val pixels = IntArray(900*1600) { 0xff188867.toInt() }
+        val camera = CameraCalibration.fit(table,info,base)
+        val center = TablePoint(430.0,1320.0)
+        val ball = camera.ballPixel(center)
+        for (dx in -18..18) for (dy in -18..18) {
+            if (hypot(dx.toDouble(),dy.toDouble()) <= camera.radiusPx(center)) {
+                pixels[(ball.yPx.toInt()+dy)*900+ball.xPx.toInt()+dx] = 0xffce3231.toInt()
+            }
+        }
+        val photo = TablePhoto(info,pixels)
+        assertIs<KeyframeReader.Result.Skip>(reader.read(key,photo))
+        val found = assertIs<KeyframeReader.Result.Read>(reader.readMarked(key,photo,base))
+        assertTrue(found.view.balls.single().center.distanceTo(center) < 4)
+        assertEquals(KeyframeReader.Result.Skip(KeyframeReader.Failure.INVALID),
+            reader.readMarked(key,photo,base.reversed()))
+        assertIs<KeyframeReader.Result.Skip>(reader.readMarked(key,TablePhoto(info,IntArray(pixels.size)),base))
+        assertIs<KeyframeReader.Result.Skip>(KeyframeReader(table,RailBand(44.0,42.0)).readMarked(key,photo,base))
+    }
+
+    @Test
     fun multipleClothsAndCroppedFrameAreNeverSentToFusion() {
         val read = KeyframeReader(table)
         val pixels = IntArray(900 * 1600)
         for (y in 100..1499) for (x in 120..780) pixels[y*900+x] = 0xff188867.toInt()
         for (y in 200..1279) for (x in 5..45) pixels[y*900+x] = 0xff15599f.toInt()
         assertEquals(KeyframeReader.Result.Skip(KeyframeReader.Failure.MULTIPLE), read.read(key, TablePhoto(info,pixels)))
+        assertEquals(KeyframeReader.Result.Skip(KeyframeReader.Failure.MULTIPLE),
+            read.readMarked(key,TablePhoto(info,pixels),base))
         pixels.fill(0xff188867.toInt())
         assertEquals(KeyframeReader.Result.Skip(KeyframeReader.Failure.INCOMPLETE), read.read(key, TablePhoto(info,pixels)))
     }

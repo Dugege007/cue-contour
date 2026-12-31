@@ -26,9 +26,11 @@ internal class PreviewRegistration(
     )
 
     inner class Lease internal constructor(
-        val key: ScanKey, val table: TableSpec, internal val shared: Boolean,
+        val key: ScanKey, val table: TableSpec, internal val shared: Boolean, private val available: () -> Boolean,
     ) {
-        private val tracker = SpatialTracker(key,table,nearest,lifetimeNs) { active === this && (shared || !recording()) }
+        private val tracker = SpatialTracker(key,table,nearest,lifetimeNs) {
+            active === this && available() && (shared || !recording())
+        }
 
         /** 计算在帧线程执行。不得持有 ImageProxy 或在求解完成后套用下一帧的裁剪。 */
         fun solve(
@@ -55,16 +57,18 @@ internal class PreviewRegistration(
 
         fun current(nowNs: Long): TrackedFrame? {
             if (active !== this) return null
-            if (!shared && recording()) {
+            if (!available() || !shared && recording()) {
                 close()
                 return null
             }
             return tracker.active(nowNs)
         }
 
+        fun realign() { tracker.pause() }
+
         private fun accepts(ticket: TableDecision.Selected, nowNs: Long): Boolean {
             if (active !== this || key.targetEpoch != ticket.epoch) return false
-            if (!shared && recording()) {
+            if (!available() || !shared && recording()) {
                 close()
                 return false
             }
@@ -79,12 +83,12 @@ internal class PreviewRegistration(
 
     fun begin(
         key: ScanKey, table: TableSpec, ticket: TableDecision.Selected, nowNs: Long,
-        sharesRecordingCamera: Boolean,
+        sharesRecordingCamera: Boolean, available: () -> Boolean = { true },
     ): Result {
-        if (ticket.epoch != key.targetEpoch || !nearest.accepts(ticket,nowNs)) return Result.NoTarget
+        if (!available() || ticket.epoch != key.targetEpoch || !nearest.accepts(ticket,nowNs)) return Result.NoTarget
         if (!sharesRecordingCamera && recording()) return Result.RecordingConflict
         stop()
-        return Result.Open(Lease(key,table,sharesRecordingCamera).also { active = it })
+        return Result.Open(Lease(key,table,sharesRecordingCamera,available).also { active = it })
     }
 
     fun stop() { active?.close() }

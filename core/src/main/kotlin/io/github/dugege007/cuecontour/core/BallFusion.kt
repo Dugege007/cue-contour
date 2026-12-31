@@ -85,25 +85,77 @@ class BallFusion(private val key: ScanKey, private val table: TableSpec) {
         center = TablePoint(table.widthMm - hit.center.xMm, table.heightMm - hit.center.yMm),
     )
 
-    private fun sample(view: ScanView, hit: LocatedBall, flip: Boolean): Sample {
+    private class View(
+        val azimuth: Double?, val balls: List<LocatedBall>, val quality: Double,
+        val visibleZones: Set<TableZone>, val oriented: Boolean, val radiusPx: (TablePoint) -> Double,
+    )
+
+    private fun sample(view: View, hit: LocatedBall, flip: Boolean): Sample {
         val original = if (flip) reversed(hit) else hit
-        val pixels = view.camera.radiusPx(original.center)
+        val pixels = view.radiusPx(original.center)
         val weight = view.quality * hit.observation.confidence * (pixels / 12.0).coerceIn(.4, 1.5)
         return Sample(hit.center, hit.observation.kind, weight.coerceAtLeast(.01))
     }
 
     /** 第一帧定义方向，后续角点可能从另一条短边起算。运动信号只在当前票和当前时序中有效。 */
     fun offer(view: ScanView, ballMoved: Boolean = false): ViewDecision {
-        if (stopped || view.key != key || !view.table.sameGeometry(table) || view.info.timestampNs <= latest) {
-            return ViewDecision.STALE
+        if (!accepts(view.key,view.table,view.info)) return ViewDecision.STALE
+        if (!ballMoved && (view.camera.metricResidual > .15 || (view.pocketErrorMm ?: .0) > diameter * .6)) {
+            return ViewDecision.UNRELIABLE
         }
-        latest = view.info.timestampNs
+        return merge(View(view.azimuth,view.balls,view.quality,view.visibleZones,false,
+            view.camera::radiusPx),ballMoved)
+    }
+
+    /** 已独立定向时只按本帧原图内参求球心。球的排列不得重新决定桌轴。 */
+    fun offerTracked(
+        frame: TrackedFrame, nowNs: Long, info: FrameInfo, balls: List<BallObservation>,
+        checked: Set<TableZone>, sharpness: Double, ballMoved: Boolean = false,
+    ): ViewDecision {
+        val camera = frame.camera
+        if (!frame.valid(nowNs) || info != camera.info || !accepts(frame.key,frame.table,info)) return ViewDecision.STALE
         if (ballMoved) {
             invalidate()
             return ViewDecision.MOVED
         }
-        if (view.quality < .15 || view.camera.metricResidual > .15 ||
-            (view.pocketErrorMm ?: .0) > diameter * .6 || view.balls.isEmpty()) return ViewDecision.UNRELIABLE
+        if (balls.size !in 1..16 || sharpness !in .0..1.0) return ViewDecision.UNRELIABLE
+        val radius = diameter/2
+        val hits = balls.map { b ->
+            if (!frame.owns(b.center)) return ViewDecision.UNRELIABLE
+            val center = camera.ray(b.center).plane(radius) ?: return ViewDecision.UNRELIABLE
+            if (center.xMm !in .0..table.widthMm || center.yMm !in .0..table.heightMm) return ViewDecision.UNRELIABLE
+            LocatedBall(center,b)
+        }
+        val eye = camera.eye
+        val dx = eye.x-table.widthMm/2
+        val dy = eye.y-table.heightMm/2
+        val direction = if (hypot(dx,dy) > .15*eye.z) atan2(dy,dx) else null
+        val f = min(camera.optics.fxPx,camera.optics.fyPx)
+        val zones = checked.filterTo(mutableSetOf()) { zone ->
+            (0..24).all { i ->
+                val x = table.widthMm * ((zone.ordinal%2)+(i%5+.5)/5) / 2
+                val y = table.heightMm * ((zone.ordinal/2)+(i/5+.5)/5) / 3
+                camera.project(ModelPoint(x,y,radius))?.let(frame::owns) == true
+            }
+        }
+        return merge(View(direction,hits,sharpness,zones,true) { point ->
+            val depth = camera.cameraPoint(point.atHeight(radius)).z
+            if (depth > radius) radius*f/depth else .0
+        },false)
+    }
+
+    private fun accepts(context: ScanKey, spec: TableSpec, info: FrameInfo): Boolean {
+        if (stopped || context != key || !spec.sameGeometry(table) || info.timestampNs <= latest) return false
+        latest = info.timestampNs
+        return true
+    }
+
+    private fun merge(view: View, ballMoved: Boolean): ViewDecision {
+        if (ballMoved) {
+            invalidate()
+            return ViewDecision.MOVED
+        }
+        if (view.quality < .15 || view.balls.isEmpty()) return ViewDecision.UNRELIABLE
         val original = view.balls
         var flip = false
         var offset = Vec(.0, .0)
@@ -111,12 +163,15 @@ class BallFusion(private val key: ScanKey, private val table: TableSpec) {
         if (tracks.isNotEmpty()) {
             val refs = tracks.map { it.current }
             val forward = BallAssociation.align(refs, original, diameter)
-            val reverse = BallAssociation.align(refs, original.map(::reversed), diameter)
-            flip = reverse.score > forward.score
-            val winner = if (flip) reverse else forward
-            val required = max(3, ceil(.45 * min(refs.size, original.size)).toInt())
+            val reverse = if (view.oriented) null else BallAssociation.align(refs, original.map(::reversed), diameter)
+            flip = reverse != null && reverse.score > forward.score
+            val winner = if (flip) requireNotNull(reverse) else forward
+            val count = min(refs.size,original.size)
+            val required = max(if (view.oriented) min(3,count) else 3, ceil(.45 * count).toInt())
             if (winner.links.size < required) return ViewDecision.CONFLICT
-            if (abs(forward.score - reverse.score) < max(.85, winner.score * .22)) return ViewDecision.SYMMETRIC
+            if (reverse != null && abs(forward.score - reverse.score) < max(.85, winner.score * .22)) {
+                return ViewDecision.SYMMETRIC
+            }
             if (winner.links.map { it.errorMm }.median() > diameter * .31) return ViewDecision.CONFLICT
             matches = winner.links
             offset = winner.offset
@@ -150,7 +205,7 @@ class BallFusion(private val key: ScanKey, private val table: TableSpec) {
             val point = TablePoint(table.widthMm * (.25 + .5 * (zone.ordinal % 2)),
                 table.heightMm * ((zone.ordinal / 2) + .5) / 3.0)
             val local = if (flip) TablePoint(table.widthMm - point.xMm, table.heightMm - point.yMm) else point
-            if (view.camera.radiusPx(local) >= 6) seen[zone.ordinal]++
+            if (view.radiusPx(local) >= 6) seen[zone.ordinal]++
         }
         return if (flip) ViewDecision.REVERSED else ViewDecision.ACCEPTED
     }

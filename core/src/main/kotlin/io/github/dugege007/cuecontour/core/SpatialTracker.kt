@@ -18,6 +18,8 @@ class TrackedFrame internal constructor(
     val stampNs get() = camera.info.timestampNs
     fun valid(nowNs: Long) = checkTime(nowNs)
 
+    internal fun owns(pixel: ImagePoint) = mask.contains(pixel)
+
     internal fun screen(p: ModelPoint): ImagePoint? {
         val raw = camera.project(p) ?: return null
         if (!mask.contains(raw)) return null

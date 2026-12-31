@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.compose.runtime.*
 import io.github.dugege007.cuecontour.core.*
 import io.github.dugege007.cuecontour.history.ArchivedTable
+import io.github.dugege007.cuecontour.history.TableCatalog
 import io.github.dugege007.cuecontour.ui.TrainingSession
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -37,7 +38,8 @@ internal class ScanState : ViewModel() {
     var problem by mutableStateOf<String?>(null)
     var status by mutableStateOf<String?>(null)
         private set
-    private var serial = 0L
+    @Volatile private var serial = 0L
+    @Volatile private var tracking = 0L
     private var job: Job? = null
 
     fun nextRound(keepSelection: Boolean = false) {
@@ -58,7 +60,34 @@ internal class ScanState : ViewModel() {
     fun cancel() {
         serial++
         job?.cancel()
+        job = null
         status = null
+    }
+
+    /** 退到后台立即撤销跟踪。系统选图器托管期间保留尚未交回的选图票。 */
+    fun pause() {
+        tracking++
+        if (job?.isActive == true) cancel()
+    }
+
+    override fun onCleared() {
+        cancel()
+        super.onCleared()
+    }
+
+    /** 只为正在取景且没有手动锁定的局次接入独立量测。不能消费定格四角。 */
+    fun beginRevisit(
+        nearest: NearestTable, target: TableDecision.Selected, measurements: TableShape, strip: RailStrip,
+        catalog: TableCatalog, registration: PreviewRegistration, nowNs: () -> Long,
+    ): TableRevisit? {
+        if (custom != null || reference != null || frame != null || session != null || status != null ||
+            !catalog.current() || catalog.unreadable > 0 || !measurements.identifiable() ||
+            !nearest.accepts(target,nowNs())) return null
+        val token = serial
+        val source = ++tracking
+        val key = ScanKey("${round.session}-$token-$source",target.epoch,round.number.toLong())
+        return TableRevisit(LandmarkReader(key,nearest,measurements,strip),catalog,registration,
+            { serial == token && tracking == source },nowNs)
     }
 
     fun setProfile(choice: TableProfiles?) {

@@ -1,0 +1,143 @@
+package io.github.dugege007.cuecontour.capture
+
+import io.github.dugege007.cuecontour.core.*
+import io.github.dugege007.cuecontour.history.ArchivedTable
+import io.github.dugege007.cuecontour.history.TableCatalog
+
+/** 按内沿基准量过的固定控制点。fraction 指此段的实测位置，不取图像上的等分点。 */
+internal data class RailControl(val rail: RailId, val fraction: Double, val pixel: ImagePoint) {
+    init { require(fraction in .0..1.0) }
+}
+
+/** 同一帧、同一临时桌轴下的两组观测。六袋数据只可用于验证，不能参与拟合。 */
+internal class RevisitFrame(
+    val ticket: TableDecision.Selected, val optics: CameraIntrinsics, val preview: PreviewTransform,
+    controls: List<RailControl>, independent: Map<PocketId,ImagePoint>,
+) {
+    private val samples = controls.toList()
+    private val mouths = independent.toMap()
+
+    init {
+        require(ticket.mask.info == optics.info && preview.info == optics.info)
+    }
+
+    fun points(spec: TableSpec, direction: TableDirection): List<PoseAnchor> = samples.map { mark ->
+        val origin = spec.pockets.getValue(direction.pocket(mark.rail.from)).entry
+        val end = spec.pockets.getValue(direction.pocket(mark.rail.to)).entry
+        val point = origin + (end-origin)*mark.fraction
+        PoseAnchor(optics.info,point.atHeight(.0),mark.pixel)
+    }
+
+    fun checks(spec: TableSpec, direction: TableDirection): List<PoseAnchor> = mouths.map { (id,pixel) ->
+        PoseAnchor(optics.info,spec.pockets.getValue(direction.pocket(id)).entry.atHeight(.0),pixel)
+    }
+}
+
+/**
+ * 受控回访通路。索引由 IO 线程预读。所有观测在同一串行帧队列处理。
+ * 不接管相机，不替用户选桌，不接受上一局球位。应用定格入口不提供独立测点。
+ */
+internal class TableRevisit(
+    private val reader: LandmarkReader, private val catalog: TableCatalog,
+    private val registration: PreviewRegistration, private val attemptActive: () -> Boolean,
+    private val nowNs: () -> Long,
+) {
+    private val matcher = TableRecognizer(reader)
+    private val entries = catalog.entries.map { item ->
+        TableMemory(item.head.id,item.head.version,item.current.shape,item.current.landmarks)
+    }
+    private var first: LandmarkReader.View? = null
+    private var pending: Finding? = null
+    private var reviewing: Review? = null
+    private var closed = false
+    private fun active() = !closed && catalog.unreadable == 0 && catalog.current() && attemptActive()
+
+    class Finding internal constructor(
+        val result: RevisitResult, internal val measures: RevisitFrame, internal val view: LandmarkReader.View,
+    )
+
+    fun inspect(measures: RevisitFrame, photo: TablePhoto, fixed: Set<RailSite>): Finding? {
+        if (!active() || reviewing != null) return null
+        val spec = reader.table
+        val view = reader.read(measures.ticket,nowNs(),photo,measures.optics,
+            measures.points(spec,TableDirection.SAME),measures.checks(spec,TableDirection.SAME),fixed)
+            ?: return null
+        val result = matcher.compare(entries,first,view,nowNs())
+        if (!active() || !reader.current(view,nowNs())) return null
+        if (first == null && view.dispersed) first = view
+        return Finding(result,measures,view).also { pending = it }
+    }
+
+    /** 用命中的原版重新解算，历史位姿和初筛解均不复用。不能据此更新档案。 */
+    fun review(finding: Finding): Review? {
+        if (!active() || pending !== finding || !reader.current(finding.view,nowNs())) return null
+        val matched = finding.result.distinct ?: return null
+        val direction = finding.result.direction ?: return null
+        val entry = catalog.entries.singleOrNull {
+            it.head.id == matched.id && it.head.version == matched.revision
+        } ?: return null
+        val spec = entry.current.forCalibration() ?: return null
+        val current = TableSpec(spec.widthMm,spec.heightMm,reader.table.ballDiameterMm,spec.pockets,spec.revision)
+        val opening = registration.begin(reader.key,current,finding.measures.ticket,nowNs(),
+            sharesRecordingCamera=true,available=::active)
+        val lease = (opening as? PreviewRegistration.Result.Open)?.lease ?: return null
+        val next = Review(entry,direction,lease)
+        pending = null
+        reviewing = next
+        if (!next.register(finding.measures)) {
+            close()
+            return null
+        }
+        return next
+    }
+
+    inner class Review internal constructor(
+        val entry: ArchivedTable, val direction: TableDirection,
+        private val lease: PreviewRegistration.Lease,
+    ) {
+        private val balls = BallFusion(lease.key,lease.table)
+        private var latest = -1L
+
+        internal fun register(m: RevisitFrame): Boolean {
+            if (!active() || reviewing !== this || m.optics.info.timestampNs <= latest ||
+                !reader.accepts(m.ticket,nowNs())) return false
+            val pose = lease.solve(m.ticket,m.optics,m.points(lease.table,direction),
+                m.checks(lease.table,direction),nowNs())
+            latest = m.optics.info.timestampNs
+            lease.display(m.ticket,pose,m.preview,nowNs(),oriented=true)
+            return pose != null && active()
+        }
+
+        fun follow(m: RevisitFrame): TrackedFrame? =
+            if (register(m)) lease.current(nowNs()) else null
+
+        /** 仍能证明同桌同局静止时仅撤画重新验位。局次、档案和本局已观察的球保持不变。 */
+        fun realign() { lease.realign() }
+
+        fun offer(
+            frame: TrackedFrame, info: FrameInfo, detected: List<BallObservation>,
+            checked: Set<TableZone>, sharpness: Double, moved: Boolean = false,
+        ): ViewDecision {
+            if (!active() || lease.current(nowNs()) !== frame) return ViewDecision.STALE
+            val result = balls.offerTracked(frame,nowNs(),info,detected,checked,sharpness,moved)
+            if (result == ViewDecision.MOVED) close()
+            return result
+        }
+
+        fun report(frame: TrackedFrame): FusionReport? =
+            if (active() && lease.current(nowNs()) === frame) balls.report() else null
+
+        internal fun stop() {
+            balls.invalidate()
+            lease.close()
+        }
+    }
+
+    fun close() {
+        closed = true
+        reviewing?.stop()
+        reviewing = null
+        pending = null
+        first = null
+    }
+}

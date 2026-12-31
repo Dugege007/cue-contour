@@ -6,17 +6,19 @@ import org.json.JSONObject
 
 internal data class TableVersion(
     val id: String, val parent: String?, val number: Int, val name: String, val shape: TableShape,
+    val landmarks: LandmarkSet? = null,
 ) {
     init {
         require(id.validId() && number > 0 && (number == 1) == (parent == null))
         require(parent == null || (parent.validId() && parent != id))
         require(name.isNotBlank() && name == name.trim() && name.length <= 32 && name.none { it.isISOControl() })
+        require(landmarks == null || shape.identifiable())
     }
 
     fun forCalibration() = shape.calibrationSpec(id)
 }
 
-/** 版本格式只允许模型和来源摘要。没有照片、球位、相机参数或推断所得的实桌身份。 */
+/** 旧版没有 marks 时仍可手选。只允许已复测的局部摘要，不含照片、球位和历史相机参数。 */
 internal fun TableVersion.toJson(table: String) = JSONObject().apply {
     put("v", 1)
     put("generator", 1)
@@ -29,6 +31,7 @@ internal fun TableVersion.toJson(table: String) = JSONObject().apply {
     put("width", shape.width.encode())
     put("length", shape.length.encode())
     put("ball", shape.ball?.encode())
+    landmarks?.let { put("marks",it.encode()) }
     put("rails", JSONObject().also { all ->
         shape.rails.forEach { (id, rail) ->
             val encoded = JSONObject().put("height", rail.height.encode())
@@ -49,6 +52,27 @@ private fun Dimension.encode() = JSONObject().put("mm", mm).put("source", source
     .put("ref", reference).put("error", errorMm).put("views", views).put("locked", locked).put("rev", revision)
 
 private fun Shoulder.encode() = JSONObject().put("tangent", tangent.encode()).put("radius", radius.encode())
+
+private fun LandmarkSet.encode() = JSONObject().put("v",1)
+    .put("setback",surface.centerSetbackMm).put("height",surface.heightMm).put("sectors",sectors)
+    .put("cells",JSONArray().apply {
+        for ((site,patch) in cells) put(JSONArray().put(site.rail.name).put(site.quarter)
+            .put(patch.bits).put(patch.valid))
+    })
+
+private fun JSONObject.marks(): LandmarkSet {
+    require(get("v") == 1)
+    val list = getJSONArray("cells")
+    require(list.length() in 6..18)
+    val cells = mutableMapOf<RailSite,RailTexture>()
+    for (i in 0 until list.length()) {
+        val cell = list.getJSONArray(i)
+        require(cell.length() == 4)
+        val site = RailSite(RailId.valueOf(cell.getString(0)),cell.get(1) as Int)
+        require(cells.put(site,RailTexture(cell.get(2) as Int,cell.get(3) as Int)) == null)
+    }
+    return LandmarkSet(RailStrip(getDouble("setback"),getDouble("height")),get("sectors") as Int,cells)
+}
 
 private fun JSONObject.dimension() = Dimension(
     getDouble("mm"), Evidence.valueOf(getString("source")), getString("ref"),
@@ -79,5 +103,6 @@ internal fun JSONObject.readVersion(table: String, id: String): TableVersion {
         getJSONObject("width").dimension(), getJSONObject("length").dimension(),
         if (has("ball")) getJSONObject("ball").dimension() else null, rails, slate,
     )
-    return TableVersion(id, if (has("parent")) getString("parent") else null, getInt("number"), getString("name"), shape)
+    val marks = if (has("marks")) getJSONObject("marks").marks() else null
+    return TableVersion(id, if (has("parent")) getString("parent") else null, getInt("number"), getString("name"), shape, marks)
 }

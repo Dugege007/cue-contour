@@ -90,6 +90,7 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) permission = context.hasCameraAccess()
+            if (event == Lifecycle.Event.ON_PAUSE) scan.pause()
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }

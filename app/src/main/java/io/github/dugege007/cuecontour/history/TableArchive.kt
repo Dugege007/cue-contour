@@ -19,7 +19,9 @@ internal data class TableHead(
 }
 
 internal data class ArchivedTable(val head: TableHead, val current: TableVersion)
-internal data class TableCatalog(val entries: List<ArchivedTable>, val unreadable: Int, val pendingCleanup: Int)
+internal class TableCatalog(
+    val entries: List<ArchivedTable>, val unreadable: Int, val pendingCleanup: Int, val current: () -> Boolean,
+)
 
 /** 只在 IO 线程访问。索引由有效指针重建，不扫描未提交的修订，也不加载网格。 */
 internal class TableArchive(
@@ -51,7 +53,10 @@ internal class TableArchive(
                 null
             }
         }
-        TableCatalog(tables.sortedWith(compareBy({ it.current.name }, { it.head.id })), errors, pending)
+        val index = generation
+        TableCatalog(tables.sortedWith(compareBy({ it.current.name }, { it.head.id })), errors, pending) {
+            index == generation
+        }
     }
 
     fun open(head: TableHead): ArchivedTable = synchronized(lock) { requireCurrent(head) }
@@ -61,19 +66,22 @@ internal class TableArchive(
         current.parent?.let { readVersion(head.id, it).also { prior -> require(prior.number < current.number) } }
     }
 
-    fun create(name: String, shape: TableShape): ArchivedTable = synchronized(lock) {
+    fun create(name: String, shape: TableShape, landmarks: LandmarkSet? = null): ArchivedTable = synchronized(lock) {
         val id = newId()
         check(!archive(id).exists() && !pointer(id).exists() && !forgotten(id))
-        append(id, null, name, shape)
+        append(id, null, name, shape, landmarks)
     }
 
     fun revise(base: TableHead, name: String, shape: TableShape): ArchivedTable = synchronized(lock) {
         val old = requireCurrent(base)
-        append(base.id, old, name, shape)
+        val unchanged = shape.changedRails(old.current.shape).isEmpty() && shape.slate == old.current.shape.slate
+        append(base.id, old, name, shape, old.current.landmarks.takeIf { unchanged })
     }
 
-    private fun append(id: String, base: ArchivedTable?, name: String, shape: TableShape): ArchivedTable {
-        val version = TableVersion(newId(), base?.current?.id, (base?.head?.sequence ?: 0) + 1, name.trim(), shape)
+    private fun append(
+        id: String, base: ArchivedTable?, name: String, shape: TableShape, landmarks: LandmarkSet?,
+    ): ArchivedTable {
+        val version = TableVersion(newId(), base?.current?.id, (base?.head?.sequence ?: 0) + 1, name.trim(), shape, landmarks)
         validate(shape)
         val body = version.toJson(id)
         val file = File(archive(id), "${version.id}.json")
@@ -96,6 +104,7 @@ internal class TableArchive(
         val head = TableHead(id, version.id, newId(), sequence)
         val pointer = JSONObject().put("v", 1).put("table", id).put("version", head.version)
             .put("generation", head.generation).put("sequence", sequence)
+        generation++
         writeJson(pointer(id), pointer, available)
         return readCurrent(id).also { check(it.head == head) }
     }
@@ -103,6 +112,7 @@ internal class TableArchive(
     /** 先持久撤权，再清理本桌版本。中断后以不含名称、测点的随机标识继续清理。 */
     fun forget(base: TableHead): Boolean = synchronized(lock) {
         requireCurrent(base)
+        generation++
         val marker = File(removed, base.id)
         if (!marker.mkdirs() && !marker.isDirectory) throw IOException("未能忘记这张球桌")
         purge(base.id)
@@ -143,5 +153,9 @@ internal class TableArchive(
         return readJson(File(archive(table), "$version.json")).readVersion(table, version)
     }
 
-    private companion object { val lock = Any() }
+    private companion object {
+        val lock = Any()
+        // 单进程私有存储。先撤下所有旧索引，再提交指针，失败时同样要求重新加载。
+        @Volatile var generation = 0L
+    }
 }

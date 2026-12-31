@@ -25,6 +25,7 @@
 | [Practice.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/Practice.kt) | 版本化合成采样，每球最多尝试 128 次。`LayoutDraft` 保留最多 20 次操作，重叠、越界、未知、球数异常不能创建 `ConfirmedLayout`。保存实际坐标，种子只描述合成来源 |
 | [Table.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/Table.kt) | `TableSpec` 配置台面、球径和六个袋口的内沿参考点及开口宽度。`Ball.id` 是局内关联标识，球号非必需。`BallGroup` 与球类别分开 |
 | [TableProfiles.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/TableProfiles.kt) | 训练模板按修订和尺寸匹配。`TableGeometry` 生成六条直库与双侧相切弧。渲染读取无偏置弧，球路读取一次偏置后的球心通道。见[数据及限制](TABLE_GEOMETRY.md) |
+| [TableShape.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/TableShape.kt) | `Dimension` 保留毫米值、误差、来源、锁和修订。顺时针六库、十二个圆肩可独立缺测。`NoseFitter` 只接已定向、分部件的库鼻测线。`ShapeBuilder` 生成独立的外观表面和未偏置轮廓。档案转为定格标定配置时始终另用本机修订号，不参与实拍推荐 |
 | [Vision.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/Vision.kt) | `FrameDetector.detect` 将单帧转成像素观测。`LayoutEstimator.estimate` 接收同一球局的观测与球桌配置，输出毫米候选、覆盖率、置信度和补扫需求 |
 | [CameraCalibration.kt](../core/src/main/kotlin/io/github/dugege007/cuecontour/core/CameraCalibration.kt) | 校验四个内沿交点，通过平面映射估计焦距和高出半径的球心位置。主点、焦距和畸变均有误差，输出需人工确认。FitFrame 保证触点和叠层使用同一套缩放、平移及留白参数 |
 | [TrainingLibrary.kt](../app/src/main/java/io/github/dugege007/cuecontour/history/TrainingLibrary.kt) | 应用无备份目录中，一局一个 UUID 和一份版本化 JSON，单进程加锁，在 IO 线程使用 [AtomicFile](https://developer.android.com/reference/android/util/AtomicFile) 写入并回读。记录不依赖外部路径或相机。坏记录隔离，未知版本保留 |

@@ -45,7 +45,7 @@ python3 scripts/check_env.py --install-sdk
 | [test-data](test-data/) | 可公开的合成样本与解释 |
 | [版本目录](gradle/libs.versions.toml) · [Wrapper](gradle/wrapper/gradle-wrapper.properties) | 固定插件、依赖与 Gradle 分发版本。按 [AGP](https://developer.android.com/build/releases/agp-8-13-0-release-notes)、[Kotlin](https://kotlinlang.org/docs/gradle-configure-project.html) 和 [Gradle](https://docs.gradle.org/current/userguide/compatibility.html) 兼容表联合核对升级 |
 | [环境检查](scripts/check_env.py) · [Android CI](.github/workflows/android.yml) | 校验 Wrapper JAR、JDK 和 SDK。面向 main 的 PR、main 推送和手动运行触发验证，仅手动运行保留 7 天 Debug APK |
-| [版本](VERSION) · [更新日志](CHANGELOG.md) | 开发基线与未发布变化，均不代表发布状态 |
+| [版本](VERSION) · [更新日志](CHANGELOG.md) | 主线版本与用户可见变化，均不代表发布状态 |
 
 ## 从仓库接续工作
 

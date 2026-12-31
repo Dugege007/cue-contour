@@ -9,6 +9,7 @@ import io.github.dugege007.cuecontour.core.FrameInfo
 internal class CaptureRequest(
     val stream: PreviewStream?, val ticket: Long, val choose: Boolean,
     private val startNs: Long = SystemClock.elapsedRealtimeNanos(),
+    val withTracking: Boolean = false,
 ) {
     private var closing = false
     private var pending = false

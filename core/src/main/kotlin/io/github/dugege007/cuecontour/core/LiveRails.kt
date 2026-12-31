@@ -18,7 +18,7 @@ internal class LiveRails(
 
     companion object {
         fun find(photo: TablePhoto): List<LiveRails> {
-            val step = max(1, max(photo.info.widthPx, photo.info.heightPx) / 280)
+            val step = max(1, (max(photo.info.widthPx, photo.info.heightPx)+119) / 240)
             val w = photo.info.widthPx / step
             val h = photo.info.heightPx / step
             if (min(w,h) < 45) return emptyList()
@@ -83,7 +83,7 @@ internal class LiveRails(
                     }
                 }
                 val support = end.toDouble() / grid.size
-                val edges = lines(outline,center,step,photo,tone)
+                val edges = lines(outline,center,step,photo,tone).sortedBy { atan2(it.normal.y,it.normal.x) }
                 if (edges.size >= 2) patches += LiveRails(edges,tone,center,support)
             }
             return patches
@@ -97,10 +97,16 @@ internal class LiveRails(
             var points = outline
             val span = max(photo.info.widthPx, photo.info.heightPx) * .068
             repeat(5) {
-                if (points.size < 12) return@repeat
-                val stride = max(1, points.size / 32)
+                if (points.size < 12) return edges
+                val stride = max(1, points.size / 23)
                 var best = 0
                 var line: Edge? = null
+                // 同一组候选直线共用紧密坐标。剩余点即使全部投票也不可能胜出时提前结束。
+                val interval = max(2,(points.size+95)/96)
+                val samples = (points.size+interval-1)/interval
+                val xs = DoubleArray(samples) { points[it*interval].x }
+                val ys = DoubleArray(samples) { points[it*interval].y }
+                val threshold = step*1.2
                 for (a in points.indices step stride) for (b in a+1 until points.size step stride) {
                     val dx = points[b].x - points[a].x
                     val dy = points[b].y - points[a].y
@@ -110,17 +116,17 @@ internal class LiveRails(
                     val ny = dx / len
                     val offset = nx * points[a].x + ny * points[a].y
                     var votes = 0
-                    for (j in points.indices step 3) {
-                        val p = points[j]
-                        if (abs(p.x*nx + p.y*ny - offset) < step * 1.2) votes++
+                    for (j in 0 until samples) {
+                        if (abs(xs[j]*nx + ys[j]*ny - offset) < threshold) votes++
+                        if (votes+samples-j-1 <= best) break
                     }
                     if (votes > best) {
                         best = votes
                         line = Edge(Vec(nx,ny),offset,emptyList())
                     }
                 }
-                val initial = line ?: return@repeat
-                if (best < 5) return@repeat
+                val initial = line ?: return edges
+                if (best < 4) return edges
                 val group = points.filter { abs(initial.distance(it)) < step * 1.6 }
                 points = points.filter { abs(initial.distance(it)) >= step * 2.1 }
                 val rough = fitLine(group,center,span) ?: return@repeat
@@ -163,7 +169,7 @@ internal class LiveRails(
                 val edge = fitLine(support,center,span) ?: return@repeat
                 if (support.size >= max(10, fine.size / 2)) edges += edge
             }
-            return edges.sortedBy { atan2(it.normal.y,it.normal.x) }
+            return edges
         }
 
         private fun fitLine(points: List<Vec>, center: Vec, span: Double): Edge? {

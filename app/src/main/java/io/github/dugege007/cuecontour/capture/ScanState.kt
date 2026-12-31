@@ -34,6 +34,8 @@ internal class ScanState : ViewModel() {
         private set
     var suggested by mutableStateOf(false)
         private set
+    var trackedStill by mutableStateOf(false)
+        private set
     var ambiguous by mutableStateOf(false)
         private set
     var review by mutableStateOf<PhotoReview?>(null)
@@ -103,6 +105,7 @@ internal class ScanState : ViewModel() {
         }
         tableChoice = null
         ambiguous = false
+        trackedStill = false
         points = emptyList()
         suggested = false
         review = null
@@ -170,6 +173,7 @@ internal class ScanState : ViewModel() {
         reference = null
         tableChoice = null
         custom = choice
+        trackedStill = false
         review = null
         camera = null
         session = null
@@ -203,10 +207,10 @@ internal class ScanState : ViewModel() {
         load(profile,read)
     }
 
-    fun askForFrame(source: PreviewStream? = null): Long {
+    fun askForFrame(source: PreviewStream? = null, withTracking: Boolean = false): Long {
         check(frame == null && session == null && aiming == null)
         cancel()
-        return freeze(source)
+        return freeze(source,withTracking)
     }
 
     /** 补拍沿用原局与录像。拍摄请求独占当前预览，回调不能退回首图通路。 */
@@ -220,9 +224,9 @@ internal class ScanState : ViewModel() {
     fun takeRequest(source: PreviewStream): CaptureRequest? =
         exposure?.takeIf { it.stream === source && it.claim() }
 
-    private fun freeze(source: PreviewStream?): Long {
+    private fun freeze(source: PreviewStream?, withTracking: Boolean = false): Long {
         val ticket = serial
-        val request = CaptureRequest(source, ticket, choosingFrame)
+        val request = CaptureRequest(source,ticket,choosingFrame,withTracking=withTracking)
         exposure = request
         problem = null
         status = when {
@@ -254,13 +258,18 @@ internal class ScanState : ViewModel() {
 
     fun accept(
         ticket: Long, image: FrozenFrame?, profile: TableProfiles, source: PreviewStream? = null,
-        clarity: FrameClarity? = null,
+        clarity: FrameClarity? = null, tracked: TrackingPreview? = null,
     ) {
         val pending = exposure ?: return
         if (ticket != serial || pending.stream !== source) return
         when {
             pending.choose -> if (pending.offer(image, clarity)) finishSelection(pending)
             image == null || image.origin != Origin.STILL -> cancelFrame("未能读取图像，请重新拍摄")
+            pending.withTracking -> {
+                val points = tracked?.takeIf { it.visible(android.os.SystemClock.elapsedRealtimeNanos()) }?.freeze(image)
+                if (points == null) cancelFrame("画面已变化，请让整张球桌入镜后重新定格")
+                else load(profile,points) { image }
+            }
             addition == null -> load(profile) { image }
             else -> addStill(image)
         }
@@ -278,7 +287,9 @@ internal class ScanState : ViewModel() {
         else comparePhoto(current.original, current.review, current.manual, null) { image }
     }
 
-    fun load(profile: TableProfiles, read: () -> FrozenFrame) {
+    fun load(profile: TableProfiles, read: () -> FrozenFrame) = load(profile,null,read)
+
+    private fun load(profile: TableProfiles, tracked: List<ImagePoint>?, read: () -> FrozenFrame) {
         if (frame != null || session != null) return
         replaceRequest("正在寻找台面")
         val ticket = serial
@@ -292,6 +303,12 @@ internal class ScanState : ViewModel() {
                     pixels to ClothAssist.survey(pixels, spec)
                 }
                 if (serial != ticket || frame != null || session != null) return@launch
+                if (tracked != null) {
+                    // 定格只用按下之后新取一帧的同帧结果。失败仍停在取景，不要求补画台面。
+                    status = "正在预检球位"
+                    detect(ticket,shot,spec,photo,tracked,survey.ambiguous)
+                    return@launch
+                }
                 frame = shot
                 review = null
                 camera = null
@@ -396,6 +413,7 @@ internal class ScanState : ViewModel() {
 
     fun corners(next: List<ImagePoint>) {
         cancel()
+        trackedStill = false
         tableChoice = null
         require(next.size <= 4)
         suggested = false
@@ -454,27 +472,38 @@ internal class ScanState : ViewModel() {
     }
 
     /** 预检和手动标定共用识别与纠错入口。预检沿用首图像素，不写确认结果。 */
-    private suspend fun detect(ticket: Long, shot: FrozenFrame, spec: TableSpec, preview: TablePhoto? = null) {
+    private suspend fun detect(
+        ticket: Long, shot: FrozenFrame, spec: TableSpec, preview: TablePhoto? = null,
+        tracked: List<ImagePoint>? = null, multiple: Boolean = ambiguous,
+    ) {
         val calibration = try {
-            CameraCalibration.fit(spec, shot.info, points)
+            CameraCalibration.fit(spec,shot.info,tracked ?: points)
         } catch (e: IllegalArgumentException) {
-            problem = e.message
+            problem = if (tracked != null) "视角不稳，请拉远拍全台面" else e.message
             return
         }
         // 沿用多视角对照的几何残差上限。手动模式仍可核对通过基本几何检查的标定。
         if (preview != null && calibration.metricResidual > .15) {
-            problem = "四角比例偏差较大，请核对内沿和金色短边。"
+            problem = if (tracked != null) "视角不稳，请抬高手机后再定格" else "四角比例偏差较大，请核对内沿和金色短边。"
             return
         }
-        val compareRound = round.takeIf { !ambiguous }
+        val compareRound = round.takeIf { !multiple }
         try {
             val (found, initial) = withContext(Dispatchers.Default) {
                 val photo = preview ?: shot.photo()
                 val hits = ClothAssist.locate(photo, calibration)
                 hits to compareRound?.let { PhotoReview.start(it, calibration, photo, hits, shot.origin) }
             }
-            if (serial != ticket || shot !== frame || session != null) return
-            if (preview != null && found.isEmpty()) {
+            if (serial != ticket || session != null) return
+            if (tracked != null) {
+                if (frame != null) return
+                frame = shot
+                points = tracked
+                trackedStill = true
+                ambiguous = multiple
+                suggested = true
+            } else if (shot !== frame) return
+            if (tracked == null && preview != null && found.isEmpty()) {
                 problem = "未找到球。请核对四角后点「检查球位」手动补球，或重扫。"
                 return
             }
@@ -484,11 +513,11 @@ internal class ScanState : ViewModel() {
             session = TrainingSession(LayoutDraft(spec, balls), null, confirmed = false,
                 origin = shot.origin, initialCandidates = balls.size)
         } catch (e: AmbiguousCrop) {
-            if (serial == ticket) problem = e.message
+            if (serial == ticket) problem = if (tracked != null) "台面有干扰，请只拍最近一张桌后重试" else e.message
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            if (serial == ticket) problem = "未能还原球位，请核对四个内沿交点或补拍"
+            if (serial == ticket) problem = if (tracked != null) "无法还原球位，请稍停后重拍" else "未能还原球位，请核对四个内沿交点或补拍"
         }
     }
 }

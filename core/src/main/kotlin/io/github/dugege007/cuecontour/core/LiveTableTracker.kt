@@ -37,10 +37,11 @@ class LiveTableTracker(
         return AlignmentResult(state)
     }
 
-    /** lens 与图像在同一坐标系。时钟来源未知时 motion 必须为空。 */
+    /** lens 与图像在同一坐标系。时钟来源未知时 motion 必须为空。标称焦距只作完整入镜时的后备值。 */
+    @JvmOverloads
     fun observe(
         photo: TablePhoto, lens: CameraIntrinsics? = null, motion: CameraMotion? = null,
-        sensorToImageDegrees: Int = 0,
+        sensorToImageDegrees: Int = 0, nominalLens: Boolean = false,
     ): AlignmentResult {
         val info = photo.info
         val stamp = info.timestampNs
@@ -48,13 +49,13 @@ class LiveTableTracker(
         val old = history.lastOrNull()
         if (old != null && (stamp-lastTime > 250_000_000L ||
             info.widthPx != old.info.widthPx || info.heightPx != old.info.heightPx ||
-            lens != null && lens != old.optics.copy(info=info))) lost(AlignmentState.FIND_TABLE)
+            !nominalLens && lens != null && lens != old.optics.copy(info=info))) lost(AlignmentState.FIND_TABLE)
         lastTime = stamp
         val previous = history.lastOrNull()
         val sensors = motion?.read(previous?.info?.timestampNs,stamp,sensorToImageDegrees)
         if (sensors?.fast == true) return lost(AlignmentState.TOO_FAST)
-        val k = lens ?: previous?.optics?.copy(info=info)
-        val result = locator.locate(photo,k)
+        val k = lens?.takeUnless { nominalLens } ?: previous?.optics?.copy(info=info)
+        val result = locator.locate(photo,k,lens?.takeIf { nominalLens })
         if (result.multiple) return lost(AlignmentState.MULTIPLE)
         val measured = result.observation ?: return lost(AlignmentState.FIND_TABLE)
         val raw = measured.camera

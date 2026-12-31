@@ -23,7 +23,8 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
 
     class Result(val observation: TableObservation?, val multiple: Boolean = false)
 
-    fun locate(photo: TablePhoto, lens: CameraIntrinsics?): Result {
+    @JvmOverloads
+    fun locate(photo: TablePhoto, lens: CameraIntrinsics?, nominal: CameraIntrinsics? = null): Result {
         if (lens != null && lens.info != photo.info) return Result(null)
         val patches = LiveRails.find(photo)
         val candidates = patches.mapNotNull { patch ->
@@ -33,13 +34,13 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
                 kept
             }.sortedBy { atan2(it.normal.y,it.normal.x) }
             val fits = mutableListOf<TableObservation>()
-            fun attempt(ordered: List<LiveRails.Edge?>) {
+            fun attempt(ordered: List<LiveRails.Edge?>, k: CameraIntrinsics? = lens) {
                 val observation = try {
                     val initial = if (ordered.contains(null)) {
-                        if (lens == null) return
-                        val pose = partial(lens,ordered) ?: return
+                        if (k == null) return
+                        val pose = partial(k,ordered) ?: return
                         if (ordered[2] == null) refineDepth(photo,pose,patch.tone) else pose
-                    } else full(photo.info,lens,ordered.filterNotNull())
+                    } else full(photo.info,k,ordered.filterNotNull())
                     if (initial == null) return
                     validate(photo,patch,initial,ordered)
                 } catch (_: IllegalArgumentException) {
@@ -49,10 +50,15 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
                 if (observation != null) fits += observation
             }
             if (edges.size >= 4) {
-                for (i in 0..if (edges.size == 4) 0 else edges.lastIndex) {
-                    val four = edges.filterIndexed { j,_ -> edges.size == 4 || j != i }
-                    for (start in 0..1) attempt(List(4) { four[(it+start)%4] })
+                fun tryFull(k: CameraIntrinsics?) {
+                    for (i in 0..if (edges.size == 4) 0 else edges.lastIndex) {
+                        val four = edges.filterIndexed { j,_ -> edges.size == 4 || j != i }
+                        for (start in 0..1) attempt(List(4) { four[(it+start)%4] },k)
+                    }
                 }
+                tryFull(lens)
+                // 标称值不反映所有裁剪和镜头切换。只有完整四边求不出尺度时才尝试，复用同组边线。
+                if (fits.isEmpty() && lens == null && nominal?.info == photo.info) tryFull(nominal)
             } else if (edges.size == 3 && lens != null) {
                 for (i in edges.indices) {
                     val a = edges[i]

@@ -93,6 +93,23 @@ class LiveTableTrackerTest {
     }
 
     @Test
+    fun nominalSensorSizeCannotOverrideTheObservedFocalLengthOrStartFromACrop() {
+        for (i in 0..2) {
+            val scene = Scene(i,x=670.0,turn=.035)
+            val nominal = scene.lens.copy(fxPx=310.0,fyPx=310.0)
+            val result = tracker.observe(TablePhoto(scene.info,scene.pixels()),nominal,nominalLens=true)
+            if (i == 2) {
+                val lock = checkPose(scene,result)
+                assertEquals(640.0,lock.camera.optics.fxPx,15.0)
+            }
+        }
+        val cropped = Scene(6,height=252)
+        assertEquals(AlignmentState.FIND_TABLE,tracker.observe(
+            TablePhoto(cropped.info,cropped.pixels()),cropped.lens,nominalLens=true,
+        ).state)
+    }
+
+    @Test
     fun rotatingInPlaceFusesTheCorrectIntervalAndRetainsItsEye() {
         gyro(5,.18)
         for (i in 0..5) {

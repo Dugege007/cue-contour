@@ -115,9 +115,24 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
             scaleType = PreviewView.ScaleType.FIT_CENTER
         } else null
     }
-    val moving = phoneMotion(live && feed != null)
+    var trackingEnabled by rememberSaveable { mutableStateOf(false) }
+    val tracking = trackingEnabled && image == null && !adding && scan.aiming == null && !chooseTable
+    val moving = phoneMotion(live && feed != null && !tracking)
+    val table = remember(profile,scan.reference) { scan.table(profile) }
+    DisposableEffect(feed,owner,table,tracking,scan.round) {
+        val lifecycle = owner.lifecycle
+        val events = LifecycleEventObserver { _,event ->
+            if (tracking && event == Lifecycle.Event.ON_RESUME) feed?.tracking?.target(table)
+            if (event == Lifecycle.Event.ON_PAUSE) feed?.tracking?.target(null)
+        }
+        lifecycle.addObserver(events)
+        onDispose {
+            lifecycle.removeObserver(events)
+            feed?.tracking?.target(null)
+        }
+    }
     val record = rememberRecordControls(scan.round, feed, preview, live, permission, armed) { armed = it }
-    // 当前 CameraX 只提供定格，没有同步测点。仅已核准、已确认且仍属当前预览的会话能进入。
+    // 跟踪试用仅做台面定位。实拍瞄准仍需独立验位与已确认的球局。
     val liveAim = scan.liveAim(feed?.takeIf { live && it.ready && it.problem == null }?.stream,profile)
     val registered = scan.aiming
     LaunchedEffect(registered,liveAim) {
@@ -174,8 +189,8 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                     rotate()
                     if (!bound) {
                         bound = true
-                        feed.bind(owner, preview, { scan.takeRequest(feed.stream) }) { ticket, frozen, clarity ->
-                            scan.accept(ticket, frozen, latest, feed.stream, clarity)
+                        feed.bind(owner, preview, { scan.takeRequest(feed.stream) }) { ticket, frozen, clarity, aligned ->
+                            scan.accept(ticket, frozen, latest, feed.stream, clarity, aligned)
                         }
                     }
                 }
@@ -205,6 +220,7 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
         } else if (live) {
             LiveScan(
                 feed, moving, profile, scan, denied, { if (adding) scan.cancel() else leave(ScanExit.HOME) }, record,
+                tracking = tracking, toggle = { trackingEnabled = !trackingEnabled; scan.problem = null },
                 table = { chooseTable = true },
                 grant = { grant.launch(Manifest.permission.CAMERA) },
                 settings = {
@@ -235,6 +251,7 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
                         TrainingBoard(
                             session, { scan.session = it }, { leave(ScanExit.HOME) }, scan.problem,
                             when {
+                                scan.trackedStill -> if (session.confirmed) "定格分析" else "自动对齐 · 核对球位"
                                 scan.ambiguous -> "手动框选 · 定格分析"
                                 session.confirmed -> "定格分析"
                                 else -> "核对四角与球位"
@@ -372,11 +389,16 @@ internal fun previewTimedOut(waitingFor: PreviewStream?): Boolean {
 private fun LiveScan(
     feed: CameraFeed?, moving: Boolean?, profile: TableProfiles, scan: ScanState, denied: Boolean,
     back: () -> Unit, record: RecordControls, table: () -> Unit, grant: () -> Unit, settings: () -> Unit,
-    retry: () -> Unit, gallery: () -> Unit,
+    retry: () -> Unit, gallery: () -> Unit, tracking: Boolean, toggle: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val adding = scan.supplementLive
     val ready = feed?.ready == true && feed.problem == null
+    val alignment by remember(tracking,ready,feed) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            (if (tracking && ready) feed?.tracking?.preview else null).status()
+        }
+    }
     val timedOut = previewTimedOut(feed?.takeIf { !it.ready && it.problem == null }?.stream)
     val error = when {
         feed?.problem != null -> feed.problem
@@ -388,6 +410,7 @@ private fun LiveScan(
         feed == null -> "定格辅助"
         feed.problem != null || timedOut -> "相机不可用"
         !ready -> "正在连接"
+        tracking -> alignment.title
         moving == true -> "移动较快 · 请稍停"
         moving == null -> "取景中 · 请保持稳定"
         scan.rebuilding -> "新桌 · 请重新取景"
@@ -462,6 +485,8 @@ private fun LiveScan(
             }
             return@BoxWithConstraints
         }
+        if (tracking && ready) TrackingLayer(feed.tracking)
+        val compact = tracking && wide && maxWidth >= 540.dp
         Column(
             Modifier.align(Alignment.TopCenter).background(
                 Brush.verticalGradient(0f to Color.Black.copy(.9f), .67f to Color.Black.copy(.73f), 1f to Color.Transparent),
@@ -469,22 +494,39 @@ private fun LiveScan(
         ) { header() }
         Column(
             Modifier.fillMaxWidth().align(Alignment.BottomCenter).background(
-                Brush.verticalGradient(0f to Color.Transparent, .26f to Color.Black.copy(.65f), 1f to Color.Black.copy(.90f)),
-            ).padding(horizontal = 16.dp).padding(top = 24.dp, bottom = if (wide) 6.dp else 20.dp),
+                Brush.verticalGradient(0f to Color.Transparent, .32f to Color.Black.copy(if (tracking) .42f else .65f),
+                    1f to Color.Black.copy(.90f)),
+            ).padding(horizontal = 16.dp).padding(top = if (wide && tracking) 4.dp else 24.dp,
+                bottom = if (wide) 6.dp else 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val label = when {
                 !ready -> "正在等待相机画面"
                 scan.choosingFrame -> "球位不变，换角度拍全四角，最多 ${CaptureRequest.LIMIT} 帧择一"
                 adding -> "保持球位不变，换个角度拍全四角"
+                tracking -> alignment.hint
                 scan.rebuilding -> "原档已保留，请拍全最近桌的四角"
                 scan.reference != null -> "手选 · ${scan.reference?.current?.name}，请重新核对四角"
                 else -> "只拍最近桌，等球停稳后让四角入镜"
             }
-            if (!record.active || error != null) {
-                Text(error ?: label, Modifier.padding(4.dp), color = if (error == null) Color.White else colors.error)
+            if (!record.active || error != null || !adding) {
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    if (!adding) {
+                        FilterChip(
+                            tracking,toggle,enabled=ready && scan.status == null,
+                            label={ Text(if (tracking) "退出对齐" else "AR 对齐") },
+                            modifier=Modifier.testTag("toggleAlignment"),
+                        )
+                    }
+                    if (!record.active || error != null || tracking) {
+                        Text(error ?: label,Modifier.weight(1f).testTag("trackingHint"),
+                            fontSize=13.sp,lineHeight=18.sp,color=if (error == null) Color.White else colors.error)
+                    }
+                    if (compact) RecordingStatus(record,Modifier.widthIn(max=160.dp),single=true)
+                }
             }
-            RecordingStatus(record, Modifier.padding(bottom = 5.dp))
+            if (!compact) RecordingStatus(record, Modifier.padding(bottom = 5.dp))
             Row(
                 Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -494,15 +536,16 @@ private fun LiveScan(
                 Button(
                     onClick = {
                         if (adding) scan.askForSupplement(feed.stream)
-                        else if (scan.frame == null) scan.askForFrame(feed.stream)
+                        else if (scan.frame == null) scan.askForFrame(feed.stream,tracking)
                     },
                     modifier = Modifier.heightIn(min = 54.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp),
-                    enabled = ready && scan.status == null,
+                    enabled = ready && scan.status == null && (!tracking || alignment.canFreeze),
                 ) {
                     Text(when {
                         scan.choosingFrame -> "连拍择一"
                         adding -> "定格补拍"
+                        tracking -> "定格核球"
                         else -> "定格识别"
                     }, fontWeight = FontWeight.SemiBold)
                 }

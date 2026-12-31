@@ -1,0 +1,168 @@
+package io.github.dugege007.cuecontour
+
+import android.graphics.*
+import android.os.SystemClock
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dugege007.cuecontour.capture.*
+import io.github.dugege007.cuecontour.core.*
+import io.github.dugege007.cuecontour.ui.TrackingOverlay
+import io.github.dugege007.cuecontour.ui.trackingMessage
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.nio.ByteBuffer
+import kotlin.math.*
+
+@RunWith(AndroidJUnit4::class)
+class TrackingPreviewTest {
+    @get:Rule val ui = createComposeRule()
+    private val profile = TableProfiles.STUDY
+
+    @Test
+    fun stridedCroppedYuvKeepsUprightPixelCentresWithoutChangingBufferPositions() {
+        val grey = ByteBuffer.allocate(8*6+1).put(3)
+        for (j in 0..5) for (i in 0..7) grey.put((16+j*24+i*2).toByte())
+        grey.position(1)
+        val uv = ByteBuffer.wrap(ByteArray(3*8) { 128.toByte() })
+        for (degrees in listOf(0,90,180,270)) {
+            val crop = FrameCrop(1,1,5,4,degrees)
+            val a = TrackingPixels.convert(104,crop,TrackingPixels.Plane(grey,8,1),
+                TrackingPixels.Plane(uv,8,2),TrackingPixels.Plane(uv,8,2))
+            assertEquals(FrameInfo(104,crop.uprightWidth,crop.uprightHeight),a.info)
+            for (j in 1..4) for (i in 1..5) {
+                val q = crop.rotate(ImagePoint(i+.5,j+.5))
+                val lum = (298*(j*24+i*2)+128) shr 8
+                assertEquals(Color.rgb(lum,lum,lum),a.photo.pixel(q.xPx.toInt(),q.yPx.toInt()))
+            }
+        }
+        assertEquals(1,grey.position())
+        assertEquals(0,uv.position())
+    }
+
+    @Test
+    fun sensorAxesApplyTheAnalysisTransformCropAndRotationOnce() {
+        val lens = TrackingLens(90,true,floatArrayOf(1000f,1020f,960f,540f))
+        val transform = Matrix().apply { setScale(.5f,.5f) }
+        val crop = FrameCrop(20,10,880,500,90)
+        val info = FrameInfo(3,250,440)
+        assertEquals(0,lens.degrees(crop))
+        assertEquals(CameraIntrinsics(info,255.0,250.0,120.0,230.0),lens.map(transform,crop,info))
+        assertEquals(270,lens.degrees(crop.copy(clockwise=0)))
+        assertNull(TrackingLens(null,false,null).map(transform,crop,info))
+        assertNull(lens.map(Matrix().apply { setRotate(90f) },crop,info))
+    }
+
+    /** 独立投影到像素，整桌、六个缺口和两颗球，不使用相机权限。 */
+    private fun scene(): Pair<FrozenFrame,TableAlignment> {
+        val bmp = Bitmap.createBitmap(800,600,Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(0xff7b4f2d.toInt())
+        val paint = Paint()
+        fun point(x: Double, y: Double, z: Double = 42.0): PointF {
+            val k = 640/((3700-y)*cos(.42)+(1000-z)*sin(.42))
+            return PointF((400+(x-630)*k).toFloat(),(300+((y-3700)*sin(.42)+(1000-z)*cos(.42))*k).toFloat())
+        }
+        fun box(left: Double,top: Double,right: Double,bottom: Double,color: Int) {
+            val corners = listOf(point(left,top),point(right,top),point(right,bottom),point(left,bottom))
+            val path = Path()
+            path.moveTo(corners[0].x,corners[0].y)
+            for (q in corners.drop(1)) path.lineTo(q.x,q.y)
+            path.close()
+            paint.color = color
+            canvas.drawPath(path,paint)
+        }
+        box(-44.0,-44.0,1304.0,2584.0,0xff52b758.toInt())
+        for (x in listOf(-44.0,1245.0)) for (y in listOf(-44.0,1226.0,2525.0))
+            box(x,y,x+59,y+if (y==1226.0) 88 else 59,Color.BLACK)
+        for ((x,color) in listOf(320.0 to Color.WHITE,827.0 to Color.RED)) {
+            val q = point(x,1700.0,28.575)
+            paint.color = color
+            canvas.drawCircle(q.x,q.y,8f,paint)
+        }
+        val tracker = LiveTableTracker(profile.table)
+        val crop = FrameCrop(0,0,800,600,0)
+        val shot = FrozenFrame(bmp,FrameInfo(300_000_000L,800,600),Origin.STILL,crop)
+        val data = IntArray(800*600)
+        bmp.getPixels(data,0,800,0,0,800,600)
+        val lock = (1..3).map {
+            val info = shot.info.copy(timestampNs=it*100_000_000L)
+            tracker.observe(TablePhoto(info,data),CameraIntrinsics(info,640.0,640.0,400.0,300.0))
+        }.last()
+        return shot to requireNotNull(lock.alignment) { lock.state.toString() }
+    }
+
+    private fun preview(shot: FrozenFrame, lock: TableAlignment, end: Long = SystemClock.elapsedRealtimeNanos()+TrackingPreview.LIFETIME_NS) =
+        TrackingPreview(Any(),end,requireNotNull(shot.crop),AlignmentState.TRACKING,lock,shot.bitmap)
+
+    @Test
+    fun onlyTheExactExposureCanMoveStraightToAnUnconfirmedDraft() {
+        val (shot,lock) = scene()
+        val scan = ScanState()
+        val stream = PreviewStream()
+        ui.runOnIdle {
+            val ticket = scan.askForFrame(stream,true)
+            assertTrue(requireNotNull(scan.takeRequest(stream)).withTracking)
+            val reading = preview(shot,lock)
+            assertTrue(reading.canFreeze)
+            assertTrue(reading.trackingMessage().contains("已对齐"))
+            scan.accept(ticket,shot,profile,PreviewStream(),tracked=reading)
+            assertNull(scan.frame)
+            scan.accept(ticket,shot,profile,stream,tracked=reading)
+        }
+        ui.waitUntil(15_000) { scan.status == null }
+        ui.runOnIdle {
+            assertTrue(scan.problem,scan.trackedStill)
+            assertSame(shot,scan.frame)
+            assertEquals(4,scan.points.size)
+            val session = requireNotNull(scan.session)
+            assertFalse(session.confirmed)
+            assertEquals(2,session.draft.balls.size)
+            assertNull(scan.aiming)
+            scan.nextRound()
+            assertFalse(scan.trackedStill)
+        }
+    }
+
+    @Test
+    fun staleCropImportWrongTimePausedOrExpiredNeverFallThroughToCalibration() {
+        val (shot,lock) = scene()
+        val scan = ScanState()
+        val stream = PreviewStream()
+        ui.runOnIdle {
+            val reading = preview(shot,lock)
+            assertFalse(reading.visible(reading.deadlineNs+1))
+            assertFalse(reading.visible(reading.deadlineNs-TrackingPreview.LIFETIME_NS-1))
+            assertNull(reading.freeze(FrozenFrame(shot.bitmap,shot.info,Origin.IMPORT,shot.crop)))
+            assertNull(reading.freeze(FrozenFrame(shot.bitmap,shot.info,Origin.STILL,FrameCrop(2,0,800,600,0))))
+            assertNull(reading.freeze(FrozenFrame(shot.bitmap,shot.info.copy(timestampNs=1),Origin.STILL,shot.crop)))
+            for (expired in listOf(null,preview(shot,lock,0))) {
+                val ticket = scan.askForFrame(stream,true)
+                scan.accept(ticket,shot,profile,stream,tracked=expired)
+                assertNotNull(scan.problem)
+                assertNull(scan.frame)
+                assertNull(scan.session)
+            }
+            val ticket = scan.askForFrame(stream,true)
+            scan.pause()
+            scan.accept(ticket,shot,profile,stream,tracked=preview(shot,lock))
+            assertNull(scan.frame)
+            assertNull(scan.status)
+        }
+    }
+
+    @Test
+    fun missingObservationHasNoOverlay() {
+        val (shot,lock) = scene()
+        val observed = androidx.compose.runtime.mutableStateOf(preview(shot,lock))
+        ui.setContent { TrackingOverlay(observed.value) }
+        ui.onNodeWithTag("tableAlignment").assertExists()
+        ui.runOnIdle {
+            observed.value = TrackingPreview(Any(),0,requireNotNull(shot.crop),AlignmentState.MULTIPLE,null,null)
+            assertFalse(observed.value.canFreeze)
+        }
+        ui.onNodeWithTag("tableAlignment").assertDoesNotExist()
+    }
+}

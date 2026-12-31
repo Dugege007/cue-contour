@@ -20,6 +20,17 @@ class CueTravelTest {
         return assertNotNull(aim.travel(ConfirmedLayout(table, balls), mode))
     }
 
+    @Test fun departureFadesFromHalfOfTheMatchingGuideAcrossTheWholeDistance() {
+        for (ribbon in listOf(true, false)) {
+            val start = if (ribbon) .22 else .50
+            assertEquals(start, travelOpacity(0.0, ribbon), 1e-12)
+            assertEquals(start * .5, travelOpacity(.5, ribbon), 1e-12)
+            assertEquals(0.0, travelOpacity(1.0, ribbon))
+            assertTrue((0..100).map { travelOpacity(it / 100.0, ribbon) }
+                .zipWithNext().all { (a, b) -> a > b })
+        }
+    }
+
     @Test fun stunIsTangentAndMirrorReversesTravel() {
         for (side in listOf(-1,1)) {
             val travel = trace(heading = Vec(side * .5,-sqrt(.75)))

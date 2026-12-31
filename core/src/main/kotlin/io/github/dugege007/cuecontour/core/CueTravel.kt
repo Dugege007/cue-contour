@@ -7,8 +7,11 @@ enum class CueMotion { STUN, ROLL }
 
 enum class TravelEnd { LENGTH, STOP, BALL, JAW, POCKET, RAIL }
 
-/** 转折点不重置渐变。末端保留少量颜色，便于辨认短反射与风险。 */
-fun travelOpacity(fraction: Double) = .12 + 1.25 * ribbonAlpha(fraction)
+/** 从同样式来程起始不透明度的一半淡至零。按总里程计，转折点不重置。 */
+fun travelOpacity(fraction: Double, ribbon: Boolean = true): Double {
+    val alpha = ribbonAlpha(fraction)
+    return if (ribbon) alpha * .5 else .5 * alpha / ribbonAlpha(0.0)
+}
 
 data class CueLeg(val start: TablePoint, val end: TablePoint, val beforeMm: Double) {
     val lengthMm = start.distanceTo(end)

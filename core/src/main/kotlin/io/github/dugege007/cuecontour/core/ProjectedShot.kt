@@ -11,7 +11,10 @@ data class HudStyle(
 }
 
 enum class ShotMark { CUE, SELECTED, BLOCKED, ARROW, CENTER, BOUNDARY, POCKET, GHOST, DASH, END, CONTACT, TRAVEL, SCRATCH }
-data class ShotStroke(val mark: ShotMark, val line: InkSegment)
+data class ShotStroke(
+    val mark: ShotMark, val line: InkSegment,
+    val startAlpha: Double = 1.0, val endAlpha: Double = 1.0,
+)
 data class ShotDot(val mark: ShotMark, val at: ImagePoint, val radiusPx: Double)
 
 /** 只接所选直进方案。当前几何未核准实桌反弹，不将擦肩碰撞点画成击球点。 */
@@ -91,7 +94,7 @@ fun RegisteredBalls.projectShot(
             if (travel != null) for (leg in travel.legs) {
                 if (style.ribbon) {
                     ClothRibbon.project(frame,aim,draw.cloth,nowNs,leg,travel.budgetMm)?.let(strips::add)
-                } else draw.travelDashes(leg, travel.scratch != null)
+                } else draw.travelDashes(leg, travel)
             }
         }
     }
@@ -198,17 +201,29 @@ private class ShotDrawing(
         dot(ShotMark.END,frame.screen(aim.ghost.atHeight(r)),px,ink)
     }
 
-    fun travelDashes(leg: CueLeg, risk: Boolean) {
-        dashed(leg.start,leg.end,if (risk) ShotMark.SCRATCH else ShotMark.TRAVEL,cloth)
+    fun travelDashes(leg: CueLeg, travel: CueTravel) {
+        val mark = if (travel.scratch == null) ShotMark.TRAVEL else ShotMark.SCRATCH
+        // 按裁线后的真实端点反投影，遮挡、出画和反射都不重置渐变。
+        val axis = (leg.end - leg.start).unit
+        dashed(leg.start, leg.end, mark, cloth) { point ->
+            val at = frame.camera.ray(frame.preview.inverse(point)).plane(r) ?: return@dashed 0.0
+            val along = (at - leg.start).dot(axis).coerceIn(0.0, leg.lengthMm)
+            travelOpacity((leg.beforeMm + along) / travel.budgetMm, ribbon = false)
+        }
     }
 
-    private fun dashed(start: TablePoint, end: TablePoint, mark: ShotMark, ink: FrameInk) {
+    private fun dashed(
+        start: TablePoint, end: TablePoint, mark: ShotMark, ink: FrameInk,
+        opacity: (ImagePoint) -> Double = { 1.0 },
+    ) {
         val path = end-start
         val count = max(1,(path.length/(2*r)).roundToInt())
         for (i in 0..count) {
             val a = start+path*max(.0,(i-.30)/count)
             val b = start+path*min(1.0,(i+.30)/count)
-            segment(mark,a,b,r,ink)
+            for (part in ink.projected(a.atHeight(r), b.atHeight(r), px, time)) {
+                lines += ShotStroke(mark, part, opacity(part.from), opacity(part.to))
+            }
         }
     }
 

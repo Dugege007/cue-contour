@@ -45,7 +45,7 @@ internal class AimDrawing(val shot: ProjectedShot) {
             val ribbon = shot.ribbon
             if (ribbon != null && strip != null) drawImage(strip,Offset(ribbon.left.toFloat(),ribbon.top.toFloat()))
             for ((image, origin) in outgoing) drawImage(image,origin)
-            for (outline in listOf(true,false)) for ((mark,line) in shot.strokes) {
+            for (outline in listOf(true,false)) for ((mark,line,startAlpha,endAlpha) in shot.strokes) {
                 val ink = when (mark) {
                     ShotMark.TRAVEL -> Color(0xFF98FFDA)
                     ShotMark.SCRATCH -> Color(0xFFFF525D)
@@ -54,8 +54,20 @@ internal class AimDrawing(val shot: ProjectedShot) {
                     ShotMark.BOUNDARY -> gold.copy(.65f)
                     else -> gold
                 }
-                drawLine(if (outline) dark else ink,line.from.p(),line.to.p(),
-                    if (outline) width else width*.58f,StrokeCap.Round)
+                if (mark == ShotMark.TRAVEL || mark == ShotMark.SCRATCH) {
+                    if (outline) continue
+                    val from = line.from.p()
+                    val to = line.to.p()
+                    if (from == to) continue
+                    val brush = Brush.linearGradient(
+                        listOf(ink.copy(alpha = startAlpha.toFloat()), ink.copy(alpha = endAlpha.toFloat())),
+                        start = from, end = to,
+                    )
+                    drawLine(brush, from, to, width * .58f, StrokeCap.Round)
+                } else {
+                    drawLine(if (outline) dark else ink,line.from.p(),line.to.p(),
+                        if (outline) width else width*.58f,StrokeCap.Round)
+                }
             }
             for ((kind,point,radius) in shot.dots) {
                 val at = point.p()

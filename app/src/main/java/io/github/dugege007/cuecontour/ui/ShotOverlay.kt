@@ -113,26 +113,29 @@ private fun DrawScope.drawTravel(travel: CueTravel, style: LineStyle, map: Table
         val to = map.at(leg.end)
         val delta = to - from
         if (delta.getDistance() < .1f) continue
-        if (style == LineStyle.RIBBON) {
-            val stops = Array(9) { i ->
-                val fraction = (leg.beforeMm + leg.lengthMm * i / 8) / travel.budgetMm
-                i / 8f to ink.copy(alpha = travelOpacity(fraction).toFloat())
-            }
-            drawLine(Brush.linearGradient(*stops, start = from, end = to), from, to, 2 * r)
+        val ribbon = style == LineStyle.RIBBON
+        fun colorAt(t: Double): Color {
+            val fraction = (leg.beforeMm + leg.lengthMm * t) / travel.budgetMm
+            return ink.copy(alpha = travelOpacity(fraction, ribbon).toFloat())
+        }
+        val stops = Array(17) { i -> i / 16f to colorAt(i / 16.0) }
+        val fade = Brush.linearGradient(*stops, start = from, end = to)
+        if (ribbon) {
+            drawLine(fade, from, to, 2 * r)
         } else {
             val count = max(1, (delta.getDistance() / (2 * r)).roundToInt())
             for (i in 0..count) {
-                drawLine(ink, from + delta * max(0f, (i - .30f) / count),
+                drawLine(fade, from + delta * max(0f, (i - .30f) / count),
                     from + delta * min(1f, (i + .30f) / count), width, StrokeCap.Round)
             }
         }
         if (leg.beforeMm > 0) {
-            drawCircle(ink, width * 1.45f, from)
+            drawCircle(colorAt(0.0), width * 1.45f, from)
             if (delta.getDistance() > 2 * r) {
                 val u = delta / delta.getDistance()
                 val tip = from + u * (1.7f * r)
                 for (sign in listOf(-1, 1)) {
-                    drawLine(ink, tip, tip - u * (.8f * r) + Offset(-u.y, u.x) * (sign * .48f * r),
+                    drawLine(fade, tip, tip - u * (.8f * r) + Offset(-u.y, u.x) * (sign * .48f * r),
                         width, StrokeCap.Round)
                 }
             }

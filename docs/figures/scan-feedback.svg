@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1320" height="524" viewBox="0 0 1320 524" role="img" aria-labelledby="title desc">
+  <title id="title">只扫描最近桌 · 一次回访的四个关键画面</title>
+  <desc id="desc">远桌始终没有标记。先判断最近桌，对齐三号桌，提示向右补扫右中袋。采集完成只提示核对球位，不代表已确认。</desc>
+  <defs>
+    <linearGradient id="room" x2="0" y2="1">
+      <stop stop-color="#1c2930"/><stop offset=".48" stop-color="#39413f"/><stop offset="1" stop-color="#111a1c"/>
+    </linearGradient>
+    <linearGradient id="cloth" x2=".25" y2="1">
+      <stop stop-color="#1d746c"/><stop offset=".57" stop-color="#156459"/><stop offset="1" stop-color="#10433e"/>
+    </linearGradient>
+    <linearGradient id="rail" x2=".12" y2="1">
+      <stop stop-color="#806753"/><stop offset=".18" stop-color="#4e4037"/><stop offset="1" stop-color="#604632"/>
+    </linearGradient>
+    <radialGradient id="shine" cx=".3" cy=".23" r=".8">
+      <stop stop-color="#fff" stop-opacity=".9"/><stop offset=".32" stop-color="#fff" stop-opacity=".08"/>
+      <stop offset=".64" stop-color="#061615" stop-opacity=".05"/><stop offset="1" stop-color="#031311" stop-opacity=".65"/>
+    </radialGradient>
+    <g id="ball">
+      <ellipse cy="6" rx="10" ry="4.5" fill="#081815" opacity=".55"/>
+      <circle r="8"/><circle r="8" fill="url(#shine)"/>
+    </g>
+    <g id="scene">
+      <rect width="304" height="404" rx="18" fill="url(#room)"/>
+      <path d="M1 103H303 M58 0V102 M252 0V102" stroke="#77898b" stroke-opacity=".2"/>
+      <g opacity=".64">
+        <path d="M37 86H269V99H37Z M53 97H66V130H53Z M242 97H255V130H242Z" fill="#131a1b"/>
+        <path d="M66 64H237L269 88H37Z" fill="#52473e" stroke="#141919" stroke-width="3"/>
+        <path d="M70 68H232L253 83H52Z" fill="#38756a"/>
+        <path d="M69 69H71 M231 69H233 M52 83H54 M251 83H253 M151 69H153 M151 83H153" stroke="#0a1718" stroke-width="5" stroke-linecap="round"/>
+        <circle cx="168" cy="78" r="2.4" fill="#e8dfcc"/><circle cx="113" cy="73" r="2" fill="#ad8435"/>
+      </g>
+      <path d="M3 312H301V345L276 351H28L3 345Z" fill="#171c1c"/>
+      <path d="M26 344H51V390H26Z M253 344H278V390H253Z" fill="#181c1b"/>
+      <path d="M69 126H235Q242 126 244 133L300 311Q302 323 288 325H16Q2 323 4 311L60 133Q62 126 69 126" fill="url(#rail)" stroke="#181f21" stroke-width="3"/>
+      <path d="M76 138H228L277 304H27Z" fill="url(#cloth)" stroke="#092e2b" stroke-width="7"/>
+      <path d="M76 138H228L277 304H27Z" fill="none" stroke="#408473" stroke-width="1.5"/>
+      <g fill="#081516" stroke="#876f51" stroke-width="1.5">
+        <ellipse cx="76" cy="138" rx="8" ry="5.4"/><ellipse cx="228" cy="138" rx="8" ry="5.4"/>
+        <ellipse cx="55" cy="205" rx="9" ry="6"/><ellipse cx="249" cy="205" rx="9" ry="6"/>
+        <ellipse cx="27" cy="304" rx="11" ry="8"/><ellipse cx="277" cy="304" rx="11" ry="8"/>
+      </g>
+      <use xlink:href="#ball" transform="translate(169 163) scale(.72)" fill="#ffbf4e"/>
+      <use xlink:href="#ball" transform="translate(125 221) scale(.93)" fill="#101718"/>
+      <use xlink:href="#ball" transform="translate(187 238)" fill="#e36554"/>
+      <use xlink:href="#ball" transform="translate(103 266) scale(1.14)" fill="#faf8ec"/>
+      <rect x="16" y="343" width="272" height="45" rx="12" fill="#101c20"/>
+    </g>
+    <path id="edge" d="M89 138H215 M232 150L245 191 M253 220L272 288 M261 304H43 M32 288L51 220 M59 191L72 150"/>
+    <path id="verified" d="M64 138Q76 125 88 138 M216 138Q228 125 240 138 M55 194Q74 205 55 216 M27 290Q48 291 43 304 M261 304Q256 291 277 290"/>
+    <path id="right" d="M249 194Q230 205 249 216"/>
+    <g id="top">
+      <rect x="16" y="15" width="272" height="35" rx="17.5" fill="#0d171b" opacity=".92"/>
+    </g>
+    <style>
+      text {font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;fill:#edf7f6}
+      .label {font-size:20px;font-weight:bold}
+      .note {font-size:16px;text-anchor:middle}
+      .state {font-size:15px;text-anchor:middle}
+      .mint {fill:none;stroke:#7effd8;stroke-width:3;stroke-linecap:round}
+      .amber {fill:none;stroke:#ffc974;stroke-width:3;stroke-linecap:round}
+      .num {font-size:16px;fill:#84ecd4;font-weight:bold}
+      @media (prefers-reduced-motion:no-preference) {
+        .trace {stroke-dasharray:260;animation:trace .22s ease-out both}
+        .cue {animation:cue .3s .32s ease-out both}
+        .check {stroke-dasharray:260;animation:trace .18s .72s ease-out both}
+        .clear {animation:clear .42s .90s ease-out both}
+      }
+      @keyframes trace {from {stroke-dashoffset:260} to {stroke-dashoffset:0}}
+      @keyframes cue {from {opacity:.36} to {opacity:1}}
+      @keyframes clear {from {opacity:1} to {opacity:0}}
+    </style>
+  </defs>
+  <rect width="1320" height="524" rx="24" fill="#0c1418"/>
+  <g transform="translate(28 68)">
+    <text class="num" y="-23">01</text><text class="label" x="34" y="-22">判断最近桌</text>
+    <use xlink:href="#scene"/><use xlink:href="#top"/>
+    <text class="state" x="152" y="38">正在确认最近的球桌</text>
+    <path d="M24 140V116H48 M256 116H280V140 M24 293V317H48 M256 317H280V293" fill="none" stroke="#f9faf7" stroke-opacity=".85" stroke-width="2.5"/>
+    <text class="note" x="152" y="371">请靠近要扫的球桌</text>
+  </g>
+  <g transform="translate(348 68)">
+    <text class="num" y="-23">02</text><text class="label" x="34" y="-22">对齐历史模型</text>
+    <use xlink:href="#scene"/><use xlink:href="#top"/>
+    <text class="state" x="152" y="38">3 号桌已对齐</text>
+    <use xlink:href="#edge" class="mint trace"/>
+    <text class="note" x="152" y="371">保持球静止，正在查球</text>
+  </g>
+  <g transform="translate(668 68)">
+    <text class="num" y="-23">03</text><text class="label" x="34" y="-22">只补缺失区域</text>
+    <use xlink:href="#scene"/><use xlink:href="#top"/>
+    <text class="state" x="152" y="38">3 号桌　·　已核 5/6 袋</text>
+    <use xlink:href="#edge" class="mint" opacity=".58"/><use xlink:href="#verified" class="mint"/>
+    <g class="amber cue">
+      <ellipse cx="249" cy="205" rx="18" ry="13" stroke-dasharray="5 5"/>
+      <path d="M188 205H221 M213 197L221 205L213 213"/>
+    </g>
+    <text class="note" x="152" y="371">向右移动，拍到右中袋</text>
+  </g>
+  <g transform="translate(988 68)">
+    <text class="num" y="-23">04</text><text class="label" x="34" y="-22">完成后就地核对</text>
+    <use xlink:href="#scene"/><use xlink:href="#top"/>
+    <circle cx="111" cy="32.5" r="10" fill="#7effd8"/>
+    <path class="check" d="M106 32L110 36L116 29" fill="none" stroke="#123832" stroke-width="2.4" stroke-linecap="round"/>
+    <text class="state" x="164" y="38">扫描完成</text>
+    <g class="mint clear"><use xlink:href="#edge"/><use xlink:href="#verified"/><use xlink:href="#right"/></g>
+    <rect x="16" y="343" width="272" height="45" rx="12" fill="#8deacc"/>
+    <text class="note" style="fill:#102d29;font-weight:bold" x="152" y="371">核对球位</text>
+  </g>
+  <text x="28" y="505" style="font-size:15px;fill:#a3b9b7">回访分镜　/　远桌不参与分析。扫描完成后仍需核对，录像和其他常驻控件在此省略。</text>
+</svg>

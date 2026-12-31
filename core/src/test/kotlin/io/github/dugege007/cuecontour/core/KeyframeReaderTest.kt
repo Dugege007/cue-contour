@@ -48,6 +48,20 @@ class KeyframeReaderTest {
     }
 
     @Test
+    fun initialManualCalibrationAlsoExcludesHiddenClothFromRevisitCoverage() {
+        val pixels = IntArray(900 * 1600) { i ->
+            if (i % 900 > 450 && i / 900 in 550..950) 0xff925033.toInt() else 0xff228757.toInt()
+        }
+        val reader = KeyframeReader(table)
+        val camera = CameraCalibration.fit(table, info, base)
+        val visible = reader.visibleZones(TablePhoto(info, pixels), camera)
+        assertEquals(TableZone.entries.toSet() - TableZone.MIDDLE_RIGHT, visible)
+        assertFailsWith<IllegalArgumentException> {
+            reader.visibleZones(TablePhoto(info.copy(timestampNs = 4), pixels), camera)
+        }
+    }
+
+    @Test
     fun multipleClothsAndCroppedFrameAreNeverSentToFusion() {
         val read = KeyframeReader(table)
         val pixels = IntArray(900 * 1600)

@@ -106,6 +106,7 @@ class BallFusion(private val key: ScanKey, private val table: TableSpec) {
             (view.pocketErrorMm ?: .0) > diameter * .6 || view.balls.isEmpty()) return ViewDecision.UNRELIABLE
         val original = view.balls
         var flip = false
+        var offset = Vec(.0, .0)
         var matches = emptyList<BallAssociation.Match>()
         if (tracks.isNotEmpty()) {
             val refs = tracks.map { it.current }
@@ -118,12 +119,13 @@ class BallFusion(private val key: ScanKey, private val table: TableSpec) {
             if (abs(forward.score - reverse.score) < max(.85, winner.score * .22)) return ViewDecision.SYMMETRIC
             if (winner.links.map { it.errorMm }.median() > diameter * .31) return ViewDecision.CONFLICT
             matches = winner.links
+            offset = winner.offset
         }
         val direction = view.azimuth?.let { if (flip) it + PI else it }
         val active = if (flip) original.map(::reversed) else original
         // 其余球仍成簇时，已稳定的唯一母球或黑八明显换位，不能再跨杆合并。
         if (matches.size >= 3 && matches.map { it.errorMm }.median() < .2 * diameter &&
-            uniqueBallMoved(active)) {
+            uniqueBallMoved(active, offset)) {
             invalidate()
             return ViewDecision.MOVED
         }
@@ -153,14 +155,16 @@ class BallFusion(private val key: ScanKey, private val table: TableSpec) {
         return if (flip) ViewDecision.REVERSED else ViewDecision.ACCEPTED
     }
 
-    private fun uniqueBallMoved(active: List<LocatedBall>): Boolean {
+    private fun uniqueBallMoved(active: List<LocatedBall>, offset: Vec): Boolean {
         for (kind in listOf(BallKind.CUE, BallKind.EIGHT)) {
             val old = tracks.singleOrNull { it.current.kind == kind } ?: continue
             if (old.samples.count { it.kind == kind } < 2) continue
             val fresh = active.singleOrNull { it.observation.kind == kind } ?: continue
             if (fresh.observation.confidence < .85) continue
-            if (active.any { it.center.distanceTo(old.current.center) < diameter * .7 }) continue
-            if (tracks.all { it.current.center.distanceTo(fresh.center) > diameter }) return true
+            // 关联与移球判定必须共用同一个坐标系。整幅标定偏差不属于某一颗球的位移。
+            if (active.any { (it.center + offset).distanceTo(old.current.center) < diameter * .7 }) continue
+            val aligned = fresh.center + offset
+            if (tracks.all { it.current.center.distanceTo(aligned) > diameter }) return true
         }
         return false
     }

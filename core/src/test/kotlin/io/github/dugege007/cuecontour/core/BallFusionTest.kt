@@ -35,9 +35,10 @@ class BallFusionTest {
             val f = if (distorted) focal * (1 - .23 * r + .04 * r * r) else focal
             return ImagePoint(960 + a * f, 640 + b * f)
         }
-        val corners = listOf(PocketId.TOP_LEFT, PocketId.TOP_RIGHT, PocketId.BOTTOM_RIGHT, PocketId.BOTTOM_LEFT)
-        val marks = TableCorner.entries.associateWith {
-            project(table.pockets.getValue(corners[(it.ordinal + if (reverse) 2 else 0) % 4]).entry, .0)
+        val marks = TableCorner.entries.associateWith { corner ->
+            val anchor = table.pockets.getValue(PocketId.valueOf(corner.name)).entry
+            val p = if (reverse) TablePoint(table.widthMm - anchor.xMm, table.heightMm - anchor.yMm) else anchor
+            project(p, .0)
         }
         val balls = points.map { BallObservation(project(it.center, 28.575), it.kind, .98) }
         val pockets = if (wrongPocket) mapOf(PocketId.MIDDLE_LEFT to project(TablePoint(90.0,1270.0), .0))
@@ -130,6 +131,22 @@ class BallFusionTest {
         assertEquals(ViewDecision.MOVED, fusion.offer(view(3, 161.0, moved)))
         assertTrue(fusion.report().invalidated)
         assertTrue(fusion.report().estimate.balls.isEmpty())
+    }
+
+    @Test
+    fun testsMovementInTheSameCoordinatesAsTheOtherMatchedBalls() {
+        val fusion = BallFusion(key, table)
+        fusion.offer(view(1, .0))
+        fusion.offer(view(2, 60.0))
+        // 所有球都受标定偏差影响。母球另外有 33 mm 的局部误差，不能直接判为一杆结束。
+        val shifted = base.map {
+            it.copy(center = it.center + Vec(.0, if (it.kind == BallKind.CUE) 65.0 else 32.0))
+        }
+        assertEquals(ViewDecision.REPEATED, fusion.offer(view(3, 61.0, shifted)))
+        assertFalse(fusion.report().invalidated)
+        val moved = listOf(shifted.first().copy(center = TablePoint(114.0, 2115.0))) + shifted.drop(1)
+        assertEquals(ViewDecision.MOVED, fusion.offer(view(4, 160.0, moved, reverse = true)))
+        assertTrue(fusion.report().invalidated)
     }
 
     @Test

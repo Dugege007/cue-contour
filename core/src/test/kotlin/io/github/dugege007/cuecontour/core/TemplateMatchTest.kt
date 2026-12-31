@@ -25,6 +25,20 @@ class TemplateMatchTest {
     }
 
     @Test
+    fun independentWidthsAndSixMouthsSelectBothKnownTemplatesInEitherOrder() {
+        for (template in templates) {
+            val spec = template.table
+            val measured = TableMeasures(observed(spec.widthMm + 1), observed(spec.heightMm - .75),
+                spec.pockets.mapValues { observed(it.value.openingMm + .25) })
+            for (catalogue in listOf(templates, templates.reversed())) {
+                assertSame(spec, TemplateMatch.compare(measured, catalogue).suggestion)
+                val missing = measured.copy(openings = measured.openings - PocketId.TOP_RIGHT)
+                assertNull(TemplateMatch.compare(missing, catalogue).suggestion)
+            }
+        }
+    }
+
+    @Test
     fun pocketConflictUnknownSizeAndOverlappingCataloguesRequireManualSelection() {
         val wrong = known.copy(openings = known.openings + (PocketId.MIDDLE_RIGHT to observed(98.0)))
         assertEquals(TemplateMatch.Reason.UNKNOWN, TemplateMatch.compare(wrong, templates).reason)

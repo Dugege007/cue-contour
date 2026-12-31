@@ -23,8 +23,9 @@ class KeyframeReader(private val table: TableSpec, private val band: RailBand? =
     }
 
     /** 屏蔽或无法辨出大部分台布的分区不能累计覆盖。仍需另验球数和局部遮挡。 */
-    private fun visibleZones(photo: TablePhoto, camera: CameraCalibration) =
-        TableZone.entries.filterTo(mutableSetOf()) { zone ->
+    fun visibleZones(photo: TablePhoto, camera: CameraCalibration): Set<TableZone> {
+        require(photo.info == camera.info && camera.table.sameGeometry(table))
+        return TableZone.entries.filterTo(mutableSetOf()) { zone ->
             var visible = 0
             for (i in 0..4) for (j in 0..4) {
                 val x = table.widthMm * (zone.ordinal % 2 + (i + .5) / 5) / 2
@@ -36,4 +37,5 @@ class KeyframeReader(private val table: TableSpec, private val band: RailBand? =
             }
             visible >= 18
         }
+    }
 }

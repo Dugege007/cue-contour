@@ -64,7 +64,8 @@ class ScanView private constructor(
                 require(point.xPx in .0..info.widthPx.toDouble() && point.yPx in .0..info.heightPx.toDouble())
                 return lens?.correct(info, point) ?: point
             }
-            val corners = TableCorner.entries.map { corrected(requireNotNull(observations.corners[it])) }
+            val order = listOf(TableCorner.TOP_LEFT, TableCorner.TOP_RIGHT, TableCorner.BOTTOM_RIGHT, TableCorner.BOTTOM_LEFT)
+            val corners = order.map { corrected(requireNotNull(observations.corners[it])) }
             val camera = CameraCalibration.fit(table, info, corners, lens?.focalPx)
             val measured = observations.pockets.map { (id, point) ->
                 val at = requireNotNull(camera.unproject(corrected(point)))

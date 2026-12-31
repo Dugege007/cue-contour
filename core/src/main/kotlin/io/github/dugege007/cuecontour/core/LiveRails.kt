@@ -23,8 +23,9 @@ internal class LiveRails(
 
     companion object {
         @JvmOverloads
-        fun find(photo: TablePhoto, hint: Hint? = null): List<LiveRails> {
-            val step = max(1, (max(photo.info.widthPx, photo.info.heightPx)+119) / 240)
+        fun find(photo: TablePhoto, hint: Hint? = null, dense: Boolean = false): List<LiveRails> {
+            val target = if (dense) 400 else 240
+            val step = max(1, (max(photo.info.widthPx, photo.info.heightPx)+target/2-1) / target)
             val w = photo.info.widthPx / step
             val h = photo.info.heightPx / step
             if (min(w,h) < 45) return emptyList()
@@ -227,7 +228,21 @@ internal class LiveRails(
             val hi = support.maxOf(along::dot)
             val margin = (hi-lo)*.18
             val middle = support.count { along.dot(it) in lo+margin..hi-margin }
-            return edge.takeIf { middle >= max(3,support.size/5) }
+            if (middle < max(3,support.size/5)) return null
+            // 标识字样和袋口可能留下分散的共线边点。在两端之间均匀取样，
+            // 还要有足够多真正从外侧跨入台布的接缝，不能只检查投过票的像素。
+            var crossing = 0
+            for (i in 0 until 24) {
+                val at = edge.normal*edge.offset+along*(lo+(hi-lo)*(i+.5)/24)
+                fun cloth(offset: Double): Boolean? {
+                    val x = floor(at.x+offset*edge.normal.x).toInt()
+                    val y = floor(at.y+offset*edge.normal.y).toInt()
+                    if (!photo.visible(x,y)) return null
+                    return abs(ClothAssist.clothTone(photo.pixel(x,y))-tone) <= 5
+                }
+                if (cloth(2.5) == true && (cloth(-1.5) == false || cloth(-2.5) == false)) crossing++
+            }
+            return edge.takeIf { crossing >= 8 }
         }
 
         private fun fitLine(points: List<Vec>, center: Vec, span: Double): Edge? {

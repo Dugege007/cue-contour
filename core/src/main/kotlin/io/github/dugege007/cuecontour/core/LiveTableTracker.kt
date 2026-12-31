@@ -59,6 +59,19 @@ class LiveTableTracker(
     private var nominal = false
     private var scaleTrial: ScaleTrial? = null
     private var provisional = false
+    private val focalChecks = ArrayDeque<Pair<Long,Double>>()
+
+    /** 只为无标定输入保留四边实测的备用值。不要逐帧改变能通过验证的原焦距。 */
+    private fun alternativeLens(k: CameraIntrinsics?): CameraIntrinsics? {
+        if (k == null) return null
+        while (focalChecks.isNotEmpty() && k.info.timestampNs-focalChecks.first().first > 800_000_000L) {
+            focalChecks.removeFirst()
+        }
+        if (focalChecks.size < 4) return null
+        val f = focalChecks.map { it.second }.median()
+        if (abs(f/k.fxPx-1) !in 0.001..0.025 || focalChecks.count { abs(it.second/f-1) < .01 } < 3) return null
+        return k.copy(fxPx=f,fyPx=f)
+    }
 
     /** 只收近期同一三边假设的焦距与短库方向，不持有图像、球位或身份。 */
     private class ScaleTrial(val first: PoseCamera, val tone: Int, edge: LiveRails.Edge) {
@@ -96,6 +109,7 @@ class LiveTableTracker(
     private fun lost(state: AlignmentState): AlignmentResult {
         if (state != AlignmentState.FIND_TABLE) observedLens = null
         scaleTrial = null
+        focalChecks.clear()
         provisional = false
         fullSince = -1L
         if (consecutive > 0) segment = Any()
@@ -134,7 +148,8 @@ class LiveTableTracker(
         val turn = sensors?.turn
         var predicted = if (previous != null && turn != null && k != null) previous.predict(k,turn) else null
         val hint = (predicted ?: previous)?.let { locator.hint(it,lastTone) }
-        val result = locator.locate(photo,k,lens?.takeIf { nominalLens },recent?.copy(info=info),hint,provisional)
+        val result = locator.locate(photo,k,lens?.takeIf { nominalLens },recent?.copy(info=info),hint,
+            provisional,alternativeLens(k))
         if (result.multiple) return lost(AlignmentState.MULTIPLE)
         var measured = result.observation ?: return lost(AlignmentState.FIND_TABLE)
         if (recent != null && stamp-recent.info.timestampNs > 1_200_000_000L &&
@@ -168,6 +183,13 @@ class LiveTableTracker(
         val camera = if (previous == null) aligned else stabilizer.follow(previous,predicted,aligned)
         val strokes = locator.strokes(photo,observation.copy(camera=if (reverse) flip(camera) else camera))
         if (strokes.size < 25) return lost(AlignmentState.FIND_TABLE)
+        if (lens == null || nominalLens) {
+            val f = locator.estimateFocal(observation)
+            if (f != null && abs(f/camera.optics.fxPx-1) <= .045) {
+                focalChecks += stamp to f
+                if (focalChecks.size > 7) focalChecks.removeFirst()
+            }
+        }
         lastTone = observation.tone
         history.addLast(camera)
         while (history.size > 32 || stamp-history.first().info.timestampNs > 440_000_000L) history.removeFirst()

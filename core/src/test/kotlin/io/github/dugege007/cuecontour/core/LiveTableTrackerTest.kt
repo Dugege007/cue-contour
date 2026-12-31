@@ -195,6 +195,46 @@ class LiveTableTrackerTest {
     }
 
     @Test
+    fun scatteredPrintedSymbolsAcrossTheClothCannotStandInForAnOffscreenRail() {
+        for (count in listOf(6,8)) {
+            val scene = Scene(0,height=340)
+            val pixels = scene.pixels()
+            for (i in 0 until count) for (y in 332 until 340) {
+                val at = y*800+100+i*(600/(count-1))
+                pixels.fill(0xff27141e.toInt(),at,at+13)
+            }
+            val cloth = LiveRails.find(TablePhoto(scene.info,pixels))
+                .single { it.tone == ClothAssist.clothTone(green) }
+            assertEquals(3,cloth.edges.size)
+            assertTrue(cloth.edges.none { it.normal.y < -.98 })
+        }
+    }
+
+    @Test
+    fun aThinEdgeBetweenGridRowsIsMeasuredAgainButMissingPocketsStayMissing() {
+        var previous: TableAlignment? = null
+        for (i in 0..2) previous = observe(Scene(i)).alignment
+        val segment = assertNotNull(previous).segment
+        for (i in 3..6) {
+            val scene = Scene(i,x=630.0+25*(i-2))
+            val data = scene.pixels(pockets=i<6)
+            // 远库上沿恰好在第 190 行，旁桌的同色台布与它之间仅留两行深色。
+            // 粗网格正好跳过这两行，必须重新量线，不能直接画上一帧的位置。
+            val row = (0 until 600).first { data[it*800+400] == green }
+            assertEquals(190,row)
+            data.fill(green,0,(row-2)*800)
+            val result = observe(scene,pixels=data)
+            if (i == 6) assertNull(result.alignment)
+            else {
+                val lock = checkPose(scene,result)
+                assertSame(segment,lock.segment)
+                assertEquals(4,lock.edges)
+                assertEquals(scene.lens,lock.camera.optics)
+            }
+        }
+    }
+
+    @Test
     fun repeatedPartialFrameWithSmallExposureChangesAddsNoPerspective() {
         val sample = Scene(0,x=512.0,height=340,turn=.06).pixels()
         for (i in 0..15) {

@@ -40,10 +40,30 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
     fun locate(
         photo: TablePhoto, lens: CameraIntrinsics?, nominal: CameraIntrinsics? = null,
         recent: CameraIntrinsics? = null, hint: LiveRails.Hint? = null,
-        provisional: Boolean = false,
+        provisional: Boolean = false, alternative: CameraIntrinsics? = null,
     ): Result {
         if (lens != null && lens.info != photo.info || recent != null && recent.info != photo.info) return Result(null)
         val patches = LiveRails.find(photo,hint)
+        val primary = solve(photo,lens,nominal,recent,provisional,patches)
+        if (primary.observation != null || primary.multiple || lens == null || hint == null ||
+            provisional || max(photo.info.widthPx,photo.info.heightPx) < 600) return primary
+        // 只在连续跟踪中复核同一批测线。备用焦距来自近期完整四边，实测内参没有备用值。
+        if (patches.count { abs(it.tone-hint.tone) <= 5 && it.edges.size >= 2 } > 1) return primary
+        fun retry(input: List<LiveRails>, original: Result): Result {
+            if (original.multiple || original.observation != null || alternative?.info != photo.info) return original
+            return solve(photo,alternative,null,null,false,input)
+        }
+        val checked = retry(patches,primary)
+        if (checked.observation != null || checked.multiple) return checked
+        // 薄库边可能刚好落在粗网格之间。加密重测不沿用预测边线，仍须通过几何与袋口检查。
+        val dense = LiveRails.find(photo,dense=true)
+        return retry(dense,solve(photo,lens,null,null,false,dense))
+    }
+
+    private fun solve(
+        photo: TablePhoto, lens: CameraIntrinsics?, nominal: CameraIntrinsics?,
+        recent: CameraIntrinsics?, provisional: Boolean, patches: List<LiveRails>,
+    ): Result {
         val candidates = patches.mapNotNull { patch ->
             if (patch.coverage < .045 || patch.edges.size < 3) return@mapNotNull null
             val edges = patch.edges.sortedByDescending { it.hits.size }.fold(mutableListOf<LiveRails.Edge>()) { kept,e ->
@@ -103,14 +123,27 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
         return Result(found)
     }
 
-    private fun full(
-        info: FrameInfo, lens: CameraIntrinsics?, edges: List<LiveRails.Edge>,
-    ): PoseCamera? {
-        val points = edges.indices.map { i ->
+    /** 只用通过验证的四条实测库边估算备用焦距。投影角点来自既有相机，不能反过来参与。 */
+    fun estimateFocal(input: TableObservation): Double? {
+        if (input.edges != 4) return null
+        val info = input.camera.info
+        val points = intersections(info,input.measurements.filterNotNull()) ?: return null
+        return try {
+            CameraCalibration.rimFocalPx(expanded,info,points)
+        } catch (_: IllegalArgumentException) { null }
+    }
+
+    private fun intersections(info: FrameInfo, edges: List<LiveRails.Edge>): List<ImagePoint>? =
+        edges.indices.map { i ->
             val p = edges[(i+3)%4].intersection(edges[i]) ?: return null
             if (p.x !in -info.widthPx*.8..info.widthPx*1.8 || p.y !in -info.heightPx*.8..info.heightPx*1.8) return null
             ImagePoint(p.x,p.y)
         }
+
+    private fun full(
+        info: FrameInfo, lens: CameraIntrinsics?, edges: List<LiveRails.Edge>,
+    ): PoseCamera? {
+        val points = intersections(info,edges) ?: return null
         val k = lens ?: run {
             val f = CameraCalibration.rimFocalPx(expanded,info,points) ?: return null
             CameraIntrinsics(info,f,f,info.widthPx*.5,info.heightPx*.5)

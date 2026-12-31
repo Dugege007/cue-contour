@@ -38,7 +38,7 @@ private val TableShape.sizeLabel get() = "${length.mm.mmText()} × ${width.mm.mm
 @Composable
 internal fun TableShelf(
     profile: TableProfiles, back: () -> Unit, pick: ((ArchivedTable) -> Unit)? = null,
-    onCatalog: (TableCatalog?) -> Unit = {},
+    onCatalog: (TableCatalog?) -> Unit = {}, update: TableUpdate? = null,
 ) {
     val store = rememberTables()
     val scope = rememberCoroutineScope()
@@ -46,7 +46,10 @@ internal fun TableShelf(
     var list by remember { mutableStateOf<TableCatalog?>(null) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var editor by rememberSaveable { mutableStateOf(false) }
+    var editingGeneration by rememberSaveable { mutableStateOf<String?>(null) }
     var action by remember { mutableStateOf<String?>(null) }
+    var shoulder by rememberSaveable { mutableStateOf(false) }
+    var pendingReview by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val current = list?.entries?.firstOrNull { it.head.id == selected }
@@ -62,16 +65,26 @@ internal fun TableShelf(
                     selected = withContext(Dispatchers.IO) { change() }
                     editor = false
                     action = null
+                    shoulder = false
+                    pendingReview = false
                 }
                 val updated = withContext(Dispatchers.IO) { store.catalog() }
                 list = updated
                 onCatalog(updated)
+                if ((editor || shoulder) && selected != null &&
+                    updated.entries.none { it.head.id == selected && it.head.generation == editingGeneration }) {
+                    editor = false
+                    shoulder = false
+                    error = "球桌档案已变化，已关闭旧版编辑。请核对当前版。"
+                }
                 if (selected != null && updated.entries.none { it.head.id == selected }) {
                     selected = null
                     editor = false
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: ExpiredTableUpdate) {
+                error = "球桌或取景已变，未采纳。请刷新档案并重新对齐。"
             } catch (_: Exception) {
                 onCatalog(null)
                 action = null
@@ -96,7 +109,8 @@ internal fun TableShelf(
             current?.let { "本机 · ${it.head.id.take(6)}" } ?: "仅保存在这台设备",
             ::leave, backLabel = if (current == null) "返回" else "返回球桌列表",
         ) {
-            if (current != null) TextButton({ editor = true }, enabled = !busy) { Text("修改") }
+            if (current != null) TextButton({ editingGeneration=current.head.generation; editor=true },
+                enabled = !busy && current.head.condition != TableChange.REPAIR) { Text("修改") }
             else TextButton({ editor = true }, enabled = list != null && !busy) { Text("添加球桌") }
         }
         key(selected) {
@@ -142,7 +156,12 @@ internal fun TableShelf(
                         }
                     }
                 } else {
+                    val suggested = update?.takeIf { it.base.head == current.head }
                     TableDetails(current, store, busy,
+                        editShoulder = { editingGeneration=current.head.generation; shoulder=true },
+                        proposal = suggested?.let { { pendingReview=true } },
+                        details = { enabled -> refresh { store.allowDetails(current.head,enabled).head.id } },
+                        change = { condition -> action = if (condition == TableChange.CLOTH) "换布" else "维修" },
                         select = pick?.let { callback ->
                             {
                                 if (!busy) {
@@ -175,7 +194,33 @@ internal fun TableShelf(
             }
         }
     }
-    if (action != null && current != null) {
+    if (shoulder && current != null) {
+        ShoulderEditor(current.current.shape,busy,error,{ shoulder=false }) { model ->
+            refresh { store.revise(current.head,current.current.name,model).head.id }
+        }
+    }
+    if (pendingReview && update != null && update.base.head == current?.head) {
+        RevisionPanel(update.base.current.shape,update.next,update.evidence,busy,error,{ pendingReview=false }) {
+            refresh { store.accept(update,confirmed=true).head.id }
+        }
+    }
+    if ((action == "换布" || action == "维修") && current != null) {
+        val repair = action == "维修"
+        AlertDialog(
+            onDismissRequest = { if (!busy) action=null },
+            title = { Text(if (repair) "已更换库边或修袋？" else "这张桌换过台呢？") },
+            text = {
+                Text(if (repair) "停用这张桌的识别和标定，保留档案与历史。请复测后另建球桌。撤回旧版也不会解除停用。"
+                else "停用旧定位细节，仍可手选尺寸。原始记录和历史保留，撤回参数不会恢复旧定位。")
+            },
+            confirmButton = {
+                TextButton({ refresh {
+                    store.markChanged(current.head,if (repair) TableChange.REPAIR else TableChange.CLOTH).head.id
+                } },enabled=!busy) { Text("确认停用") }
+            },
+            dismissButton = { TextButton({ action=null },enabled=!busy) { Text("取消") } },
+        )
+    } else if (action != null && current != null) {
         val deleting = action == "忘记"
         AlertDialog(
             onDismissRequest = { if (!busy) action = null },
@@ -201,7 +246,8 @@ internal fun TableShelf(
 @Composable
 private fun TableDetails(
     entry: ArchivedTable, store: TableArchive, busy: Boolean, select: (() -> Unit)?,
-    undo: () -> Unit, forget: () -> Unit,
+    undo: () -> Unit, forget: () -> Unit, editShoulder: () -> Unit, proposal: (() -> Unit)?,
+    details: (Boolean) -> Unit, change: (TableChange) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     var prior by remember(entry.head) { mutableStateOf<TableVersion?>(null) }
@@ -222,10 +268,20 @@ private fun TableDetails(
         Text("第 ${shown.number} 版", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         if (prior != null) TextButton({ comparing = !comparing }) { Text(if (comparing) "查看当前版" else "对比上一版") }
     }
-    if (comparing) Text("上一版 · ${shown.name}", color = colors.primary)
+    if (comparing) {
+        Text("上一版 · ${shown.name}", color = colors.primary)
+        Text("从上一版到当前版",style=MaterialTheme.typography.labelLarge)
+        DimensionChanges(shown.shape,active.shape,profile=true)
+    }
+    when (entry.head.condition) {
+        TableChange.CLOTH -> Text("已换台呢 · 旧定位已停用，尺寸仍可手选。")
+        TableChange.REPAIR -> Text("已维修 · 请复测后另建球桌，旧档仅供查阅。",color=colors.error)
+        else -> Unit
+    }
     TablePreview(model)
     if (select != null) {
-        Button(select, enabled = !busy && !comparing && active.forCalibration() != null, modifier = Modifier.fillMaxWidth()) {
+        Button(select, enabled = !busy && !comparing && entry.head.condition != TableChange.REPAIR &&
+            active.forCalibration() != null, modifier = Modifier.fillMaxWidth()) {
             Text("本局使用当前版")
         }
     }
@@ -254,6 +310,24 @@ private fun TableDetails(
         style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
     Text("仅供辅助标定。预览包含推定外观，未验证实桌身份和进袋几何。", style = MaterialTheme.typography.bodySmall,
         color = colors.onSurfaceVariant)
+    RevisionResult(shown.evidence)
+    if (!comparing && entry.head.condition != TableChange.REPAIR) {
+        OutlinedButton(editShoulder,enabled=!busy,modifier=Modifier.fillMaxWidth()) { Text("校对袋肩") }
+        if (proposal != null) Button(proposal,enabled=!busy,modifier=Modifier.fillMaxWidth()) {
+            Text("查看补测建议")
+        }
+        if (active.landmarks != null) {
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("允许自动补充定位细节")
+                    Text("仅限已独立复核的缺失位置。改尺寸仍需确认。",style=MaterialTheme.typography.bodySmall)
+                }
+                Switch(entry.head.automaticDetails,details,enabled=!busy,modifier=Modifier.testTag("autoDetails"))
+            }
+            TextButton({ change(TableChange.CLOTH) },enabled=!busy) { Text("已更换台呢") }
+        }
+        TextButton({ change(TableChange.REPAIR) },enabled=!busy) { Text("已换库或修袋") }
+    }
     if (badParent) Text("上一版无法读取，当前版本已保留。", color = colors.error)
     if (prior != null) OutlinedButton(undo, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("撤回到上一版") }
     TextButton(forget, enabled = !busy && !comparing, modifier = Modifier.fillMaxWidth()) { Text("忘记这张桌", color = colors.error) }

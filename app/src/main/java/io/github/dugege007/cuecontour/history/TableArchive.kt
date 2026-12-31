@@ -14,11 +14,16 @@ import java.io.IOException
 /** 修订不可变。撤回也要发放新写票，防止旧请求在 A → B → A 后重新命中。 */
 internal data class TableHead(
     val id: String, val version: String, val generation: String, val sequence: Int,
+    val automaticDetails: Boolean = false, val condition: TableChange = TableChange.NONE,
 ) {
-    init { require(id.validId() && version.validId() && generation.validId() && sequence > 0) }
+    init {
+        require(id.validId() && version.validId() && generation.validId() && sequence > 0)
+        require(condition != TableChange.RELOCATED && (!automaticDetails || condition == TableChange.NONE))
+    }
 }
 
 internal data class ArchivedTable(val head: TableHead, val current: TableVersion)
+internal class ExpiredTableUpdate : IllegalStateException()
 internal class TableCatalog(
     val entries: List<ArchivedTable>, val unreadable: Int, val pendingCleanup: Int, val current: () -> Boolean,
 )
@@ -74,14 +79,40 @@ internal class TableArchive(
 
     fun revise(base: TableHead, name: String, shape: TableShape): ArchivedTable = synchronized(lock) {
         val old = requireCurrent(base)
+        require(base.condition != TableChange.REPAIR)
         val unchanged = shape.changedRails(old.current.shape).isEmpty() && shape.slate == old.current.shape.slate
-        append(base.id, old, name, shape, old.current.landmarks.takeIf { unchanged })
+        val retained = if (unchanged) RevisionEvidence(old.current.evidence.parts) else RevisionEvidence()
+        append(base.id, old, name, shape, old.current.landmarks.takeIf { unchanged },retained)
+    }
+
+    /** 开关只允许补充静态定位细节，不允许自动修改计算尺寸。更改开关同时撤销旧请求。 */
+    fun allowDetails(base: TableHead, enabled: Boolean): ArchivedTable = synchronized(lock) {
+        val entry = requireCurrent(base)
+        require(!enabled || entry.current.landmarks != null)
+        if (base.automaticDetails == enabled) entry
+        else activate(base.id,entry.current,base.sequence,enabled,base.condition)
+    }
+
+    fun accept(update: TableUpdate, confirmed: Boolean): ArchivedTable = synchronized(lock) {
+        if (!update.active()) throw ExpiredTableUpdate()
+        val base = requireCurrent(update.base.head)
+        require(base.head.condition == TableChange.NONE && (confirmed || !update.critical && base.head.automaticDetails))
+        append(base.head.id,base,base.current.name,update.next,update.marks,update.evidence,update.active)
+    }
+
+    /** 实桌变化独立于参数版本。切回旧版不能恢复失效的特征或已经维修的结构。 */
+    fun markChanged(base: TableHead, change: TableChange): ArchivedTable = synchronized(lock) {
+        require(change == TableChange.CLOTH || change == TableChange.REPAIR)
+        val original = requireCurrent(base)
+        if (base.condition == TableChange.REPAIR || base.condition == change) return@synchronized original
+        activate(base.id,original.current,base.sequence,false,change)
     }
 
     private fun append(
         id: String, base: ArchivedTable?, name: String, shape: TableShape, landmarks: LandmarkSet?,
+        evidence: RevisionEvidence = RevisionEvidence(), active: () -> Boolean = { true },
     ): ArchivedTable {
-        val version = TableVersion(newId(), base?.current?.id, (base?.head?.sequence ?: 0) + 1, name.trim(), shape, landmarks)
+        val version = TableVersion(newId(), base?.current?.id, (base?.head?.sequence ?: 0) + 1, name.trim(), shape, landmarks, evidence)
         validate(shape)
         val body = version.toJson(id)
         val file = File(archive(id), "${version.id}.json")
@@ -90,20 +121,25 @@ internal class TableArchive(
         val checked = readVersion(id, version.id)
         validate(checked.shape)
         if (base != null) requireCurrent(base.head)
-        return activate(id, checked, version.number)
+        if (!active()) throw ExpiredTableUpdate()
+        return activate(id,checked,version.number,base?.head?.automaticDetails == true && landmarks != null,
+            base?.head?.condition ?: TableChange.NONE)
     }
 
     fun undo(base: TableHead): ArchivedTable = synchronized(lock) {
         val prior = requireNotNull(previous(base)) { "没有可撤回的版本" }
         validate(prior.shape)
-        activate(base.id, prior, base.sequence)
+        activate(base.id,prior,base.sequence,base.automaticDetails && prior.landmarks != null,base.condition)
     }
 
-    private fun activate(id: String, version: TableVersion, sequence: Int): ArchivedTable {
+    private fun activate(
+        id: String, version: TableVersion, sequence: Int, auto: Boolean, condition: TableChange,
+    ): ArchivedTable {
         check(!forgotten(id))
-        val head = TableHead(id, version.id, newId(), sequence)
+        val head = TableHead(id, version.id, newId(), sequence,auto,condition)
         val pointer = JSONObject().put("v", 1).put("table", id).put("version", head.version)
-            .put("generation", head.generation).put("sequence", sequence)
+            .put("generation", head.generation).put("sequence", sequence).put("autoDetails",auto)
+            .put("condition",condition.name)
         generation++
         writeJson(pointer(id), pointer, available)
         return readCurrent(id).also { check(it.head == head) }
@@ -142,10 +178,14 @@ internal class TableArchive(
         require(id.validId() && !forgotten(id))
         val json = readJson(pointer(id))
         require(json.get("v") == 1 && json.getString("table") == id)
-        val head = TableHead(id, json.getString("version"), json.getString("generation"), json.getInt("sequence"))
+        val head = TableHead(id, json.getString("version"), json.getString("generation"), json.getInt("sequence"),
+            if (json.has("autoDetails")) json.get("autoDetails") as Boolean else false,
+            if (json.has("condition")) TableChange.valueOf(json.getString("condition")) else TableChange.NONE)
         val record = readVersion(id, head.version)
-        require(record.number <= head.sequence)
-        return ArchivedTable(head, record)
+        require(record.number <= head.sequence && (!head.automaticDetails || record.landmarks != null))
+        val usable = if (head.condition == TableChange.NONE) record
+            else record.copy(landmarks=null,evidence=RevisionEvidence())
+        return ArchivedTable(head,usable)
     }
 
     private fun readVersion(table: String, version: String): TableVersion {

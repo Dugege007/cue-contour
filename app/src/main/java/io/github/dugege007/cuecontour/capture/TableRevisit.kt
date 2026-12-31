@@ -3,6 +3,7 @@ package io.github.dugege007.cuecontour.capture
 import io.github.dugege007.cuecontour.core.*
 import io.github.dugege007.cuecontour.history.ArchivedTable
 import io.github.dugege007.cuecontour.history.TableCatalog
+import io.github.dugege007.cuecontour.history.TableUpdate
 
 /** 按内沿基准量过的固定控制点。fraction 指此段的实测位置，不取图像上的等分点。 */
 internal data class RailControl(val rail: RailId, val fraction: Double, val pixel: ImagePoint) {
@@ -81,8 +82,9 @@ internal class TableRevisit(
         val opening = registration.begin(reader.key,current,finding.measures.ticket,nowNs(),
             sharesRecordingCamera=true,available=::active)
         val lease = (opening as? PreviewRegistration.Result.Open)?.lease ?: return null
+        val extra = first?.let { LandmarkExtension.prepare(finding.result,it,finding.view,nowNs()) }
         val next = Review(entry,direction,lease,
-            ScanSurvey.returnVisit(lease.key,lease.table,finding.result,completion))
+            ScanSurvey.returnVisit(lease.key,lease.table,finding.result,completion),finding.result,extra)
         pending = null
         reviewing = next
         if (!next.register(finding.measures)) {
@@ -95,6 +97,7 @@ internal class TableRevisit(
     inner class Review internal constructor(
         val entry: ArchivedTable, val direction: TableDirection,
         private val lease: PreviewRegistration.Lease, private val survey: ScanSurvey,
+        private val identity: RevisitResult, private val extension: LandmarkExtension?,
     ) {
         private var latest = -1L
 
@@ -133,6 +136,34 @@ internal class TableRevisit(
 
         fun progress(frame: TrackedFrame): SurveyFrame? =
             if (active() && lease.current(nowNs()) === frame) survey.current(frame,nowNs()) else null
+
+        /** 量测、留出和采纳都要求同一目标处于有效验位状态。旧局的只读版本不随采纳改变。 */
+        fun refine(frame: TrackedFrame, site: ShoulderSite): ShoulderRefinement? {
+            if (!active() || lease.current(nowNs()) !== frame) return null
+            val prior = entry.current.evidence.parts[site]?.coverage ?: ShoulderCoverage(site,0)
+            return ShoulderRefinement.open(identity,frame,nowNs(),site,prior)
+        }
+
+        private fun current() = active() && reviewing === this && lease.current(nowNs()) != null
+
+        fun propose(result: ShoulderEvaluation): TableUpdate? {
+            val proposal = result.proposal ?: return null
+            if (!current() || proposal.key != lease.key || proposal.base !== identity.distinct) return null
+            return TableUpdate.measured(entry,proposal,::current)
+        }
+
+        fun extraDetails(
+            frame: TrackedFrame, m: RevisitFrame, photo: TablePhoto, fixed: Set<RailSite>,
+        ): TableUpdate? {
+            if (extension == null || !current() || lease.current(nowNs()) !== frame ||
+                frame.camera.info != m.optics.info) return null
+            val spec = reader.table
+            val view = reader.read(m.ticket,nowNs(),photo,m.optics,m.points(spec,TableDirection.SAME),
+                m.checks(spec,TableDirection.SAME),fixed) ?: return null
+            val proposal = extension.verify(view,nowNs()) ?: return null
+            if (!current()) return null
+            return TableUpdate.details(entry,proposal,::current)
+        }
 
         internal fun stop() {
             survey.stop()

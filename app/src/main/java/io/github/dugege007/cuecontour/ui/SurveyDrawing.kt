@@ -7,7 +7,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import io.github.dugege007.cuecontour.core.*
 import kotlin.math.*
 
-private val RailId.label get() = when (this) {
+internal val RailId.label get() = when (this) {
     RailId.TOP -> "上短库"
     RailId.RIGHT_TOP -> "右上库"
     RailId.RIGHT_BOTTOM -> "右下库"

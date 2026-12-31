@@ -122,6 +122,7 @@ internal class ScanState : ViewModel() {
     }
 
     fun useReference(entry: ArchivedTable) {
+        require(entry.head.condition != TableChange.REPAIR)
         requireNotNull(entry.current.forCalibration())
         setProfile(null)
         rebuilding = false

@@ -62,7 +62,10 @@ internal class RevisitRig(val store: TableArchive, val key: ScanKey = ScanKey("s
                 val p = origin + u*((i%8-3.5)*20) - u.right*(85+(i/8-1.5)*14)
                 val xy = point(p.xMm,p.yMm,42.0)
                 for (x in -1..1) for (y in -1..1) {
-                    image[(xy.yPx.toInt()+y)*976+xy.xPx.toInt()+x] =
+                    val column = xy.xPx.toInt()+x
+                    val row = xy.yPx.toInt()+y
+                    if (column !in 0 until 976 || row !in 0 until 1120) continue
+                    image[row*976+column] =
                         if (i in pattern) 0xffca9975.toInt() else 0xff413924.toInt()
                 }
             }
@@ -70,11 +73,11 @@ internal class RevisitRig(val store: TableArchive, val key: ScanKey = ScanKey("s
         return TablePhoto(m.optics.info,image)
     }
 
-    fun enroll(seed: Int): ArchivedTable {
+    fun enroll(seed: Int, sites: Set<RailSite> = RailSite.all): ArchivedTable {
         fun read(side: Int): LandmarkReader.View {
             val m = requireNotNull(frame(side))
             return requireNotNull(reader.read(m.ticket,now,texture(m,seed),m.optics,
-                m.points(reader.table,TableDirection.SAME),m.checks(reader.table,TableDirection.SAME),RailSite.all))
+                m.points(reader.table,TableDirection.SAME),m.checks(reader.table,TableDirection.SAME),sites))
         }
         val marks = requireNotNull(reader.combine(read(-780),read(780),now))
         return store.create("训练桌",shape,marks)

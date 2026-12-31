@@ -69,6 +69,7 @@ internal fun TableEditor(
                     Text("请核对宽 900–2000、长 1800–4000、长宽比 1.7–2.3 和球径 40–70 mm。",
                         color = MaterialTheme.colorScheme.error)
                 } else {
+                    if (changed) DimensionChanges(original,values)
                     Text("修改过的尺寸将手动锁定。袋肩沿用原依据，未实测的桌型不提供实拍球路。",
                         style = MaterialTheme.typography.bodySmall)
                 }

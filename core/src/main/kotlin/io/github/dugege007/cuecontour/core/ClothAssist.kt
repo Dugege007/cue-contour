@@ -223,9 +223,18 @@ object ClothAssist {
         }
     }
 
-    fun locate(photo: TablePhoto, camera: CameraCalibration) = locate(photo, camera, refineContour = false)
+    private enum class Contour { BASIC, ALIGNED, MEASURED_RAILS }
 
-    internal fun locate(photo: TablePhoto, camera: CameraCalibration, refineContour: Boolean): List<LocatedBall> {
+    fun locate(photo: TablePhoto, camera: CameraCalibration) = candidates(photo,camera,Contour.BASIC)
+
+    /** 对齐快门在原图上重找球缘。没有实测库边规格，不能仅凭被裁切的残弧补球。 */
+    fun locateAligned(photo: TablePhoto, camera: CameraCalibration): List<LocatedBall> =
+        candidates(photo,camera,Contour.ALIGNED)
+
+    internal fun locate(photo: TablePhoto, camera: CameraCalibration, refineContour: Boolean): List<LocatedBall> =
+        candidates(photo,camera,if (refineContour) Contour.MEASURED_RAILS else Contour.BASIC)
+
+    private fun candidates(photo: TablePhoto, camera: CameraCalibration, mode: Contour): List<LocatedBall> {
         require(photo.info == camera.info) { "标定与定格图不匹配" }
         val table = camera.table
         val d = table.ballDiameterMm
@@ -255,7 +264,7 @@ object ClothAssist {
             val fit = dist[i] / (3 * radius)
             if (fit !in .52..1.38) continue
             val first = image.appearance(i, radius, felt) ?: continue
-            val refined = if (refineContour) SphereEdge.refine(selected, camera.focalPx, p, radius * image.step, felt) else p
+            val refined = if (mode == Contour.BASIC) p else SphereEdge.refine(selected,camera.focalPx,p,radius*image.step,felt)
             val adjusted = camera.ballAt(refined) ?: continue
             if (adjusted.xMm !in 0.0..table.widthMm || adjusted.yMm !in 0.0..table.heightMm) continue
             val col = (refined.xPx / image.step).toInt()
@@ -264,18 +273,26 @@ object ClothAssist {
             val confidence = (.35 * (1 - abs(fit - 1)) + .65 * ratio).coerceIn(0.0, 1.0)
             if (confidence >= .65) candidates += LocatedBall(adjusted, BallObservation(refined, kind, confidence))
         }
-        val kept = keepCandidates(candidates,d)
-        if (refineContour && kept.size < 16) {
+        val kept = keepCandidates(candidates,d,camera.takeIf { mode == Contour.ALIGNED })
+        if (mode == Contour.MEASURED_RAILS && kept.size < 16) {
             SphereEdge.addPartial(selected, region, camera, felt, bounds, kept)
         }
         return kept
     }
 
-    internal fun keepCandidates(candidates: List<LocatedBall>, d: Double): MutableList<LocatedBall> {
+    internal fun keepCandidates(
+        candidates: List<LocatedBall>, d: Double, camera: CameraCalibration? = null,
+    ): MutableList<LocatedBall> {
         val kept = mutableListOf<LocatedBall>()
         for (candidate in candidates.sortedByDescending { it.observation.confidence }) {
             if (kept.size == 16) break
             if (kept.any { it.center.distanceTo(candidate.center) < d * .80 }) continue
+            // 低角度时纵深误差被放大。两个候选连较小的投影半径都没分开，不能算两颗独立可见的球。
+            if (camera != null && kept.any { other ->
+                val a = candidate.observation.center
+                val b = other.observation.center
+                hypot(a.xPx-b.xPx,a.yPx-b.yPx) < min(camera.radiusPx(candidate.center),camera.radiusPx(other.center))
+            }) continue
             kept += candidate
         }
         // 圆度和台布占比不能裁决两颗同样像母球或黑八的球。保留位置，等其他视角或人工确认。

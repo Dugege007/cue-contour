@@ -497,7 +497,8 @@ internal class ScanState : ViewModel() {
         try {
             val (found,initial,adjusted) = withContext(Dispatchers.Default) {
                 val photo = preview ?: shot.photo()
-                val hits = ClothAssist.locate(photo, calibration)
+                val hits = if (tracked == null) ClothAssist.locate(photo,calibration)
+                    else ClothAssist.locateAligned(photo,calibration)
                 // 补拍对照的首图保留原始像素观测。只有未编辑的初始草稿使用已复核的多向坐标。
                 val review = compareRound?.let { PhotoReview.start(it, calibration, photo, hits, shot.origin) }
                 val next = tracked?.balls?.refine(shot.info,spec,hits) ?: hits

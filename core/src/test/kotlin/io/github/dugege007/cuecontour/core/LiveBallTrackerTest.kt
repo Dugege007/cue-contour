@@ -223,6 +223,25 @@ class LiveBallTrackerTest {
     }
 
     @Test
+    fun aLowAngleCannotCountTwoPeaksInsideOneRadiusButKeepsAVisibleTouchingNeighbour() {
+        val (photo,alignment) = scene(1)
+        val camera = assertNotNull(CameraCalibration.fromPose(table,alignment.camera))
+        val d = table.ballDiameterMm
+        fun peak(point: TablePoint, score: Double) =
+            LocatedBall(point,BallObservation(camera.ballPixel(point),BallKind.UNKNOWN,score))
+        val front = peak(TablePoint(630.0,650.0),.94)
+        val ghost = peak(front.center+Vec(.0,.95*d),.73)
+        val neighbour = peak(front.center+Vec(d,.0),.87)
+        val candidates = listOf(ghost,neighbour,front)
+        assertEquals(3,ClothAssist.keepCandidates(candidates,d).size)
+        assertEquals(listOf(front,neighbour),ClothAssist.keepCandidates(candidates,d,camera))
+        val aligned = ClothAssist.locateAligned(photo,camera)
+        assertEquals(layout.size,aligned.size)
+        for (p in layout) assertEquals(1,aligned.count { it.center.distanceTo(p)<12 })
+        assertFailsWith<IllegalArgumentException> { ClothAssist.locateAligned(scene(2).first,camera) }
+    }
+
+    @Test
     fun aLongDarkRailShadowCannotReplaceTheBallAtTheRail() {
         val point = TablePoint(610.0,82.0)
         val (original,alignment) = scene(1,positions=listOf(point))

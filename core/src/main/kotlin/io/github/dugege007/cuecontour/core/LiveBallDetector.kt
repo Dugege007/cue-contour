@@ -46,7 +46,7 @@ internal object LiveBallDetector {
             if (score < .65) continue
             candidates += LocatedBall(center,BallObservation(at,kind,score.coerceIn(.0,1.0)))
         }
-        return ClothAssist.keepCandidates(candidates,table.ballDiameterMm)
+        return ClothAssist.keepCandidates(candidates,table.ballDiameterMm,camera)
     }
 
     /** 远端库底的阴影也可能在上下两边有弧形边缘。沿最近的库边，左右都要看到球的终点。 */

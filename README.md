@@ -51,4 +51,6 @@ python3 scripts/check_env.py --install-sdk
 
 ## 从仓库接续工作
 
-先读 [AGENTS.md](AGENTS.md) 和[协作流程](docs/DEVELOPMENT_WORKFLOW.md)，再按任务编号进入[任务卡](docs/tasks/)。产品范围见[产品需求](docs/PRODUCT_REQUIREMENTS.md)，模块边界见[架构](docs/ARCHITECTURE.md)，后续优先级见[路线图](docs/ROADMAP.md)。本地与云端使用独立任务分支，公开仓库不依赖个人工具或私有服务。
+先读 [AGENTS.md](AGENTS.md) 和[协作流程](docs/DEVELOPMENT_WORKFLOW.md)，再按任务编号进入[任务卡](docs/tasks/)。本地与云端默认在 `main` 串行开发，确需隔离时才按功能模块建分支。
+
+产品范围见[产品需求](docs/PRODUCT_REQUIREMENTS.md)，模块边界见[架构](docs/ARCHITECTURE.md)，后续优先级见[路线图](docs/ROADMAP.md)。公开仓库不依赖个人工具或私有服务。

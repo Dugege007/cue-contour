@@ -220,7 +220,14 @@ internal class LiveRails(
                 support = fine.filter { abs(candidate.distance(it)) < error }
             }
             val edge = fitLine(support,center,span) ?: return null
-            return edge.takeIf { support.size >= max(10, fine.size / 2) }
+            if (support.size < max(10,fine.size/2)) return null
+            // 近库刚出画时，两端的角袋内壁也能连成一条线。两簇孤立的端点不是一条可见库边。
+            val along = edge.normal.right
+            val lo = support.minOf(along::dot)
+            val hi = support.maxOf(along::dot)
+            val margin = (hi-lo)*.18
+            val middle = support.count { along.dot(it) in lo+margin..hi-margin }
+            return edge.takeIf { middle >= max(3,support.size/5) }
         }
 
         private fun fitLine(points: List<Vec>, center: Vec, span: Double): Edge? {

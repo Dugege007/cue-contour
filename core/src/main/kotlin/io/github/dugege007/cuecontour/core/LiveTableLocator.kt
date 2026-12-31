@@ -40,6 +40,7 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
     fun locate(
         photo: TablePhoto, lens: CameraIntrinsics?, nominal: CameraIntrinsics? = null,
         recent: CameraIntrinsics? = null, hint: LiveRails.Hint? = null,
+        provisional: Boolean = false,
     ): Result {
         if (lens != null && lens.info != photo.info || recent != null && recent.info != photo.info) return Result(null)
         val patches = LiveRails.find(photo,hint)
@@ -52,10 +53,12 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
             val fits = mutableListOf<TableObservation>()
             fun attempt(ordered: List<LiveRails.Edge?>, k: CameraIntrinsics? = lens) {
                 val observation = try {
-                    val initial = if (ordered.contains(null)) {
-                        if (k == null) return
-                        partial(k,ordered)
-                    } else full(photo.info,k,ordered.filterNotNull())
+                    val initial = when {
+                        !ordered.contains(null) -> full(photo.info,k,ordered.filterNotNull())
+                        k != null -> partial(k,ordered)
+                        ordered[2] == null -> infer(photo,patch,ordered)
+                        else -> null
+                    }
                     if (initial == null || !plausible(initial)) return
                     val refined = if (ordered[2] == null) {
                         refineDepth(photo,initial,patch.tone,ordered,k === recent)
@@ -66,7 +69,9 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
                     // 平行、退化、数值溢出或错误的长短边对应均不可解。
                     null
                 }
-                if (observation != null) fits += observation
+                if (observation != null && (ordered.none { it == null } || k != null || observation.pockets >= 3)) {
+                    fits += observation
+                }
             }
             if (edges.size >= 4) {
                 fun tryFull(k: CameraIntrinsics?) {
@@ -75,16 +80,16 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
                         for (start in 0..1) attempt(List(4) { four[(it+start)%4] },k)
                     }
                 }
-                tryFull(lens)
+                tryFull(lens.takeUnless { provisional })
                 // 标称值不反映所有裁剪和镜头切换。只有完整四边求不出尺度时才尝试，复用同组边线。
                 if (fits.isEmpty() && lens == null && nominal?.info == photo.info) tryFull(nominal)
-            } else if (edges.size == 3 && (lens ?: recent) != null) {
+            } else if (edges.size == 3) {
                 for (i in edges.indices) {
                     val a = edges[i]
                     val b = edges[(i+1)%3]
                     val c = edges[(i+2)%3]
                     attempt(listOf(b,c,null,a),lens ?: recent)
-                    attempt(listOf(a,b,c,null),lens ?: recent)
+                    if ((lens ?: recent) != null) attempt(listOf(a,b,c,null),lens ?: recent)
                 }
             }
             // 三边有两个自洽比例时没有定向依据。
@@ -156,6 +161,42 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
 
     private fun point(i: Int, t: Double): ModelPoint =
         (rim[i] + (rim[(i+1)%4] - rim[i])*t).atHeight(z)
+
+    /** 用多帧的共同尺度独立重算当前三边，保留原测线和袋口验证。 */
+    fun recheck(photo: TablePhoto, input: TableObservation, f: Double): TableObservation? {
+        val edges = input.measurements
+        val k = input.camera.optics.copy(fxPx=f,fyPx=f)
+        val pose = partial(k,edges) ?: return null
+        val refined = refineDepth(photo,pose,input.tone,edges,false)
+        return validate(photo,input.patch,refined,edges)?.takeIf { it.pockets >= 3 }
+    }
+
+    /**
+     * 第一次只见两长库和一短库时，焦距是三边解中剩下的一维未知量。
+     * 以能独立量出的中袋中心补约束，每个入画中袋都要通过。单解还须通过角袋检查和跨帧复核。
+     */
+    private fun infer(photo: TablePhoto, patch: LiveRails, edges: List<LiveRails.Edge?>): PoseCamera? {
+        val info = photo.info
+        val size = max(info.widthPx,info.heightPx).toDouble()
+        val end = requireNotNull(edges[0])
+        for (i in listOf(1,3)) {
+            val corner = end.intersection(requireNotNull(edges[i])) ?: return null
+            if (corner.x !in 6.0..info.widthPx-6.0 || corner.y !in 6.0..info.heightPx-6.0) return null
+        }
+        fun solve(f: Double): Pair<PoseCamera,Double>? {
+            val k = CameraIntrinsics(info,f,f,info.widthPx*.5,info.heightPx*.5)
+            val camera = partial(k,edges) ?: return null
+            if (!plausible(camera) || camera.project(point(2,.5))?.let(info::includes) != false) return null
+            val error = PocketGaps(photo,camera,patch.tone).scaleError(table,band) ?: return null
+            return camera to error
+        }
+        val coarse = (0..44).mapNotNull { solve(size*.35*1.04.pow(it)) }
+        val best = coarse.minByOrNull { it.second } ?: return null
+        val f = best.first.optics.fxPx
+        if (coarse.any { abs(it.first.optics.fxPx/f-1) > .10 && it.second < 22 }) return null
+        val refined = ((-4..4).mapNotNull { solve(f*(1+it*.005)) }+best).minBy { it.second }
+        return refined.first.takeIf { refined.second <= 12 }
+    }
 
     /**
      * 低视角时远端一行像素的量化会沿长库放大。两只中袋都能量到开口、修正同向且
@@ -328,18 +369,34 @@ private class PocketGaps(private val photo: TablePhoto, private val camera: Pose
         return if (values.size < 6) .0 else values.sorted()[values.size/2].toDouble()
     }
 
-    fun offsets(table: TableSpec, band: RailBand): Pair<Double,Double>? {
-        fun side(right: Boolean): Double? {
-            val offsets = (4..20 step 4).mapNotNull { depth ->
-                val x = if (right) table.widthMm+band.setbackMm-depth else -band.setbackMm+depth
-                centerOffset(x,table.heightMm/2,band.heightMm)
-            }
-            if (offsets.size < 2) return null
-            val median = offsets.median()
-            return median.takeIf { abs(it) <= 42 && offsets.count { d -> abs(d-median) <= 7 } >= 2 }
+    private fun side(table: TableSpec, band: RailBand, right: Boolean, required: Int): Double? {
+        val offsets = (4..20 step 4).mapNotNull { depth ->
+            val x = if (right) table.widthMm+band.setbackMm-depth else -band.setbackMm+depth
+            centerOffset(x,table.heightMm/2,band.heightMm)
         }
-        val left = side(false) ?: return null
-        val right = side(true) ?: return null
+        if (offsets.size < required) return null
+        val median = offsets.median()
+        return median.takeIf { abs(it) <= 42 && offsets.count { d -> abs(d-median) <= 7 } >= required }
+    }
+
+    /** 两个中袋中至少一个可见。另一个只要在图内就必须独立通过，不能将缺口假定在画外。 */
+    fun scaleError(table: TableSpec, band: RailBand): Double? {
+        var worst: Double? = null
+        for (right in listOf(false,true)) {
+            val edge = if (right) table.widthMm+band.setbackMm else -band.setbackMm
+            val at = camera.project(ModelPoint(edge,table.heightMm/2,band.heightMm)) ?: return null
+            if (!photo.info.includes(at)) continue
+            val x = edge+if (right) -12 else 12
+            if (centerOffset(x,table.heightMm/2,band.heightMm) == null) return null
+            val shift = side(table,band,right,3) ?: return null
+            worst = max(worst ?: .0,abs(shift))
+        }
+        return worst
+    }
+
+    fun offsets(table: TableSpec, band: RailBand): Pair<Double,Double>? {
+        val left = side(table,band,false,2) ?: return null
+        val right = side(table,band,true,2) ?: return null
         if (left*right < 0 && abs(left-right) > 8 || abs(left-right) > 18) return null
         return left to right
     }

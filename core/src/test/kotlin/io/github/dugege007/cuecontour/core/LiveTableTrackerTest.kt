@@ -174,6 +174,74 @@ class LiveTableTrackerTest {
     }
 
     @Test
+    fun separatedInnerPocketLipsCannotInventTheMissingFourthRail() {
+        for (i in 0..7) {
+            val scene = Scene(i,x=520.0+i*18,y=3730.0,height=340)
+            assertTrue(scene.project(ModelPoint(630.0,2584.0,42.0)).yPx > scene.info.heightPx)
+            val hit = tracker.observe(TablePhoto(scene.info,scene.pixels()))
+            hit.alignment?.let { lock ->
+                assertEquals(3,lock.edges)
+                assertNull(lock.calibrationFor(table,scene.info))
+            }
+        }
+    }
+
+    @Test
+    fun pureLateralSlideWithTheSameQuantizedFarRailCannotEstablishUnknownDepth() {
+        for (i in 0..12) {
+            val scene = Scene(i,x=520.0+i*18,height=340)
+            assertNull(tracker.observe(TablePhoto(scene.info,scene.pixels())).alignment)
+        }
+    }
+
+    @Test
+    fun repeatedPartialFrameWithSmallExposureChangesAddsNoPerspective() {
+        val sample = Scene(0,x=512.0,height=340,turn=.06).pixels()
+        for (i in 0..15) {
+            val info = FrameInfo(i*step,800,340)
+            val pixels = IntArray(sample.size) { sample[it] + ((i%4)*0x010101) }
+            assertNull(tracker.observe(TablePhoto(info,pixels)).alignment)
+        }
+    }
+
+    @Test
+    fun threeRailsCanRecoverScaleFromMovingViewsOnlyWhenThePocketsAgree() {
+        val unknown = LiveTableTracker(table)
+        val obscured = LiveTableTracker(table)
+        var last: TableAlignment? = null
+        for (i in 0..12) {
+            val scene = Scene(i,x=520.0+i*18,y=3700.0-i*12,height=340)
+            val image = scene.pixels()
+            val result = unknown.observe(TablePhoto(scene.info,image))
+            if (i < 6) assertNull(result.alignment)
+            else {
+                last = checkPose(scene,result)
+                assertEquals(3,last.edges)
+                assertEquals(640.0,last.camera.optics.fxPx,14.0)
+                assertNull(last.calibrationFor(table,scene.info))
+            }
+            // 一只中袋在画内却没有缺口，不能用另一只单独补出焦距。
+            val middle = scene.project(ModelPoint(-30.0,1270.0,42.0))
+            val plain = scene.pixels(pockets=false)
+            for (y in 0 until scene.info.heightPx) for (x in 0 until scene.info.widthPx) {
+                if (abs(x-middle.xPx)<34 && abs(y-middle.yPx)<26) image[y*800+x] = plain[y*800+x]
+            }
+            assertNull(obscured.observe(TablePhoto(scene.info,image)).alignment)
+        }
+        val segment = assertNotNull(last).segment
+        for (i in 13..16) {
+            val scene = Scene(i,x=736.0,height=340,y=4100.0)
+            val result = unknown.observe(TablePhoto(scene.info,scene.pixels()))
+            if (i == 13) assertNull(result.alignment)
+            if (i == 16) {
+                val lock = assertNotNull(result.alignment)
+                assertEquals(4,lock.edges)
+                assertNotSame(segment,lock.segment)
+            }
+        }
+    }
+
+    @Test
     fun bothMiddlePocketsConstrainDepthAsTheFarRailCrossesPixelRows() {
         for (i in 0..12) {
             for (j in max(0,i*10-9)..i*10) motion.gyroscope(j*step/10,Vec3(.0,.0,.0))

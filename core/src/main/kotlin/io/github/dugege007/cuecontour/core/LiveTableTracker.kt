@@ -57,9 +57,46 @@ class LiveTableTracker(
     private var scaleWindowNs = 0L
     private var suppliedLens: CameraIntrinsics? = null
     private var nominal = false
+    private var scaleTrial: ScaleTrial? = null
+    private var provisional = false
+
+    /** 只收近期同一三边假设的焦距与短库方向，不持有图像、球位或身份。 */
+    private class ScaleTrial(val first: PoseCamera, val tone: Int, edge: LiveRails.Edge) {
+        private val focal = ArrayDeque<Double>()
+        // 正对短库纯横移时，远库和中袋可能一直落在相同的像素行，不能消除纵深量化误差。
+        // 用拟合线上的点比较，单个边缘像素自身的残差不能当作相机运动。
+        private fun LiveRails.Edge.foot(p: Vec) = p-normal*distance(p)
+        private val center = edge.foot(edge.hits[edge.hits.size/2])
+        private val tip = edge.foot(edge.hits.maxBy { (it-center).length })
+        private var shifted = false
+
+        fun agrees(next: PoseCamera, color: Int): Boolean =
+            next.info.timestampNs-first.info.timestampNs in 1..800_000_000L &&
+                next.info.widthPx == first.info.widthPx && next.info.heightPx == first.info.heightPx &&
+                abs(tone-color) <= 5 && abs(next.optics.fxPx/first.optics.fxPx-1) < .045 &&
+                next.orientationError(first) < .19 && (next.eye-first.eye).length < 430
+
+        fun add(camera: PoseCamera, edge: LiveRails.Edge): Double? {
+            focal += camera.optics.fxPx
+            if (focal.size > 7) focal.removeFirst()
+            if (max(abs(edge.distance(center)),abs(edge.distance(tip))) >= 1.2) shifted = true
+            return if (shifted && focal.size >= 5) focal.toList().median() else null
+        }
+    }
+
+    private fun checkScale(photo: TablePhoto, input: TableObservation): TableObservation? {
+        val edge = input.measurements[0] ?: return null
+        val camera = input.camera
+        val trial = scaleTrial?.takeIf { it.agrees(camera,input.tone) }
+            ?: ScaleTrial(camera,input.tone,edge).also { scaleTrial = it }
+        val f = trial.add(camera,edge) ?: return null
+        return locator.recheck(photo,input,f)
+    }
 
     private fun lost(state: AlignmentState): AlignmentResult {
         if (state != AlignmentState.FIND_TABLE) observedLens = null
+        scaleTrial = null
+        provisional = false
         fullSince = -1L
         if (consecutive > 0) segment = Any()
         history.clear()
@@ -87,7 +124,7 @@ class LiveTableTracker(
         suppliedLens = lens
         nominal = nominalLens
         lastTime = stamp
-        val previous = history.lastOrNull()
+        var previous = history.lastOrNull()
         val sensors = motion?.read(previous?.info?.timestampNs,stamp,sensorToImageDegrees)
         if (sensors?.fast == true) return lost(AlignmentState.TOO_FAST)
         val k = lens?.takeUnless { nominalLens } ?: previous?.optics?.copy(info=info)
@@ -95,17 +132,28 @@ class LiveTableTracker(
         // 不保留上一桌的方向、光心、段号或球位。四边可见时独立重估。
         val recent = observedLens?.takeIf { k == null && stamp-it.info.timestampNs <= scaleWindowNs }
         val turn = sensors?.turn
-        val predicted = if (previous != null && turn != null && k != null) previous.predict(k,turn) else null
-        val reference = predicted ?: previous
-        val hint = reference?.let { locator.hint(it,lastTone) }
-        val result = locator.locate(photo,k,lens?.takeIf { nominalLens },recent?.copy(info=info),hint)
+        var predicted = if (previous != null && turn != null && k != null) previous.predict(k,turn) else null
+        val hint = (predicted ?: previous)?.let { locator.hint(it,lastTone) }
+        val result = locator.locate(photo,k,lens?.takeIf { nominalLens },recent?.copy(info=info),hint,provisional)
         if (result.multiple) return lost(AlignmentState.MULTIPLE)
-        val measured = result.observation ?: return lost(AlignmentState.FIND_TABLE)
+        var measured = result.observation ?: return lost(AlignmentState.FIND_TABLE)
         if (recent != null && stamp-recent.info.timestampNs > 1_200_000_000L &&
             measured.edges == 3 && measured.pockets < 3) return lost(AlignmentState.FIND_TABLE)
-        val raw = measured.camera
         val up = sensors?.up
-        if (up != null && raw.tilt().dot(up) < cos(Math.toRadians(12.0))) return lost(AlignmentState.INCONSISTENT)
+        if (up != null && measured.camera.tilt().dot(up) < cos(Math.toRadians(12.0))) return lost(AlignmentState.INCONSISTENT)
+        if (provisional && measured.edges == 4) {
+            // 首次补全四边必须从完整几何重新开始，不能把临时尺度传播到定格。
+            lost(AlignmentState.FIND_TABLE)
+            previous = null
+            predicted = null
+        }
+        if (k == null && recent == null && measured.edges == 3) {
+            measured = checkScale(photo,measured) ?: return AlignmentResult(AlignmentState.FIND_TABLE)
+            provisional = true
+        }
+        scaleTrial = null
+        val raw = measured.camera
+        val reference = predicted ?: previous
         val reverse = if (reference == null) raw.eye.y < table.heightMm/2
             else raw.orientationError(reference) > flip(raw).orientationError(reference)
         val expected = if (reverse && predicted != null) flip(predicted) else predicted

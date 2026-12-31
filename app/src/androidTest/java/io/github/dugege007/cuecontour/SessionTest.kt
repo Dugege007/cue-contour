@@ -45,10 +45,12 @@ class SessionTest {
                         ))
                         val trace = requireNotNull(aim.travel(layout, CueMotion.STUN))
                         if (example == Drill.BANK) {
+                            assertEquals("定杆 90° · 碰库", trace.caption)
                             assertEquals(2, trace.legs.size)
                             assertEquals(trace.budgetMm, trace.legs.sumOf { it.lengthMm }, 1e-6)
                             assertNull(trace.scratch)
                         } else {
+                            assertEquals("定杆 90° · 自落风险", trace.caption)
                             assertEquals(PocketId.MIDDLE_RIGHT, trace.scratch)
                             assertEquals(TravelEnd.POCKET, trace.end)
                             assertNull(requireNotNull(aim.travel(layout, CueMotion.ROLL)).scratch)

@@ -336,15 +336,16 @@ internal fun GuideChoices(options: ViewOptions) {
 internal val CueTravel.caption: String get() {
     if (end == TravelEnd.STOP) return "定杆 · 正碰停球"
     val label = if (motion == CueMotion.STUN) "定杆" else "滚动"
+    val angle = degrees(requireNotNull(separationDeg)).replace(".0°", "°")
     val detail = when {
-        beyond -> "延长有自落风险"
-        scratch != null -> "有自落风险"
+        beyond -> "延长防自落"
+        scratch != null -> "自落风险"
         end == TravelEnd.BALL -> "遇球截断"
         end == TravelEnd.JAW -> "袋肩待判"
-        legs.size > 1 -> "碰库参考"
-        else -> return "$label · 分离角 ${degrees(requireNotNull(separationDeg))}"
+        legs.size > 1 -> "碰库"
+        else -> return "$label · 分离角 $angle"
     }
-    return "$label ${degrees(requireNotNull(separationDeg))} · $detail"
+    return "$label $angle · $detail"
 }
 
 @Composable

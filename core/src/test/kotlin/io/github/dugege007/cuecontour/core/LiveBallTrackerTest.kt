@@ -242,6 +242,27 @@ class LiveBallTrackerTest {
     }
 
     @Test
+    fun aClearOutlineCanCorrectAVisibleOffsetWithoutMovingTheWorldPoint() {
+        val (photo,alignment) = scene(1)
+        val camera = assertNotNull(CameraCalibration.fromPose(table,alignment.camera))
+        val cloth = assertNotNull(ClothAssist.localFelt(photo,camera,alignment.tone))
+        val patch = BallPatch(photo,camera,cloth)
+        val point = layout.last()
+        val expected = camera.ballPixel(point)
+        val r = camera.radiusPx(point)
+        for (sign in listOf(-1,1)) {
+            val seed = ImagePoint(expected.xPx+2.5*sign,expected.yPx)
+            val check = BallPatch.Check(BallPatch.State.PRESENT,seed,r,.85)
+            val corrected = assertNotNull(patch.display(check))
+            assertTrue(hypot(corrected.xPx-expected.xPx,corrected.yPx-expected.yPx) < .5,
+                "$expected vs $corrected")
+            assertEquals(seed,check.at)
+            assertEquals(expected,camera.ballPixel(point))
+        }
+        assertNull(patch.display(BallPatch.Check(BallPatch.State.HIDDEN,expected,r,.0)))
+    }
+
+    @Test
     fun aLongDarkRailShadowCannotReplaceTheBallAtTheRail() {
         val point = TablePoint(610.0,82.0)
         val (original,alignment) = scene(1,positions=listOf(point))

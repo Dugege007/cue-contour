@@ -168,7 +168,13 @@ class TrackingPreviewTest {
             val lens = CameraIntrinsics(info,640.0,640.0,400.0,300.0)
             val result = tracker.observe(photo,lens)
             val balls = map.update(photo,result.alignment)
-            if (i == 4) assertEquals(1,requireNotNull(balls).views)
+            if (i == 4) {
+                assertEquals(1,requireNotNull(balls).views)
+                val single = TrackingPreview(epoch,SystemClock.elapsedRealtimeNanos()+TrackingPreview.LIFETIME_NS,
+                    crop,result.state,result.alignment,bmp,balls)
+                assertTrue(single.trackingMessage().contains("白弧"))
+                assertFalse(single.trackingMessage().contains("金弧"))
+            }
             if (i == 7) {
                 val lock = requireNotNull(result.alignment)
                 val frame = FrozenFrame(bmp,info,Origin.STILL,crop)
@@ -180,6 +186,7 @@ class TrackingPreviewTest {
                 assertEquals(2,requireNotNull(balls).views)
                 assertEquals(2,balls.repeated)
                 assertTrue(rendered.trackingMessage().contains("2 个视角"))
+                assertTrue(rendered.trackingMessage().contains("金弧"))
                 assertSame(balls,requireNotNull(rendered.freeze(frame)).balls)
             }
             previous = balls

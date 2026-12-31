@@ -27,7 +27,11 @@ internal class BallPatch(
         if (shift < .22) return p
         // 球还在滚时有一部分轮廓可能仍压着原位，恢复阶段要求更严格地对中。
         if (settling && .8*(shift-.22) > max(1.5,check.radiusPx*.26)) return null
-        val k = .8*(shift-.22)/shift
+        // 贴近球心时保留亚像素防抖，偏差接近两个像素时跟随刚量到的轮廓。
+        // 只改当前屏幕位置，不能把局部校正当作新视角参与融合。
+        val small = .8*(shift-.22)/shift
+        val follow = ((shift-.4)/1.5).coerceIn(.0,1.0)
+        val k = small+(1-small)*follow
         return ImagePoint(p.xPx+dx*k,p.yPx+dy*k)
     }
 

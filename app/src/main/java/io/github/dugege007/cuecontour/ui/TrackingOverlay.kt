@@ -92,7 +92,8 @@ internal fun TrackingPreview?.trackingMessage(): String = when (this?.state) {
         balls?.moved == true -> "球位变化，请等球停稳"
         !canFreeze -> "跟踪中 · 退后拍全四角可定格"
         !balls?.rackHints.isNullOrEmpty() -> "小圈为球堆估位 · 仅供参考"
-        balls != null && balls.repeated > 0 -> "${balls.views} 个视角 · ${balls.repeated} 颗球已多次观测"
+        balls != null && balls.repeated > 0 -> "${balls.views} 个视角 · ${balls.repeated} 颗球已从多角度看到（金弧）"
+        !balls?.visible.isNullOrEmpty() -> "已对齐 · 白弧为候选，请向侧面移动"
         else -> "已对齐 · 轻移手机换个角度"
     }
 }

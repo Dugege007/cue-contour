@@ -42,6 +42,36 @@ class ClothAssistTest {
     }
 
     @Test
+    fun aVisibleColouredBandKeepsAWhiteFacingStripeOutOfTheCueSlot() {
+        val pair = listOf(TablePoint(304.0, 558.0), TablePoint(880.0, 1346.0))
+        fun candidates(stripe: Int?): List<LocatedBall> {
+            val bytes = IntArray(720 * 1280) { 0xff248c58.toInt() }
+            pair.forEachIndexed { i, center ->
+                val (x,y) = fit.ballPixel(center)
+                val r = fit.radiusPx(center)
+                for (u in x.toInt()-16..x.toInt()+16) for (v in y.toInt()-16..y.toInt()+16) {
+                    if (hypot(u + .5 - x, v + .5 - y) > r) continue
+                    bytes[v * 720 + u] = when {
+                        i == stripe && u + .5 - x > .40 * r -> 0xff6748be.toInt()
+                        i != stripe && hypot(u + .5 - x,v + .5 - y) < r * .12 -> 0xffd93024.toInt()
+                        else -> 0xfff6f7f8.toInt()
+                    }
+                }
+            }
+            return ClothAssist.locate(TablePhoto(frame, bytes), fit)
+        }
+        for (stripe in pair.indices) {
+            val found = candidates(stripe)
+            assertEquals(2, found.size)
+            assertEquals(BallKind.STRIPE, found.single { it.center.distanceTo(pair[stripe]) < 4 }.observation.kind)
+            assertEquals(BallKind.CUE, found.single { it.center.distanceTo(pair[1-stripe]) < 4 }.observation.kind)
+        }
+        val twoWhite = candidates(null)
+        assertEquals(2, twoWhite.size)
+        assertTrue(twoWhite.all { it.observation.kind == BallKind.UNKNOWN })
+    }
+
+    @Test
     fun blankNonClothAndMismatchedFramesCannotSupplyCandidates() {
         val none = TablePhoto(frame, IntArray(720 * 1280))
         assertTrue(ClothAssist.corners(none, Practice.table).isEmpty())

@@ -221,10 +221,17 @@ object ClothAssist {
         for (candidate in candidates.sortedByDescending { it.observation.confidence }) {
             if (kept.size == 16) break
             if (kept.any { it.center.distanceTo(candidate.center) < d * .80 }) continue
-            val kind = candidate.observation.kind
-            val duplicate = kind in listOf(BallKind.CUE, BallKind.EIGHT) && kept.any { it.observation.kind == kind }
-            kept += if (duplicate) candidate.copy(observation = candidate.observation.copy(kind = BallKind.UNKNOWN))
-                else candidate
+            kept += candidate
+        }
+        // 圆度和台布占比不能裁决两颗同样像母球或黑八的球。保留位置，等其他视角或人工确认。
+        for (kind in listOf(BallKind.CUE, BallKind.EIGHT)) {
+            if (kept.count { it.observation.kind == kind } < 2) continue
+            for ((i, ball) in kept.withIndex()) if (ball.observation.kind == kind) {
+                kept[i] = ball.copy(observation = ball.observation.copy(kind = BallKind.UNKNOWN))
+            }
+        }
+        if (refineContour && kept.size < 16) {
+            SphereEdge.addPartial(selected, region, camera, felt, bounds, kept)
         }
         return kept
     }
@@ -312,15 +319,20 @@ private class Cloth(val tone: Int, val level: Double, val saturation: Double) {
 private object SphereEdge {
     private val directions = List(24) { i -> Vec(cos(i * PI / 12), sin(i * PI / 12)) }
 
-    fun refine(photo: TablePhoto, focal: Double, p: ImagePoint, radius: Double, felt: Cloth): ImagePoint {
-        if (radius < 4) return p
+    private fun rays(photo: TablePhoto, focal: Double, p: ImagePoint, radius: Double): List<Vec> {
         val u = (p.xPx - photo.info.widthPx * .5) / focal
         val v = (p.yPx - photo.info.heightPx * .5) / focal
-        val rays = directions.map { unit ->
+        return directions.map { unit ->
             val slope = unit.x * u + unit.y * v
             unit * (radius / sqrt(1 - slope * slope / (1 + u * u + v * v)))
         }
-        fun contrast(a: Int, b: Int) = min(180, abs(a.red - b.red) + abs(a.green - b.green) + abs(a.blue - b.blue))
+    }
+
+    private fun contrast(a: Int, b: Int) = min(180, abs(a.red - b.red) + abs(a.green - b.green) + abs(a.blue - b.blue))
+
+    fun refine(photo: TablePhoto, focal: Double, p: ImagePoint, radius: Double, felt: Cloth): ImagePoint {
+        if (radius < 4) return p
+        val rays = rays(photo, focal, p, radius)
         fun score(x: Double, y: Double): Double {
             var sum = .0
             for (ray in rays) {
@@ -359,6 +371,91 @@ private object SphereEdge {
             }
         }
         return if (bestScore > initial + 95) best else p
+    }
+
+    /**
+     * 台布面内沿会截去贴库球的球面。仅有独立接缝尺度时，在四条库边按实体半径找残弧。
+     * 只允许已知内沿裁切。手、邻桌或图像边界造成的缺口不能为拟合提供支持。
+     */
+    fun addPartial(
+        photo: TablePhoto, region: TableMask, camera: CameraCalibration, felt: Cloth,
+        corners: List<TablePoint>, kept: MutableList<LocatedBall>,
+    ) {
+        val r = camera.table.ballDiameterMm * .5
+        val proposals = mutableListOf<LocatedBall>()
+        fun occupied(p: TablePoint) = kept.any { it.center.distanceTo(p) < 1.7 * r }
+        for (i in corners.indices) {
+            val side = corners[(i + 1) % 4] - corners[i]
+            val steps = (side.length / (.24 * r)).roundToInt()
+            if (steps !in 21..1200) continue
+            val inward = side.unit.right * r
+            for (j in 10..steps - 10) {
+                val rail = corners[i] + side * (j.toDouble() / steps)
+                for (depth in 0..4) {
+                    val center = rail + inward * (1.0 + depth * .2)
+                    val p = camera.ballPixel(center)
+                    if (p.xPx !in .0..photo.info.widthPx.toDouble() || p.yPx !in .0..photo.info.heightPx.toDouble()) continue
+                    val rgb = photo.pixel(p.xPx.toInt(), p.yPx.toInt())
+                    if (rgb.bright < 85 || rgb.chroma < 45 || felt.matches(rgb) || occupied(center)) continue
+                    val radius = camera.radiusPx(center)
+                    if (radius !in 5.0..100.0) continue
+                    val hit = arc(photo, region, p, rays(photo, camera.focalPx, p, radius), felt) ?: continue
+                    proposals += LocatedBall(center, hit)
+                }
+            }
+        }
+        for (candidate in proposals.sortedByDescending { it.observation.confidence }) {
+            if (kept.size >= 16) break
+            if (!occupied(candidate.center)) kept += candidate
+        }
+    }
+
+    private fun arc(photo: TablePhoto, region: TableMask, p: ImagePoint, rays: List<Vec>, felt: Cloth): BallObservation? {
+        var clipped = 0
+        var visible = 0
+        var colored = 0
+        var white = 0
+        var support = 0
+        var edge = 0
+        var sum = 0
+        val boundary = mutableListOf<Vec>()
+        for ((index, ray) in rays.withIndex()) {
+            fun sample(t: Double) = photo.pixel(floor(p.xPx + ray.x * t).toInt(), floor(p.yPx + ray.y * t).toInt())
+            for (step in 1..3) {
+                val c = sample(step * .25)
+                if (c == 0) continue
+                visible++
+                if (c.bright >= 83 && c.chroma >= 38 && !felt.matches(c)) colored++
+                if (c.bright > 130 && c.chroma < c.bright * .22) white++
+            }
+            if (!region.contains(floor(p.xPx + .83 * ray.x).toInt(), floor(p.yPx + .83 * ray.y).toInt())) clipped++
+            val inside = sample(.80)
+            val outside = sample(1.42)
+            if (inside == 0 || outside == 0) continue
+            support++
+            if (!felt.background(outside)) continue
+            val near = sample(.88)
+            val far = sample(1.13)
+            if (near == 0 || far == 0) continue
+            val difference = contrast(near, far)
+            if (difference < 50 || contrast(inside, outside) < 70) continue
+            edge++
+            sum += difference
+            boundary += directions[index]
+        }
+        if (clipped < 2 || support < 10 || edge < 8 || edge < support * .54 ||
+            visible < 30 || colored < visible * .6 || white >= visible * .20) return null
+        // 仅一小段直线或高光不足以说明轮廓。两段支持边缘夹角至少 120°。
+        if (boundary.none { a -> boundary.any { b -> a.dot(b) <= -.49 } }) return null
+        val extent = ceil(rays.maxOf { it.length }).toInt()
+        val x = p.xPx.toInt()
+        val y = p.yPx.toInt()
+        if (extent >= minOf(x + 1, y + 1, photo.info.widthPx - x, photo.info.heightPx - y)) return null
+        for (j in y - extent..y + extent) for (i in x - extent..x + extent) {
+            if (region.contains(i, j) && !photo.visible(i, j)) return null
+        }
+        val quality = .45 * edge / support + .35 * sum / (180 * support) + .2 * colored / visible
+        return BallObservation(p, BallKind.SOLID, .55 + .30 * quality)
     }
 }
 
@@ -446,6 +543,7 @@ private class Grid(private val photo: TablePhoto, maxEdge: Int) {
         var white = 0
         var dark = 0
         var color = 0
+        var saturated = 0
         var count = 0
         var outer = 0
         var cloth = 0
@@ -461,14 +559,17 @@ private class Grid(private val photo: TablePhoto, maxEdge: Int) {
             val rgb = get(sample)
             if (dist > 1.5) {
                 outer++
-                    if (felt.background(rgb)) cloth++
+                if (felt.background(rgb)) cloth++
             } else {
                 count++
                 when {
                     felt.background(rgb) -> Unit
                     rgb.bright < 83 -> dark++
                     rgb.chroma < rgb.bright * .22 && rgb.bright > 130 -> white++
-                    rgb.chroma >= 38 -> color++
+                    rgb.chroma >= 38 -> {
+                        color++
+                        if (rgb.chroma >= rgb.bright * .30) saturated++
+                    }
                 }
             }
         }
@@ -476,6 +577,8 @@ private class Grid(private val photo: TablePhoto, maxEdge: Int) {
         val coverage = (color + white + dark).toDouble() / count
         if (coverage < .62) return null
         val kind = when {
+            // 斜看花色球，白面可超过三分之二。区分仍可见的彩带和母球上的小圆点。
+            white > count * .68 && saturated > count * .09 && color > count * .12 -> BallKind.STRIPE
             white > count * .68 -> BallKind.CUE
             dark > count * .60 && color < count * .18 -> BallKind.EIGHT
             color > count * .17 && white > count * .23 -> BallKind.STRIPE

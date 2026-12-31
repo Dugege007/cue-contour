@@ -4,6 +4,27 @@ import kotlin.math.*
 import kotlin.test.*
 
 class ProjectedShotTest {
+    @Test fun overlappingReflectedStripsHaveOnlyOneVisibleLayerPerPixel() {
+        with(AimFixture(lateral = .95)) {
+            val frame = frame()
+            val aim = requireNotNull(CueAim.solve(TablePoint(800.0, 1549.6),
+                TablePoint(1100.0, 1030.0 - table.ballDiameterMm), TablePoint(1100.0, 700.0), table.ballDiameterMm))
+            val wall = TablePoint(table.widthMm - r, 1030.0)
+            val first = CueLeg(aim.ghost, wall, 0.0)
+            val second = CueLeg(wall, TablePoint(wall.xMm - (300 - first.lengthMm), 1030.0), first.lengthMm)
+            val layers = listOf(first, second).map {
+                assertNotNull(ClothRibbon.project(frame, aim, FrameInk(frame), time, it, 300.0))
+            }
+            val mid = screen(frame, TablePoint(1165.7, 1030.0), 0.0)
+            fun alpha() = layers.map { it.opacity(mid.xPx.toInt(), mid.yPx.toInt()) }
+            val before = alpha()
+            assertTrue(before.all { it > 0 })
+            ClothRibbon.disjoin(layers)
+            assertEquals(listOf(before.first(), 0), alpha())
+            assertEquals(.193, alpha().sum() / 255.0, .01)
+        }
+    }
+
     @Test fun outgoingLegUsesTheSelectedProjectionAndHasNoStaleFallback() {
         val balls = AimFixture.practice.toMutableList()
         balls[0] = balls[0].copy(center = TablePoint(180.0, 980.0))

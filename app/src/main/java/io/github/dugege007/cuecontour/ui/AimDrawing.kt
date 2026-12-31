@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -23,6 +24,8 @@ import kotlin.math.roundToInt
 
 /** 取景画面只叠加细线。透明度图保留投影像素网格，不随后续窗口缩放。 */
 internal class AimDrawing(val shot: ProjectedShot) {
+    private fun ShotStroke.outgoingDash() = mark == ShotMark.TRAVEL || mark == ShotMark.SCRATCH
+    private val dashes = shot.strokes.filter { it.outgoingDash() }.asReversed()
     private val outgoing = shot.travelRibbons.map {
         val color = if (shot.travel?.scratch != null) 0xFF525D else 0x98FFDA
         val image = Bitmap.createBitmap(it.pixels(color),it.width,it.height,Bitmap.Config.ARGB_8888)
@@ -45,29 +48,31 @@ internal class AimDrawing(val shot: ProjectedShot) {
             val ribbon = shot.ribbon
             if (ribbon != null && strip != null) drawImage(strip,Offset(ribbon.left.toFloat(),ribbon.top.toFloat()))
             for ((image, origin) in outgoing) drawImage(image,origin)
-            for (outline in listOf(true,false)) for ((mark,line,startAlpha,endAlpha) in shot.strokes) {
+            if (dashes.isNotEmpty()) {
+                drawContext.canvas.withSaveLayer(Rect(Offset.Zero, size), Paint()) {
+                    for ((mark, line, a, b) in dashes) {
+                        val ink = if (mark == ShotMark.SCRATCH) Color(0xFFFF525D) else Color(0xFF98FFDA)
+                        val from = line.from.p()
+                        val to = line.to.p()
+                        if (from == to) continue
+                        val brush = Brush.linearGradient(
+                            listOf(ink.copy(alpha = a.toFloat()), ink.copy(alpha = b.toFloat())),
+                            start = from, end = to,
+                        )
+                        drawLine(brush, from, to, width * .58f, StrokeCap.Round, blendMode = BlendMode.Src)
+                    }
+                }
+            }
+            for (outline in listOf(true,false)) for ((mark,line) in shot.strokes) {
                 val ink = when (mark) {
-                    ShotMark.TRAVEL -> Color(0xFF98FFDA)
-                    ShotMark.SCRATCH -> Color(0xFFFF525D)
+                    ShotMark.TRAVEL,ShotMark.SCRATCH -> continue
                     ShotMark.BLOCKED -> Color(0xFFFF8078)
                     ShotMark.CUE,ShotMark.GHOST,ShotMark.DASH -> cool
                     ShotMark.BOUNDARY -> gold.copy(.65f)
                     else -> gold
                 }
-                if (mark == ShotMark.TRAVEL || mark == ShotMark.SCRATCH) {
-                    if (outline) continue
-                    val from = line.from.p()
-                    val to = line.to.p()
-                    if (from == to) continue
-                    val brush = Brush.linearGradient(
-                        listOf(ink.copy(alpha = startAlpha.toFloat()), ink.copy(alpha = endAlpha.toFloat())),
-                        start = from, end = to,
-                    )
-                    drawLine(brush, from, to, width * .58f, StrokeCap.Round)
-                } else {
-                    drawLine(if (outline) dark else ink,line.from.p(),line.to.p(),
-                        if (outline) width else width*.58f,StrokeCap.Round)
-                }
+                drawLine(if (outline) dark else ink,line.from.p(),line.to.p(),
+                    if (outline) width else width*.58f,StrokeCap.Round)
             }
             for ((kind,point,radius) in shot.dots) {
                 val at = point.p()

@@ -11,6 +11,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.withSaveLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
@@ -105,10 +109,23 @@ internal fun DrawScope.drawRoutes(view: ShotDisplay, map: TableMap) {
     }
 }
 
-private fun DrawScope.drawTravel(travel: CueTravel, style: LineStyle, map: TableMap, width: Float) {
+internal fun DrawScope.drawTravel(travel: CueTravel, style: LineStyle, map: TableMap, width: Float) {
+    if (travel.legs.size <= 1) {
+        paintTravel(travel, style, map, width, BlendMode.SrcOver)
+        return
+    }
+    // 正碰库会原路返回。只在透明层上替换，先过的那段盖住后来较淡的线，不能叠深或擦掉台面。
+    drawContext.canvas.withSaveLayer(Rect(Offset.Zero, size), Paint()) {
+        paintTravel(travel, style, map, width, BlendMode.Src)
+    }
+}
+
+private fun DrawScope.paintTravel(
+    travel: CueTravel, style: LineStyle, map: TableMap, width: Float, blend: BlendMode,
+) {
     val ink = if (travel.scratch != null) Color(0xFFFF525D) else Color(0xFF98FFDA)
     val r = map.radius
-    for (leg in travel.legs) {
+    for (leg in travel.legs.asReversed()) {
         val from = map.at(leg.start)
         val to = map.at(leg.end)
         val delta = to - from
@@ -121,22 +138,22 @@ private fun DrawScope.drawTravel(travel: CueTravel, style: LineStyle, map: Table
         val stops = Array(17) { i -> i / 16f to colorAt(i / 16.0) }
         val fade = Brush.linearGradient(*stops, start = from, end = to)
         if (ribbon) {
-            drawLine(fade, from, to, 2 * r)
+            drawLine(fade, from, to, 2 * r, blendMode = blend)
         } else {
             val count = max(1, (delta.getDistance() / (2 * r)).roundToInt())
             for (i in 0..count) {
                 drawLine(fade, from + delta * max(0f, (i - .30f) / count),
-                    from + delta * min(1f, (i + .30f) / count), width, StrokeCap.Round)
+                    from + delta * min(1f, (i + .30f) / count), width, StrokeCap.Round, blendMode = blend)
             }
         }
         if (leg.beforeMm > 0) {
-            drawCircle(colorAt(0.0), width * 1.45f, from)
+            drawCircle(colorAt(0.0), width * 1.45f, from, blendMode = blend)
             if (delta.getDistance() > 2 * r) {
                 val u = delta / delta.getDistance()
                 val tip = from + u * (1.7f * r)
                 for (sign in listOf(-1, 1)) {
                     drawLine(fade, tip, tip - u * (.8f * r) + Offset(-u.y, u.x) * (sign * .48f * r),
-                        width, StrokeCap.Round)
+                        width, StrokeCap.Round, blendMode = blend)
                 }
             }
         }

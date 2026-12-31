@@ -99,6 +99,7 @@ fun RegisteredBalls.projectShot(
         }
     }
     if (!valid(nowNs)) return null
+    ClothRibbon.disjoin(strips)
     return ProjectedShot(this,result,plan,style,aim,selected,draw.lines.toList(),draw.dots.toList(),strip,travel,strips)
 }
 

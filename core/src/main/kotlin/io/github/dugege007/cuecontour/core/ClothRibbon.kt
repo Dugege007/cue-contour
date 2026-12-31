@@ -12,6 +12,24 @@ class ClothRibbon private constructor(
     fun pixels(rgb: Int): IntArray = IntArray(alpha.size) { (alpha[it].toInt() shl 24) or (rgb and 0xffffff) }
 
     companion object {
+        /** 只在交付前处理新生成的片段。重合像素保留最大覆盖，避免折返处叠深。 */
+        internal fun disjoin(layers: List<ClothRibbon>) {
+            for ((i, a) in layers.withIndex()) for (j in 0 until i) {
+                val b = layers[j]
+                val left = max(a.left, b.left)
+                val right = min(a.left + a.width, b.left + b.width)
+                if (left >= right) continue
+                val bottom = min(a.top + a.height, b.top + b.height)
+                for (y in max(a.top, b.top) until bottom) for (x in left until right) {
+                    val later = a.opacity(x, y)
+                    val earlier = b.opacity(x, y)
+                    if (later == 0 || earlier == 0) continue
+                    val faded = if (later <= earlier) a else b
+                    faded.alpha[(y - faded.top) * faded.width + x - faded.left] = 0
+                }
+            }
+        }
+
         /** 沿每条显示射线反投到台布。后半圆与直带只计一次，球心线不参与这项运算。 */
         internal fun project(
             frame: TrackedFrame, aim: CueAim, ink: FrameInk, nowNs: Long,

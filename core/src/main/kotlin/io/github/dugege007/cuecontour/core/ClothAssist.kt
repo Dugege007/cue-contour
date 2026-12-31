@@ -61,6 +61,12 @@ object ClothAssist {
 
     internal fun isClothColor(rgb: Int) = rgb.bright >= 47 && rgb.chroma >= 27 && hue(rgb) in 15..49
 
+    /** 限已隔离的目标。多处颜色都落在粗分色域时，直边搜索只认本帧目标台呢。 */
+    internal fun clothMatcher(photo: TablePhoto): ((Int) -> Boolean)? {
+        val reference = Grid(photo,144).felt(null) ?: return null
+        return { color -> isClothColor(color) && abs(hue(color) - reference.tone) <= 5 }
+    }
+
     private fun patch(image: Grid, area: IntArray): ClothPatch? {
         // 每行取两个极端点再计算凸包，降低大面积台布的计算开销。
         val left = IntArray(image.h) { image.w }

@@ -166,7 +166,9 @@ object ClothAssist {
         }
     }
 
-    fun locate(photo: TablePhoto, camera: CameraCalibration): List<LocatedBall> {
+    fun locate(photo: TablePhoto, camera: CameraCalibration) = locate(photo, camera, refineContour = false)
+
+    internal fun locate(photo: TablePhoto, camera: CameraCalibration, refineContour: Boolean): List<LocatedBall> {
         require(photo.info == camera.info) { "标定与定格图不匹配" }
         val table = camera.table
         val d = table.ballDiameterMm
@@ -184,7 +186,8 @@ object ClothAssist {
                 .take(2).toList()
             if (inside.size != 1) throw AmbiguousCrop()
         }
-        val image = Grid(photo.masked(region), 1440)
+        val selected = photo.masked(region)
+        val image = Grid(selected, 1440)
         val felt = image.felt(poly) ?: return emptyList()
         val dist = image.distance(poly, felt)
         val candidates = mutableListOf<LocatedBall>()
@@ -198,9 +201,15 @@ object ClothAssist {
             if (radius < 2.4 || radius > 100.0) continue
             val fit = dist[i] / (3 * radius)
             if (fit !in .52..1.38) continue
-            val (ratio, kind) = image.appearance(i, radius, felt) ?: continue
+            val first = image.appearance(i, radius, felt) ?: continue
+            val refined = if (refineContour) SphereEdge.refine(selected, camera.focalPx, p, radius * image.step, felt) else p
+            val adjusted = camera.ballAt(refined) ?: continue
+            if (adjusted.xMm !in 0.0..table.widthMm || adjusted.yMm !in 0.0..table.heightMm) continue
+            val col = (refined.xPx / image.step).toInt()
+            val row = (refined.yPx / image.step).toInt()
+            val (ratio, kind) = if (refined == p) first else image.appearance(row * image.w + col, radius, felt) ?: first
             val confidence = (.35 * (1 - abs(fit - 1)) + .65 * ratio).coerceIn(0.0, 1.0)
-            if (confidence >= .65) candidates += LocatedBall(center, BallObservation(p, kind, confidence))
+            if (confidence >= .65) candidates += LocatedBall(adjusted, BallObservation(refined, kind, confidence))
         }
         val kept = mutableListOf<LocatedBall>()
         for (candidate in candidates.sortedByDescending { it.observation.confidence }) {
@@ -284,6 +293,67 @@ private class Cloth(val tone: Int, val level: Double, val saturation: Double) {
     fun matches(color: Int): Boolean =
         color.bright > level * .43 && color.chroma > max(14.0, saturation * .35) &&
             abs(hue(color) - tone) <= 5
+
+    // 台布与球可以同为绿色。阴影多沿用台布色相，不能只按饱和度把阴影并入球心。
+    fun background(color: Int): Boolean = matches(color) && when (abs(hue(color) - tone)) {
+        0, 1 -> true
+        2 -> color.chroma * level <= 1.4 * saturation * color.bright
+        else -> false
+    }
+}
+
+/** 距离峰容易落在阴影一侧。按已知球径搜索周向边缘，离轴的球会沿偏心方向变宽。 */
+private object SphereEdge {
+    private val directions = List(24) { i -> Vec(cos(i * PI / 12), sin(i * PI / 12)) }
+
+    fun refine(photo: TablePhoto, focal: Double, p: ImagePoint, radius: Double, felt: Cloth): ImagePoint {
+        if (radius < 4) return p
+        val u = (p.xPx - photo.info.widthPx * .5) / focal
+        val v = (p.yPx - photo.info.heightPx * .5) / focal
+        val rays = directions.map { unit ->
+            val slope = unit.x * u + unit.y * v
+            unit * (radius / sqrt(1 - slope * slope / (1 + u * u + v * v)))
+        }
+        fun contrast(a: Int, b: Int) = min(180, abs(a.red - b.red) + abs(a.green - b.green) + abs(a.blue - b.blue))
+        fun score(x: Double, y: Double): Double {
+            var sum = .0
+            for (ray in rays) {
+                fun sample(t: Double) = photo.pixel((x + ray.x * t).toInt(), (y + ray.y * t).toInt())
+                val near = sample(.88)
+                val far = sample(1.13)
+                val inside = sample(.73)
+                val outside = sample(1.29)
+                if (near == 0 || far == 0 || inside == 0 || outside == 0) continue
+                sum += contrast(near, far) + .4 * contrast(inside, outside)
+                if (!felt.background(inside) && felt.background(outside)) sum += 65
+            }
+            return sum
+        }
+        // 同色球在背光一侧与台布相连，最强的亮暗边缘可能落在球体内部。
+        val similar = rays.count {
+            felt.matches(photo.pixel((p.xPx + it.x * .55).toInt(), (p.yPx + it.y * .55).toInt()))
+        }
+        if (similar * 3 >= rays.size) return p
+        var best = p
+        var bestScore = score(p.xPx, p.yPx)
+        val initial = bestScore
+        for (step in listOf(.18, .07, .03)) {
+            val start = best
+            for (i in -2..2) for (j in -2..2) {
+                if (i == 0 && j == 0) continue
+                val x = start.xPx + step * radius * i
+                val y = start.yPx + step * radius * j
+                val shift = hypot(x - p.xPx, y - p.yPx) / radius
+                if (shift > .52 || x < 0 || y < 0 || !photo.visible(x.toInt(), y.toInt())) continue
+                val value = score(x, y) - 220 * shift
+                if (value > bestScore) {
+                    best = ImagePoint(x, y)
+                    bestScore = value
+                }
+            }
+        }
+        return if (bestScore > initial + 95) best else p
+    }
 }
 
 private class Grid(private val photo: TablePhoto, maxEdge: Int) {
@@ -353,7 +423,7 @@ private class Grid(private val photo: TablePhoto, maxEdge: Int) {
         val d = IntArray(size)
         for (y in 1 until h - 1) for (x in 1 until w - 1) {
             val i = y * w + x
-            if (!visible(i) || !inside(poly, point(i)) || felt.matches(get(i))) continue
+            if (!visible(i) || !inside(poly, point(i)) || felt.background(get(i))) continue
             d[i] = min(3 + min(d[i - 1], d[i - w]), 4 + min(d[i - w - 1], d[i - w + 1]))
         }
         for (y in h - 2 downTo 1) for (x in w - 2 downTo 1) {
@@ -385,11 +455,11 @@ private class Grid(private val photo: TablePhoto, maxEdge: Int) {
             val rgb = get(sample)
             if (dist > 1.5) {
                 outer++
-                if (felt.matches(rgb)) cloth++
+                    if (felt.background(rgb)) cloth++
             } else {
                 count++
                 when {
-                    felt.matches(rgb) -> Unit
+                    felt.background(rgb) -> Unit
                     rgb.bright < 83 -> dark++
                     rgb.chroma < rgb.bright * .22 && rgb.bright > 130 -> white++
                     rgb.chroma >= 38 -> color++

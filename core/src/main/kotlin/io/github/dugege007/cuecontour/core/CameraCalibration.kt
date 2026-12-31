@@ -73,6 +73,8 @@ class CameraCalibration private constructor(
     val info: FrameInfo,
     val focalPx: Double,
     val optics: Optics,
+    /** 平面两轴在归一化相机中的非正交与尺度不一致程度。是残差，不是识别概率。 */
+    val metricResidual: Double,
     private val h: DoubleArray,
 ) {
     enum class Optics { PROVIDED, VANISHING_POINTS, APPROXIMATE }
@@ -103,6 +105,21 @@ class CameraCalibration private constructor(
 
     fun ballAt(p: ImagePoint) = unproject(p, table.ballDiameterMm / 2)
     fun ballPixel(center: TablePoint) = project(center, table.ballDiameterMm / 2)
+
+    /** 解出投影矩阵的光心。桌内沿原点，平面向右和向下为正，高度向上为正。 */
+    fun eye(): ModelPoint? {
+        // 三个齐次分量均为零，第三列是高度，常数列对应桌面原点。
+        val a = h[0]; val b = h[1]; val c = h[9]
+        val d = h[3]; val e = h[4]; val f = h[10]
+        val g = h[6]; val j = h[7]; val k = h[11]
+        val u = -h[2]; val v = -h[5]
+        val det = a * (e * k - f * j) - b * (d * k - f * g) + c * (d * j - e * g)
+        if (abs(det) < 1e-14) return null
+        val x = (u * (e * k - f * j) - b * (v * k + f) + c * (v * j + e)) / det
+        val y = (a * (v * k + f) - u * (d * k - f * g) + c * (-d - v * g)) / det
+        val z = (a * (-e - v * j) + b * (d + v * g) + u * (d * j - e * g)) / det
+        return if (x.isFinite() && y.isFinite() && z.isFinite() && z > 0) ModelPoint(x, y, z) else null
+    }
     fun radiusPx(center: TablePoint): Double {
         val r = table.ballDiameterMm / 2
         return r * h[8] * focalPx / depth(center, r)
@@ -185,7 +202,7 @@ class CameraCalibration private constructor(
             m[10] = (upY * f + upZ * cy) * factor
             m[11] = upZ * factor
             require(depths.min() + m[11] * table.ballDiameterMm > 0) { "请拍摄完整球桌" }
-            return CameraCalibration(table, info, f, optics, m)
+            return CameraCalibration(table, info, f, optics, hypot(ln(lenX / lenY), cosine), m)
         }
     }
 }

@@ -1,0 +1,192 @@
+package io.github.dugege007.cuecontour.core
+
+import kotlin.math.*
+
+enum class ViewDecision {
+    ACCEPTED, REVERSED, REPEATED, STALE, UNRELIABLE, SYMMETRIC, CONFLICT, MOVED,
+}
+
+/** 补扫位置以第一张已接受视图的短边方向编号，避免手机转向后提示跟着翻转。 */
+enum class TableZone { TOP_LEFT, TOP_RIGHT, MIDDLE_LEFT, MIDDLE_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT }
+
+data class BallEvidence(val ball: Ball, val views: Int, val spreadMm: Double, val locked: Boolean)
+
+data class FusionReport(
+    val estimate: LayoutEstimate,
+    val evidence: List<BallEvidence>,
+    val acceptedViews: Int,
+    val revisit: Set<TableZone>,
+    val invalidated: Boolean,
+)
+
+/** 只持有一个连续目标的一局观测，不持有图像。所有修改由同一个串行调用方执行。 */
+class BallFusion(private val key: ScanKey, private val table: TableSpec) {
+    private val diameter = table.ballDiameterMm
+    private val tracks = mutableListOf<Track>()
+    private val directions = mutableListOf<Double?>()
+    private val seen = IntArray(TableZone.entries.size)
+    private var latest = -1L
+    private var stopped = false
+    private var nextId = 0
+
+    private data class Sample(val at: TablePoint, val kind: BallKind, val weight: Double)
+
+    private class Track(val id: String, first: Sample) {
+        val samples = mutableListOf(first)
+        var lock: Ball? = null
+        var current = Ball(id, first.kind, first.at)
+        var spread = .0
+
+        fun update(next: Sample, diameter: Double) {
+            samples += next
+            val median = TablePoint(samples.map { it.at.xMm }.median(), samples.map { it.at.yMm }.median())
+            // 先逐轴取中位数，再降低偏离整簇的观测权重。不同视角各最多贡献一个点。
+            var total = .0
+            var x = .0
+            var y = .0
+            val votes = DoubleArray(BallKind.entries.size)
+            for (s in samples) {
+                val delta = median.distanceTo(s.at) / diameter
+                val w = s.weight / (1 + (delta / .31).pow(2))
+                total += w
+                x += w * s.at.xMm
+                y += w * s.at.yMm
+                votes[s.kind.ordinal] += w
+            }
+            val center = TablePoint(x / total, y / total)
+            val best = votes.indices.filter { it != BallKind.UNKNOWN.ordinal }.maxBy { votes[it] }
+            val classified = total - votes[BallKind.UNKNOWN.ordinal]
+            val supported = samples.count { it.kind.ordinal == best } >= 2
+            val kind = if (votes[best] > total * .55 || supported && votes[best] > classified * .75) {
+                BallKind.entries[best]
+            } else BallKind.UNKNOWN
+            current = lock ?: Ball(id, kind, center)
+            spread = samples.map { it.at.distanceTo(center) }.median()
+        }
+    }
+
+    /** 仅锁已显示的本局 ID。之后的自动观测不得改动人工位置与类别。 */
+    fun lock(ball: Ball) {
+        check(!stopped)
+        require(ball.center.xMm in .0..table.widthMm && ball.center.yMm in .0..table.heightMm)
+        val track = tracks.single { it.id == ball.id }
+        track.lock = ball
+        track.current = ball
+    }
+
+    fun invalidate() {
+        stopped = true
+        tracks.clear()
+        directions.clear()
+        seen.fill(0)
+    }
+
+    private fun reversed(hit: LocatedBall) = hit.copy(
+        center = TablePoint(table.widthMm - hit.center.xMm, table.heightMm - hit.center.yMm),
+    )
+
+    private fun sample(view: ScanView, hit: LocatedBall, flip: Boolean): Sample {
+        val original = if (flip) reversed(hit) else hit
+        val pixels = view.camera.radiusPx(original.center)
+        val weight = view.quality * hit.observation.confidence * (pixels / 12.0).coerceIn(.4, 1.5)
+        return Sample(hit.center, hit.observation.kind, weight.coerceAtLeast(.01))
+    }
+
+    /** 第一帧定义方向，后续角点可能从另一条短边起算。运动信号只在当前票和当前时序中有效。 */
+    fun offer(view: ScanView, ballMoved: Boolean = false): ViewDecision {
+        if (stopped || view.key != key || !view.table.sameGeometry(table) || view.info.timestampNs <= latest) {
+            return ViewDecision.STALE
+        }
+        latest = view.info.timestampNs
+        if (ballMoved) {
+            invalidate()
+            return ViewDecision.MOVED
+        }
+        if (view.quality < .15 || view.camera.metricResidual > .15 ||
+            (view.pocketErrorMm ?: .0) > diameter * .6 || view.balls.isEmpty()) return ViewDecision.UNRELIABLE
+        val original = view.balls
+        var flip = false
+        var matches = emptyList<BallAssociation.Match>()
+        if (tracks.isNotEmpty()) {
+            val refs = tracks.map { it.current }
+            val forward = BallAssociation.align(refs, original, diameter)
+            val reverse = BallAssociation.align(refs, original.map(::reversed), diameter)
+            flip = reverse.score > forward.score
+            val winner = if (flip) reverse else forward
+            val required = max(3, ceil(.45 * min(refs.size, original.size)).toInt())
+            if (winner.links.size < required) return ViewDecision.CONFLICT
+            if (abs(forward.score - reverse.score) < max(.85, winner.score * .22)) return ViewDecision.SYMMETRIC
+            if (winner.links.map { it.errorMm }.median() > diameter * .31) return ViewDecision.CONFLICT
+            matches = winner.links
+        }
+        val direction = view.azimuth?.let { if (flip) it + PI else it }
+        val active = if (flip) original.map(::reversed) else original
+        // 其余球仍成簇时，已稳定的唯一母球或黑八明显换位，不能再跨杆合并。
+        if (matches.size >= 3 && matches.map { it.errorMm }.median() < .2 * diameter &&
+            uniqueBallMoved(active)) {
+            invalidate()
+            return ViewDecision.MOVED
+        }
+        if (directions.any { old ->
+            old == null && direction == null || old != null && direction != null &&
+                abs(atan2(sin(old - direction), cos(old - direction))) < PI / 15
+        }) return ViewDecision.REPEATED
+        val linked = BooleanArray(active.size)
+        for (match in matches) {
+            linked[match.row] = true
+            tracks[match.column].update(sample(view, active[match.row], flip), diameter)
+        }
+        for ((i, hit) in active.withIndex()) {
+            if (linked[i] || tracks.size >= 32) continue
+            if (tracks.any { it.current.center.distanceTo(hit.center) < .75 * diameter }) continue
+            tracks += Track("found-${nextId++}", sample(view, hit, flip))
+        }
+        directions += direction
+        for (zone in TableZone.entries) {
+            val source = if (flip) TableZone.entries[TableZone.entries.lastIndex - zone.ordinal] else zone
+            if (source !in view.visibleZones) continue
+            val point = TablePoint(table.widthMm * (.25 + .5 * (zone.ordinal % 2)),
+                table.heightMm * ((zone.ordinal / 2) + .5) / 3.0)
+            val local = if (flip) TablePoint(table.widthMm - point.xMm, table.heightMm - point.yMm) else point
+            if (view.camera.radiusPx(local) >= 6) seen[zone.ordinal]++
+        }
+        return if (flip) ViewDecision.REVERSED else ViewDecision.ACCEPTED
+    }
+
+    private fun uniqueBallMoved(active: List<LocatedBall>): Boolean {
+        for (kind in listOf(BallKind.CUE, BallKind.EIGHT)) {
+            val old = tracks.singleOrNull { it.current.kind == kind } ?: continue
+            if (old.samples.count { it.kind == kind } < 2) continue
+            val fresh = active.singleOrNull { it.observation.kind == kind } ?: continue
+            if (fresh.observation.confidence < .85) continue
+            if (active.any { it.center.distanceTo(old.current.center) < diameter * .7 }) continue
+            if (tracks.all { it.current.center.distanceTo(fresh.center) > diameter }) return true
+        }
+        return false
+    }
+
+    fun report(): FusionReport {
+        val selected = tracks.filter { it.lock != null || directions.size == 1 || it.samples.size >= 2 }
+            .sortedWith(compareByDescending<Track> { it.lock != null }.thenByDescending { it.samples.size }
+                .thenByDescending { it.samples.sumOf { s -> s.weight } })
+        val chosen = selected.take(16)
+        val evidence = chosen.map { BallEvidence(it.current, it.samples.size, it.spread, it.lock != null) }
+        val revisit = TableZone.entries.filterTo(mutableSetOf()) { seen[it.ordinal] < 2 }
+        for (t in tracks) {
+            if (t.lock != null || (t.samples.size > 1 && t.spread < diameter * .3 && t.current.kind != BallKind.UNKNOWN)) continue
+            val p = t.current.center
+            val row = (3 * p.yMm / table.heightMm).toInt().coerceIn(0, 2)
+            revisit += TableZone.entries[row * 2 + if (p.xMm < table.widthMm / 2) 0 else 1]
+        }
+        val balls = evidence.map { it.ball }
+        val coverage = seen.sumOf { min(2, it) } / (2.0 * seen.size)
+        val score = if (chosen.isEmpty()) .0 else chosen.map {
+            min(1.0, it.samples.sumOf { s -> s.weight } / 2) / (1 + it.spread / diameter)
+        }.average()
+        return FusionReport(
+            LayoutEstimate(balls, coverage, score, stopped || directions.size < 3 || revisit.isNotEmpty() ||
+                selected.size > 16 || table.issue(balls) != null),
+            evidence, directions.size, revisit, stopped,
+        )
+    }
+}

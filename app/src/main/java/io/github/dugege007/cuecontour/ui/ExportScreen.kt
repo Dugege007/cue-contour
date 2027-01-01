@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import io.github.dugege007.cuecontour.capture.ClipRecorder
 import io.github.dugege007.cuecontour.history.*
 import io.github.dugege007.cuecontour.sharing.ShareDialog
+import io.github.dugege007.cuecontour.sharing.ShareFilesButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -164,7 +165,7 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(if (developer) "采集记录" else "导出录像","已选 ${chosen.size} 段",{ if (!busy && choosing == null) back() },
             backLabel="返回") {
-            TextButton({ selected=emptySet() },enabled=!locked && selected.isNotEmpty()) { Text("清空选择") }
+            ShareFilesButton(enabled = !busy && choosing == null && sharing == null && ask == null)
         }
         val batches = clips.mapNotNull { it.options?.batch?.id }.distinct()
         if (batches.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
@@ -180,8 +181,13 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
                     if (rows == null && error == null) item { LinearProgressIndicator() }
                     else if (visible.isEmpty()) item { Text("暂无可导出的片段。录制并保存后再来查看。") }
                     else item {
-                        TextButton({ selected=selected+visible.map { it.id } },enabled=!locked) {
-                            Text(if (batch != null) "选择整批" else "选择全部可见片段")
+                        FlowRow {
+                            TextButton({ selected=selected+visible.map { it.id } },enabled=!locked) {
+                                Text(if (batch != null) "选择整批" else "选择全部可见片段")
+                            }
+                            TextButton({ selected=emptySet() },enabled=!locked && selected.isNotEmpty()) {
+                                Text("清空选择")
+                            }
                         }
                     }
                     items(visible,key={ it.id }) { clip ->

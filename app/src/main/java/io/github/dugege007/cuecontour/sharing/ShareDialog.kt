@@ -5,8 +5,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,13 +33,14 @@ internal fun ShareDialog(
     title: String,
     summary: String,
     labels: Map<Uri, String>,
+    onAdd: ((Boolean) -> Unit)? = null,
     dismiss: () -> Unit,
 ) {
     val resolver = LocalContext.current.contentResolver
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf<Job?>(null) }
-    val launch = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+    val chooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         // 返回只解除操作锁，不能据此认定已发送或已收到。
         review.busy = false
     }
@@ -60,13 +64,14 @@ internal fun ShareDialog(
         if (!review.ready || lifecycle.currentState != Lifecycle.State.RESUMED) return
         review.busy = true
         review.message = null
-        checking = scope.launch {
+        // 立即进入 try/finally。即使下一帧前就切到后台，取消也能解除锁定。
+        checking = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             var opened = false
             try {
                 val request = review.verify { ShareAttachment.inspect(resolver, it) } ?: return@launch
                 ensureActive()
                 if (lifecycle.currentState != Lifecycle.State.RESUMED) return@launch
-                launch.launch(SystemShare.chooser(request))
+                chooser.launch(SystemShare.chooser(request))
                 opened = true
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -79,8 +84,14 @@ internal fun ShareDialog(
         }
     }
 
-    val chosen = review.chosen
     val all = review.files.map { it.uri }.toSet()
+    val scroll = rememberLazyListState()
+    var selectedOnly by remember { mutableStateOf(false) }
+    val rows = review.files.withIndex().filter { !selectedOnly || it.value.uri in review.selected }
+    fun showSelected(only: Boolean) {
+        selectedOnly = only
+        scroll.requestScrollToItem(0)
+    }
     val colors = MaterialTheme.colorScheme
     Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
@@ -90,14 +101,23 @@ internal fun ShareDialog(
             Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(::close) { Text("返回") }
-                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Text(if (selectedOnly) "已选文件" else title, Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium)
                     TextButton({
-                        review.select(if (all == review.selected) emptySet() else all)
+                        if (selectedOnly) showSelected(false)
+                        else review.select(if (all == review.selected) emptySet() else all)
                     }, enabled = !review.busy && all.isNotEmpty()) {
-                        Text(if (all == review.selected) "清空选择" else "全选已完成")
+                        Text(when {
+                            selectedOnly -> "显示全部"
+                            all.isEmpty() -> "全选"
+                            all == review.selected -> "清空选择"
+                            onAdd != null -> "全选"
+                            else -> "全选已完成"
+                        })
                     }
                 }
                 LazyColumn(
+                    state = scroll,
                     modifier = Modifier.weight(1f).testTag("shareList"),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -105,7 +125,10 @@ internal fun ShareDialog(
                     item {
                         Text(summary, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                     }
-                    itemsIndexed(review.files, key = { _, file -> file.uri }) { index, file ->
+                    if (onAdd != null && !selectedOnly) item {
+                        FileActions(review, onAdd)
+                    }
+                    items(rows, key = { it.value.uri }) { (index, file) ->
                         val checked = file.uri in review.selected
                         Surface(
                             color = if (checked) colors.secondaryContainer else colors.surfaceContainer,
@@ -115,6 +138,7 @@ internal fun ShareDialog(
                                 Modifier.fillMaxWidth().testTag("shareItem-$index")
                                     .toggleable(checked, !review.busy, Role.Checkbox) {
                                         review.select(if (it) review.selected + file.uri else review.selected - file.uri)
+                                        if (selectedOnly && review.selected.isEmpty()) showSelected(false)
                                     }.padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -128,21 +152,82 @@ internal fun ShareDialog(
                                         style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                                     file.problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.error) }
                                 }
+                                if (onAdd != null && !selectedOnly) {
+                                    TextButton({ review.remove(file.uri) }, enabled = !review.busy) {
+                                        Text("移除")
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                Surface(color = colors.surface) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(selectionLabel(chosen), style = MaterialTheme.typography.titleSmall)
-                        val problem = review.message ?: if (chosen.any { !it.usable }) "请处理勾选的异常文件。" else null
-                        if (problem != null) Text(problem, color = colors.error, style = MaterialTheme.typography.bodySmall)
-                        Button(::confirm, Modifier.fillMaxWidth().testTag("shareConfirm"), enabled = review.ready) {
-                            Text(if (review.busy) "正在核对…" else "打开系统分享（${chosen.size}）")
-                        }
-                    }
+                ShareFooter(review, selectedOnly, { showSelected(true) }, ::confirm)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShareFooter(review: ShareReview, selectedOnly: Boolean, show: () -> Unit, confirm: () -> Unit) {
+    val chosen = review.chosen
+    val mixed = chosen.mapNotNull { it.kind }.distinct().size > 1
+    val problem = review.message ?: if (chosen.any { !it.usable }) "请处理勾选的异常文件。" else null
+    val colors = MaterialTheme.colorScheme
+    @Composable fun details(modifier: Modifier) {
+        Column(modifier) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(selectionLabel(chosen), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                if (!selectedOnly && chosen.isNotEmpty() && review.files.size > 1) {
+                    TextButton(show, enabled = !review.busy) { Text("查看已选") }
                 }
+            }
+            if (problem != null) Text(problem, color = colors.error, style = MaterialTheme.typography.bodySmall)
+            else if (mixed) Text("部分应用不接收混合类型，可改选同类文件。",
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+    }
+    @Composable fun action(modifier: Modifier) {
+        Button(confirm, modifier.testTag("shareConfirm"), enabled = review.ready) {
+            Text(when {
+                review.busy -> "正在核对…"
+                mixed -> "继续混选并分享（${chosen.size}）"
+                else -> "打开系统分享（${chosen.size}）"
+            })
+        }
+    }
+    BoxWithConstraints {
+        // 横握和放大字体时保留清单滚动区，提示过长也能滚动到确认按钮。
+        Surface(color = colors.surface) {
+            val area = Modifier.fillMaxWidth().heightIn(max = maxHeight * .58f)
+                .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)
+            if (maxWidth >= 460.dp && maxHeight < 360.dp) {
+                Row(area, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    details(Modifier.weight(1f))
+                    action(Modifier.widthIn(max = 208.dp))
+                }
+            } else {
+                Column(area, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    details(Modifier.fillMaxWidth())
+                    action(Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileActions(review: ShareReview, onAdd: (Boolean) -> Unit) {
+    val kinds = review.files.mapNotNull { it.kind }.distinct()
+    Column {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ onAdd(false) }, enabled = !review.busy) { Text("添加文件") }
+            TextButton({ onAdd(true) }, enabled = !review.busy) { Text("显示所有文件") }
+        }
+        if (kinds.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (kind in kinds) {
+                val selected = review.chosen.any { it.kind == kind }
+                AssistChip(onClick = { review.keepOnly(kind) }, enabled = !review.busy && selected,
+                    label = { Text(if (kind == ShareKind.ZIP) "只选 ZIP" else "只选${kind.label}") })
             }
         }
     }

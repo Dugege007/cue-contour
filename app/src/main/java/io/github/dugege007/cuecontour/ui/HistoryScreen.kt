@@ -22,6 +22,7 @@ import io.github.dugege007.cuecontour.R
 import io.github.dugege007.cuecontour.capture.*
 import io.github.dugege007.cuecontour.core.*
 import io.github.dugege007.cuecontour.history.*
+import io.github.dugege007.cuecontour.sharing.ShareFilesButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
@@ -167,11 +168,7 @@ internal fun HistoryScreen(back: () -> Unit) {
     } else {
         Column(Modifier.fillMaxSize()) {
             ScreenHeader("历史记录", "仅保存在这台设备", back) {
-                if (data != null) {
-                    val available = data.clips.count { it.spec != null }
-                    Text("${data.games.size} 局 · ${available} 段", Modifier.padding(end = 16.dp),
-                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                }
+                ShareFilesButton()
             }
             if (error != null) {
                 Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -229,6 +226,11 @@ internal fun HistoryScreen(back: () -> Unit) {
                     contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 36.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (all.isNotEmpty() && focused == null) item {
+                        val available = data.clips.count { it.spec != null }
+                        Text("${data.games.size} 局 · ${available} 段",
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
                     if (data.unreadable > 0) item {
                         Text("${data.unreadable} 条记录损坏或版本不兼容，已保留原文件。", color = colors.error)
                     }

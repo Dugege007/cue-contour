@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dugege007.cuecontour.history.*
 import io.github.dugege007.cuecontour.sharing.*
 import io.github.dugege007.cuecontour.ui.ExportSharing
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -31,6 +32,59 @@ class SystemShareTest {
         assertStreams(listOf(other, video), "video/*")
         assertStreams(listOf(png, jpeg), "image/*")
         assertStreams(listOf(png, a, video), "*/*")
+    }
+
+    @Test fun mixedSelectionCanNarrowWithoutRestoringUncheckedItems() = runBlocking {
+        val zip = file(1)
+        val video = file(2, "video/mp4")
+        val other = file(3, "image/png")
+        val png = file(4, "image/png").copy(sizeBytes = null)
+        val all = listOf(zip, video, other, png)
+        val review = ShareReview(emptyList())
+        val byUri = all.associateBy { it.uri }
+        review.add(listOf(zip.uri, video.uri, other.uri, zip.uri), byUri::getValue)
+        review.select(review.selected - other.uri)
+        review.add(listOf(other.uri, png.uri), byUri::getValue)
+        review.add(emptyList()) { error("取消不读取") }
+        assertEquals(all, review.files)
+        assertEquals(listOf(zip, video, png), review.chosen)
+        assertTrue(selectionLabel(review.chosen).contains("另有 1 件大小未知"))
+        assertStreams(review.chosen, "*/*")
+        review.keepOnly(ShareKind.IMAGE)
+        assertEquals(listOf(png), review.chosen)
+        assertStreams(review.chosen, "image/png")
+        review.remove(png.uri)
+        assertFalse(review.ready)
+        assertEquals(listOf(zip, video, other), review.files)
+        review.add(listOf(other.uri)) { error("重复项不再访问") }
+        assertTrue(review.chosen.isEmpty())
+    }
+
+    @Test fun cancelingAnAddDiscardsItsPartialResultsAndReleasesTheLock() = runBlocking {
+        val review = ShareReview(listOf(file(1)))
+        try {
+            review.add(listOf(file(2).uri, file(3).uri)) {
+                if (it == file(3).uri) throw CancellationException()
+                file(2)
+            }
+            fail("应当取消")
+        } catch (_: CancellationException) {
+            assertTrue(review.ready)
+            assertEquals(listOf(file(1)), review.chosen)
+        }
+    }
+
+    @Test fun typeAliasesGenericFallbackAndConflicts() {
+        assertEquals("application/zip", ShareAttachment.resolveType("archive.ZIP", "application/octet-stream"))
+        assertEquals("application/zip", ShareAttachment.resolveType("archive.zip", "application/x-zip-compressed"))
+        assertEquals("image/jpeg", ShareAttachment.resolveType("photo.jpg", "image/jpg"))
+        assertEquals("image/png", ShareAttachment.resolveType("screen.png", null))
+        assertEquals("video/mp4", ShareAttachment.resolveType("angle.mp4", "video/*"))
+        assertNull(ShareAttachment.resolveType("report.zip", "image/png"))
+        assertNull(ShareAttachment.resolveType("name", "application/octet-stream"))
+        assertFalse(file(1, "application/pdf").usable)
+        val huge = file(2).copy(sizeBytes = Long.MAX_VALUE)
+        assertTrue(selectionLabel(listOf(huge, file(3))).contains("总大小未知"))
     }
 
     @Test fun emptyDuplicateInvalidOrUnreadableFilesCannotBecomeRequests() {

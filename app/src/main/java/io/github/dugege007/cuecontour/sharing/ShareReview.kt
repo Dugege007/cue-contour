@@ -33,6 +33,42 @@ internal class ShareReview(
         message = null
     }
 
+    fun keepOnly(kind: ShareKind) {
+        select(chosen.filter { it.kind == kind }.map { it.uri }.toSet())
+    }
+
+    fun remove(uri: Uri) {
+        if (busy) return
+        files = files.filterNot { it.uri == uri }
+        selected = selected - uri
+        message = null
+    }
+
+    /** 多次打开选择器时，只勾选新添加的文件，不恢复之前取消的勾选。 */
+    suspend fun add(uris: List<Uri>, inspect: (Uri) -> ShareAttachment) {
+        if (busy || uris.isEmpty()) return
+        val known = files.mapTo(mutableSetOf()) { it.uri }
+        val fresh = uris.filter { known.add(it) }
+        if (fresh.isEmpty()) {
+            message = "文件已在清单中，请直接勾选。"
+            return
+        }
+        busy = true
+        message = null
+        try {
+            val added = withContext(Dispatchers.IO) {
+                fresh.map { uri ->
+                    ensureActive()
+                    inspect(uri)
+                }
+            }
+            files = files + added
+            selected = selected + fresh
+        } finally {
+            busy = false
+        }
+    }
+
     /** 调用者锁定操作后只检查已勾选的文件，失效和变化均须明确处理。 */
     suspend fun verify(inspect: (Uri) -> ShareAttachment): ShareRequest? {
         val snapshot = chosen

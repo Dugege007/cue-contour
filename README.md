@@ -6,7 +6,7 @@
 
 **扫描开发**　[自动对齐](docs/tasks/CC-034.md) · [球位累积与防抖](docs/tasks/CC-035.md) · [单图框选最近桌](docs/tasks/CC-015.md) · [多图对照](docs/tasks/CC-008.md) · [我的球桌](docs/tasks/CC-017.md) · [实桌高模与扫描反馈设计](docs/TABLE_RECONSTRUCTION.md) · [任务索引](docs/tasks/CC-014.md)
 
-**录像与近景跟踪规划**　[可行性与操作设计](docs/SCAN_RECORDING.md) · [同步数据与批量导出](docs/RECORDING_DATA.md) · [任务索引](docs/tasks/CC-036.md)。下述试用流程仍按 0.4.0。
+**录像与近景跟踪规划**　[可行性与操作设计](docs/SCAN_RECORDING.md) · [同步数据与批量导出](docs/RECORDING_DATA.md) · [颜色与花纹推断球号](docs/BALL_NUMBER_RECOGNITION.md) · [任务索引](docs/tasks/CC-036.md)。下述试用流程仍按 0.4.0。
 
 **球生欲 · 随机练习可选**　[16 球角色](docs/figures/ball-cast.svg) · [对话与烟迹分镜](docs/figures/ball-cast-beats.svg) · [动静表演设计](docs/BALL_CAST.md) · [任务索引](docs/tasks/CC-024.md)
 

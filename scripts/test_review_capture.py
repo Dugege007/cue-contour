@@ -64,6 +64,49 @@ class CaptureTest(unittest.TestCase):
             result = capture.review(src, dest)
         return result["clips"][0], dest / "clips" / self.id
 
+    def split(self, group, n, count=2, same_clip=False):
+        if not same_clip:
+            self.id = str(uuid4())
+        self.batch.update(exportId=str(uuid4()),setId=group,part=n,parts=count,totalClips=count)
+        self.batch["clips"][0]["clipId"] = self.meta["clipId"] = self.id
+        _, folder = self.run_check()
+        index = folder.parents[1]
+        self.assertIn("仅核对本包", (index / "index.html").read_text("utf-8"))
+        return index.with_suffix(".zip")
+
+    def test_parts_may_be_selected_in_any_order_but_must_share_one_set(self):
+        group = str(uuid4())
+        a = self.split(group,1)
+        first = self.id
+        b = self.split(group,2)
+        with patch.object(capture,"probe",return_value=[0,80000]):
+            report = capture.review(b,self.root/"all",parts=[a])
+        self.assertEqual([c["clipId"] for c in report["clips"]],[first,self.id])
+        self.assertEqual(report["set"]["parts"],2)
+        self.assertTrue((self.root/"all/parts/002/batch.json").is_file())
+        self.assertEqual([c["packageSha256"] for c in report["packages"]],[digest(a.read_bytes()),digest(b.read_bytes())])
+        wrong = self.split(str(uuid4()),1)
+        with self.assertRaises(ValueError):
+            capture.review(wrong,self.root/"mixed",parts=[b])
+        with self.assertRaises(ValueError):
+            capture.review(a,self.root/"duplicate",parts=[a])
+
+    def test_part_rejects_missing_duplicate_clip_invalid_number_and_movie(self):
+        group = str(uuid4())
+        a = self.split(group,1)
+        other = self.split(group,2,same_clip=True)
+        with self.assertRaises(ValueError):
+            capture.ordered_parts([a,other])
+        b = self.split(group,1,3)
+        c = self.split(group,3,3)
+        with self.assertRaises(ValueError):
+            capture.ordered_parts([b,c])
+        for part in [0,True,1.0,3]:
+            with self.subTest(part=part), self.assertRaises(ValueError):
+                self.split(group,part)
+        with self.assertRaises(ValueError):
+            capture.review(a,self.root/"movie",movie=True,parts=[b])
+
     def test_gap_is_not_a_video_sample(self):
         info, path = self.run_check()
         self.assertEqual((info["samples"], info["noVideo"], info["authorized"]), (2, 1, 1))

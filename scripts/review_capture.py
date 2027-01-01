@@ -26,7 +26,40 @@ def valid_id(value):
     return isinstance(value, str) and len(value) == 36 and str(UUID(value)) == value
 
 
-def unpack(source, output):
+def package_index(package):
+    require(package.getinfo("batch.json").file_size < 8*1024**2, "索引过大")
+    batch = strict_json(package.read("batch.json"))
+    require(batch.get("schemaMajor") == 1 and valid_id(batch.get("exportId")), "不支持的批次")
+    ids = [clip["clipId"] for clip in batch["clips"]]
+    require(ids and len(ids) == len(set(ids)) and all(map(valid_id, ids)), "片段编号重复或无效")
+    fields = ("setId", "part", "parts", "totalClips")
+    if any(k in batch for k in fields):
+        require(valid_id(batch.get("setId")) and
+                all(type(batch.get(k)) is int for k in fields[1:]) and
+                1 <= batch["part"] <= batch["parts"] and 2 <= batch["parts"] and
+                len(ids) + batch["parts"]-1 <= batch["totalClips"], "分包索引无效")
+    return batch
+
+
+def ordered_parts(files):
+    """Only open files the user listed. Do not infer paths from an untrusted manifest."""
+    parts = []
+    for file in files:
+        with zipfile.ZipFile(file) as z:
+            info = package_index(z)
+            require("setId" in info, "多个输入必须来自同一组分包")
+            parts.append((info, file))
+    parts.sort(key=lambda item: item[0]["part"])
+    base = parts[0][0]
+    require(len(parts) == base["parts"] and len({p["exportId"] for p,_ in parts}) == len(parts) and
+            all(p["part"] == i and all(p[k] == base[k] for k in ("setId", "parts", "totalClips"))
+                for i,(p,_) in enumerate(parts,1)), "分包重复、缺失或不属于同一组")
+    clips = [item["clipId"] for p,_ in parts for item in p["clips"]]
+    require(len(clips) == len(set(clips)) == base["totalClips"], "分包片段重复或总数不符")
+    return parts
+
+
+def unpack(source, output, expected_part=None):
     """Validate the allowlist, clip ownership, digests and bounds before invoking a decoder."""
     with zipfile.ZipFile(source) as package:
         entries = package.infolist()
@@ -34,12 +67,10 @@ def unpack(source, output):
         require(len(entries) == len(names) <= 250000, "ZIP 成员重复或过多")
         require({"checksums.sha256", "batch.json"} <= names, "缺少批次索引或校验清单")
         require(sum(item.file_size for item in entries) + 16*1024**2 < shutil.disk_usage(output).free, "解包空间不足")
-        require(package.getinfo("batch.json").file_size < 8*1024**2 and
-                package.getinfo("checksums.sha256").file_size < 64*1024**2, "索引过大")
-        batch = strict_json(package.read("batch.json"))
-        require(batch.get("schemaMajor") == 1 and valid_id(batch.get("exportId")), "不支持的批次")
+        require(package.getinfo("checksums.sha256").file_size < 64*1024**2, "索引过大")
+        batch = package_index(package)
+        require(expected_part is None or batch == expected_part, "分包索引发生变化")
         ids = [clip["clipId"] for clip in batch["clips"]]
-        require(ids and len(ids) == len(set(ids)) and all(map(valid_id, ids)), "片段编号重复或无效")
         sums = {}
         for line in package.read("checksums.sha256").decode("utf-8").splitlines():
             digest, sep, name = line.partition("  ")
@@ -56,6 +87,8 @@ def unpack(source, output):
             item = package.getinfo(name)
             require(not item.is_dir() and not item.flag_bits & 1, "不接受目录或加密成员")
             target = output / name
+            if expected_part is not None and name in {"batch.json", "checksums.sha256"}:
+                target = output / "parts" / f'{batch["part"]:03}' / name
             target.parent.mkdir(parents=True, exist_ok=True)
             require(output.resolve() in target.resolve().parents, "越界路径")
             with package.open(name) as src, target.open("xb") as dst:
@@ -306,10 +339,16 @@ a{color:#90ecdf}a:hover{color:#ffdb83}div{overflow:auto}h1{font-size:26px}
 <p>点击片段打开原片或逐帧检查。现场栏只统计确有绘制且匹配原片的帧。电脑重算单独统计，不能用来证明位置准确。</p>
 <div><table><thead><tr><th>片段</th><th>视频帧</th><th>声音</th><th>现场</th><th>电脑重算</th></tr></thead>
 <tbody>"""+"".join(rows)+"""</tbody></table></div><p><a href="report.json">打开详细报告</a></p></main></html>"""
+    if report.get("set"):
+        group = report["set"]
+        notice = (f'第 {group["part"]} / {group["parts"]} 包，仅核对本包。整组共 {group["totalClips"]} 段。'
+                  if group.get("part") else f'整组 {group["parts"]} 包，共 {group["totalClips"]} 段，已合并核对。')
+        html = html.replace("</h1>", "</h1><p>"+notice+"</p>")
     (destination/"index.html").write_text(html,encoding="utf-8")
 
 
-def review(source, destination, replay=None, movie=False):
+def review(source, destination, replay=None, movie=False, parts=()):
+    require(not (movie and parts), "单个视频不能与分包混用")
     require(not movie or source.is_file(), "请提供本机 MP4 文件")
     if replay:
         require(replay.jar.is_file() and destination.resolve() not in replay.jar.resolve().parents,
@@ -327,9 +366,23 @@ def review(source, destination, replay=None, movie=False):
         info = dict(stream_info(copy),clipId=clip_id,rawOnly=True)
         report = {"originalSha256":digest,"clips":[analyze(folder,replay,info,display=True)]}
     else:
-        index = unpack(source, destination)
-        report = {"packageSha256": sha(source), "clips": []}
-        for clip in index["clips"]:
+        if parts:
+            group = ordered_parts([source, *parts])
+            first = group[0][0]
+            report = {"set": {k: first[k] for k in ("setId","parts","totalClips")}, "packages": [], "clips": []}
+            clips = []
+            for expected, path in group:
+                index = unpack(path,destination,expected)
+                clips.extend(index["clips"])
+                report["packages"].append({"exportId": index["exportId"], "part": index["part"],
+                                           "packageSha256": sha(path)})
+        else:
+            index = unpack(source, destination)
+            report = {"packageSha256": sha(source), "clips": []}
+            clips = index["clips"]
+            if "setId" in index:
+                report["set"] = {k: index[k] for k in ("setId","part","parts","totalClips")}
+        for clip in clips:
             report["clips"].append(analyze(destination / "clips" / clip["clipId"],replay))
     (destination / "report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     catalog(destination,report)
@@ -339,6 +392,7 @@ def review(source, destination, replay=None, movie=False):
 def main():
     parser = argparse.ArgumentParser(description="离线检查 CueContour 批次和逐帧对应，需要 ffprobe")
     parser.add_argument("zip", type=Path)
+    parser.add_argument("--part", action="append", type=Path, default=[], help="追加同一组的其他 ZIP，可重复。给出后要求整组齐全")
     parser.add_argument("--out", required=True, type=Path, help="新的结果目录，已经存在时拒绝覆盖")
     parser.add_argument("--rerun", type=Path, metavar="JAR", help="用本地构建的 cue-replay.jar 独立重算，需要 ffmpeg 和 Java 17+")
     parser.add_argument("--movie", action="store_true", help="单个 MP4，复制到新目录，按色彩标记生成校色回放，可另加 --rerun 重算")
@@ -354,7 +408,9 @@ def main():
         parser.error("以上重算选项需要 --rerun")
     try:
         replay = Replay(args.rerun,args.imu,args.numbers,args.refine,not args.whole_only,args.profile) if args.rerun else None
-        report = review(args.zip, args.out, replay, args.movie)
+        report = review(args.zip, args.out, replay, args.movie, args.part)
+        if report.get("set", {}).get("part"):
+            print("只核对了单个分包。可使用 --part 指定其余文件核对整组。")
         for clip in report["clips"]:
             print(clip["clipId"], "视频帧",clip["samples"], "有绘制",clip.get("authorized",0),
                   "声道",clip["channels"], "IMU",clip["imuSync"])

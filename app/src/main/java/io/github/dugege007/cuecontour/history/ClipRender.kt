@@ -56,7 +56,7 @@ internal object ClipRender {
         val original = archive.video(clip.id)
         val dir = archive.data(clip.id)
         require(StatFs(requireNotNull(target.parent)).availableBytes > spec.bytes+16L*1024*1024)
-        ClipFiles.verified(archive,clip)
+        ClipFiles.verified(archive,clip) { progress(0f) }
         val times = ClipMux.timestamps(original)
         val marks = marks(dir,clip,times)
         val sound = spec.channels > 0 && !mute
@@ -112,7 +112,7 @@ internal object ClipRender {
         }
     }
 
-    fun mute(source: File, spec: VideoSpec, target: File) {
+    fun mute(source: File, spec: VideoSpec, target: File, check: () -> Unit = {}) {
         require(!target.exists() && spec.channels > 0)
         try {
             val reader = MediaExtractor()
@@ -123,7 +123,10 @@ internal object ClipRender {
                     muxer.setOrientationHint(spec.rotation)
                     val track = muxer.addTrack(format)
                     muxer.start()
-                    transfer(reader) { buffer,info -> muxer.writeSampleData(track,buffer,info) }
+                    transfer(reader) { buffer,info ->
+                        check()
+                        muxer.writeSampleData(track,buffer,info)
+                    }
                     muxer.stop()
                 } finally { muxer.release() }
             } finally { reader.release() }

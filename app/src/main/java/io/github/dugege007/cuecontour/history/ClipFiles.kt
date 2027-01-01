@@ -9,9 +9,9 @@ import java.security.MessageDigest
 internal object ClipFiles {
     val known = listOf("frames.jsonl","ar.jsonl","events.jsonl","calibration.json","imu.csv","audio.jsonl","camera.jsonl")
     val depthFiles = listOf("depth/index.jsonl","depth/D0001.bin")
-    fun sha256(file: File) = file.inputStream().buffered().use { input ->
+    fun sha256(file: File, check: () -> Unit = {}) = file.inputStream().buffered().use { input ->
         val digest = MessageDigest.getInstance("SHA-256")
-        digest.copy(input)
+        digest.copy(input) { _,_ -> check() }
         digest.hex()
     }
 
@@ -38,7 +38,7 @@ internal object ClipFiles {
         return files
     }
 
-    fun verified(archive: ClipArchive, clip: Clip): JSONObject {
+    fun verified(archive: ClipArchive, clip: Clip, check: () -> Unit = {}): JSONObject {
         require(clip.spec != null && clip.options?.ar == true && clip.summary != null)
         val dir = archive.data(clip.id)
         val file = archive.video(clip.id)
@@ -54,11 +54,11 @@ internal object ClipFiles {
         val required = required(meta,clip.options)
         require(sizes.keys().asSequence().toSet() == required &&
             hashes.keys().asSequence().toSet() == required + "original.mp4")
-        require(hashes.getString("original.mp4") == sha256(file))
+        require(hashes.getString("original.mp4") == sha256(file,check))
         for (name in required) {
             val side = File(dir,name)
             require(side.canonicalFile == File(dir.canonicalFile,name) && side.isFile &&
-                sizes.getLong(name) == side.length() && hashes.getString(name) == sha256(side))
+                sizes.getLong(name) == side.length() && hashes.getString(name) == sha256(side,check))
         }
         return meta
     }

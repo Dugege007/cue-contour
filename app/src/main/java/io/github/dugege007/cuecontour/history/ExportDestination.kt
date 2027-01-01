@@ -11,6 +11,7 @@ import android.os.StatFs
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import java.io.IOException
+import java.util.concurrent.CancellationException
 
 internal class SavedExport(val uri: Uri, val label: String, private val mime: String) {
     fun share(context: Context) {
@@ -33,7 +34,7 @@ internal class ExportDestination(private val context: Context, archive: ClipArch
         val free = StatFs(context.cacheDir.path).availableBytes
         val extra = if (selection.includeAr || selection.mute) estimate else 0L
         if (free < extra + (if (destination == null) estimate else 0L) + 16L*1024*1024)
-            throw IOException("导出空间不足，请分批导出")
+            throw ExportSpaceLow()
         val path = Environment.DIRECTORY_DOWNLOADS+"/CueContour/Exports/"
         val uri = destination ?: if (Build.VERSION.SDK_INT >= 29) {
             resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,ContentValues().apply {
@@ -45,9 +46,25 @@ internal class ExportDestination(private val context: Context, archive: ClipArch
         } else throw IOException("请用系统另存为")
         require(uri.scheme == "content")
         try {
-            requireNotNull(resolver.openOutputStream(uri,"w")).use { stream ->
-                exporter.write(selection,stream,progress)
+            val receipt = ExportReceipt()
+            var highest = 0f
+            fun advance(value: Float) {
+                highest = maxOf(highest,value)
+                progress(highest)
             }
+            val raw = requireNotNull(resolver.openOutputStream(uri,"w"))
+            receipt.stream(raw) { sent -> advance(minOf(1f,sent.toFloat()/estimate)*.78f) }.use { stream ->
+                exporter.write(selection,stream) { advance(it*.78f) }
+            }
+            try {
+                val input = resolver.openInputStream(uri) ?: throw ExportReadbackFailed()
+                input.use { receipt.verify(it) { step -> advance(.78f+step*.21f) } }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                throw ExportReadbackFailed(failure)
+            }
+            progress(1f)
             if (destination == null && Build.VERSION.SDK_INT >= 29) {
                 check(resolver.update(uri,ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING,0) },
                     null,null) == 1)

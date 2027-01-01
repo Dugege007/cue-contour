@@ -47,7 +47,9 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
     var choosing by remember { mutableStateOf<ExportSelection?>(null) }
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
-    var result by remember { mutableStateOf<SavedExport?>(null) }
+    val results = remember { mutableStateListOf<SavedExport>() }
+    var remaining by remember { mutableStateOf<List<ExportSelection>>(emptyList()) }
+    var stopping by remember { mutableStateOf(false) }
     LaunchedEffect(archive,ClipRecorder.revision) {
         try {
             rows = withContext(Dispatchers.IO) {
@@ -64,7 +66,8 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
     val chosen = clips.filter { it.id in selected }
     val broken = chosen.any { it.interrupted }
     val hasAr = chosen.any { !it.interrupted && it.arAvailable }
-    val locked = busy || choosing != null
+    val hidden = chosen.size-visible.count { it.id in selected }
+    val locked = busy || choosing != null || remaining.isNotEmpty()
     val cache = remember(context) { context.cacheDir }
     val estimate by produceState<Long?>(null,chosen,ar,hasAr,broken,archive) {
         value = null
@@ -74,26 +77,44 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
     }
 
     fun save(selection: ExportSelection, uri: Uri?) {
-        if (busy) return
-        ask = null
+        if (busy || remaining.firstOrNull() !== selection) return
         busy = true
-        result = null
+        stopping = false
         error = null
         progress = 0f
         scope.launch {
             try {
-                result = withContext(Dispatchers.IO) {
-                    ExportDestination(context.applicationContext,archive).save(selection,uri) {
-                        ensureActive()
-                        progress = it
+                // 下载目录可依次创建独立文件。系统另存为的 URI 只用于当前这一包。
+                do {
+                    val part = remaining.first()
+                    val done = results.size
+                    val total = done + remaining.size
+                    progress = done.toFloat()/total
+                    val saved = withContext(Dispatchers.IO) {
+                        ExportDestination(context.applicationContext,archive).save(part,uri) {
+                            ensureActive()
+                            if (stopping) throw CancellationException("用户停止导出")
+                            val value = (done+it)/total
+                            if (value-progress >= .002f || it == 1f) progress = value
+                        }
                     }
-                }
+                    results.add(saved)
+                    remaining = remaining.drop(1)
+                } while (remaining.isNotEmpty() && uri == null && !stopping)
             } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                error = if (uri == null) "导出未完成。请检查空间和片段完整性，或选择系统另存为。"
-                else "另存为未完成，请勿使用不完整的文件。"
+                ensureActive()
+                error = if (uri == null) "已停止。已完成的文件保留。" else
+                    "已停止。请忽略刚才另存位置中未完成的文件。"
+            } catch (failure: Exception) {
+                val hint = when (failure) {
+                    is ExportReadbackFailed -> "写后未通过校验，请更换位置重试。"
+                    is ExportSpaceLow -> "空间不足，请减少片段或更换位置。"
+                    is ExportClipFailure -> "片段 ${failure.clip.created.localTime()} 读取失败，请核对原片和侧录。"
+                    else -> "导出未完成，请检查位置、空间和片段完整性。"
+                }
+                error = hint + if (uri == null) "" else "请勿使用刚才另存的未核验文件。"
             } finally {
+                stopping = false
                 busy = false
             }
         }
@@ -102,29 +123,40 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
         val ticket = choosing
         choosing = null
         val uri = response.data?.data
-        if (response.resultCode == android.app.Activity.RESULT_OK && ticket != null && uri != null) save(ticket,uri)
+        if (response.resultCode == android.app.Activity.RESULT_OK && ticket != null && uri != null)
+            save(ticket,uri)
+        else if (results.isEmpty()) remaining = emptyList()
     }
     fun pick(selection: ExportSelection) {
-        ask = null
+        if (choosing != null || remaining.firstOrNull() !== selection) return
         choosing = selection
         try {
             create.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = selection.mime
                 putExtra(Intent.EXTRA_TITLE,selection.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             })
         } catch (_: Exception) {
             choosing = null
             error = "设备没有可用的文件保存器"
         }
     }
+    fun begin(plan: ExportPlan?, chooseFile: Boolean) {
+        if (plan == null || locked || plan.source !== ask) return
+        ask = null
+        results.clear()
+        remaining = plan.parts
+        error = null
+        if (chooseFile) pick(plan.parts.first()) else save(plan.parts.first(),null)
+    }
     fun confirm(movie: Boolean) {
         val selection = ExportSelection(chosen,mute,hasAr && ar,movie,recoverInterrupted=broken)
         ask = selection
     }
-    BackHandler { if (!locked) back() }
+    BackHandler { if (!busy && choosing == null) back() }
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader(if (developer) "采集记录" else "导出录像","已选 ${chosen.size} 段",{ if (!locked) back() },
+        ScreenHeader(if (developer) "采集记录" else "导出录像","已选 ${chosen.size} 段",{ if (!busy && choosing == null) back() },
             backLabel="返回") {
             TextButton({ selected=emptySet() },enabled=!locked && selected.isNotEmpty()) { Text("清空选择") }
         }
@@ -177,13 +209,30 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
             @Composable fun actions(modifier: Modifier) {
                 Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=8.dp),
                     verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                    if (busy) LinearProgressIndicator(progress={ progress },modifier=Modifier.fillMaxWidth())
+                    val next = remaining.firstOrNull()
+                    if (busy) {
+                        LinearProgressIndicator(progress={ progress },modifier=Modifier.fillMaxWidth())
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                            val state = if (stopping) "正在停止" else if (next == null) "导出完成"
+                                else if (next.part == null) "写入并校验" else "第 ${next.part.index} / ${next.part.count} 包"
+                            Text(state,Modifier.weight(1f))
+                            TextButton({ stopping=true },enabled=!stopping && next != null) { Text("停止导出") }
+                        }
+                    }
                     if (error != null) Text(requireNotNull(error),color=MaterialTheme.colorScheme.error)
-                    result?.let { saved ->
+                    if (next != null && !busy && choosing == null) {
+                        Text("已完成 ${results.size} 份，还剩 ${remaining.size} 份。下一份 ${next.name}",
+                            style=MaterialTheme.typography.bodySmall)
+                        if (Build.VERSION.SDK_INT >= 29) Button({ save(next,null) }) { Text("继续导出到下载目录") }
+                        OutlinedButton({ pick(next) }) { Text("系统另存为") }
+                        TextButton({ remaining=emptyList(); error=null }) { Text("结束本次导出") }
+                    }
+                    for (saved in results) {
                         Text("已导出至 ${saved.label}",style=MaterialTheme.typography.bodySmall)
                         TextButton({ runCatching { saved.share(context) }.onFailure { error="无法打开分享面板" } },
-                            enabled=!locked) { Text("分享已导出的文件") }
+                            enabled=!busy && choosing == null) { Text("分享已导出的文件") }
                     }
+                    if (hidden > 0) Text("包含其他批次已选的 $hidden 段",style=MaterialTheme.typography.bodySmall)
                     estimate?.let { amount ->
                         val sound = !mute && chosen.any { (it.spec?.channels ?: 0) > 0 }
                         Text("所选 ZIP 约 ${mb(amount)} MB · "+(if (sound) "含声音" else "无声")+
@@ -216,8 +265,8 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
         }
     }
     ask?.let { selection ->
-        val estimated by produceState<Long?>(null,selection) {
-            value = withContext(Dispatchers.IO) { ClipExport(archive,cache).estimate(selection) }
+        val plan by produceState<ExportPlan?>(null,selection) {
+            value = withContext(Dispatchers.IO) { ExportPlan(selection,ClipExport(archive,cache)) }
         }
         AlertDialog(onDismissRequest={ ask=null },title={ Text("确认导出 ${selection.clips.size} 段") },
             text={
@@ -227,20 +276,27 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
                     selection.clips.any { !it.interrupted && it.options?.full == true } -> "原片、已有 AR、传感器和相机资料"
                     else -> "原片及已有回放资料"
                 }
+                val extra = buildString {
+                    if (hidden > 0) append("。其中 $hidden 段在其他批次")
+                    plan?.let { current ->
+                        if (current.parts.size > 1) append("。按完整片段分为 ${current.parts.size} 包，系统另存需逐包选位置")
+                        if (current.largeSingle) append("。含大文件，请确认目标位置支持")
+                    }
+                }
                 Text(what+(if (!selection.movie && selection.includeAr) "，附 AR 视频" else "")+
                     (if (selection.sound) "，含声音" else "，无声")+
-                    (estimated?.let { "。预计 ${mb(it)} MB" } ?: "")+
+                    (plan?.let { "。预计 ${mb(it.estimated)} MB" } ?: "。正在估算大小")+extra+
                     (if (!selection.movie && selection.recoverInterrupted)
                         "。其中 ${selection.clips.count { it.interrupted }} 段资料残缺，仅导出原画" else "")+"。\n\n"+
                     "文件可由其他应用或电脑读取。"+if (Build.VERSION.SDK_INT >= 29)
                     "默认目录为 Download/CueContour/Exports。" else "请在系统中选择保存位置。")
             },
             confirmButton={
-                if (Build.VERSION.SDK_INT >= 29) TextButton({ save(selection,null) }) { Text("导出到下载目录") }
-                else TextButton({ pick(selection) }) { Text("系统另存为") }
+                if (Build.VERSION.SDK_INT >= 29) TextButton({ begin(plan,false) },enabled=plan != null) { Text("导出到下载目录") }
+                else TextButton({ begin(plan,true) },enabled=plan != null) { Text("系统另存为") }
             },
             dismissButton={
-                if (Build.VERSION.SDK_INT >= 29) TextButton({ pick(selection) }) { Text("系统另存为") }
+                if (Build.VERSION.SDK_INT >= 29) TextButton({ begin(plan,true) },enabled=plan != null) { Text("系统另存为") }
                 TextButton({ ask=null }) { Text("取消") }
             })
     }

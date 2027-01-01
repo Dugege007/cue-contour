@@ -10,13 +10,16 @@ import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
+internal class ExportClipFailure(val clip: Clip, cause: Exception) : java.io.IOException("片段核验失败",cause)
+
 internal data class ExportSelection(
     val clips: List<Clip>, val mute: Boolean, val includeAr: Boolean, val movie: Boolean = false,
-    val recoverInterrupted: Boolean = false,
+    val recoverInterrupted: Boolean = false, val part: ExportPart? = null,
 ) {
     init {
         require(clips.isNotEmpty() && clips.map { it.id }.distinct().size == clips.size)
-        require(!movie || clips.size == 1)
+        require(!movie || (clips.size == 1 && part == null))
+        require(part == null || clips.size <= part.clips-part.count+1)
         require(!movie || !includeAr || clips.single().let { it.arAvailable && !it.interrupted })
         require(clips.all { it.spec != null && (recoverInterrupted || !it.interrupted) })
     }
@@ -24,7 +27,7 @@ internal data class ExportSelection(
     val exportId = newId()
     val name: String get() {
         val key = clips.map { it.options?.batch?.id }.distinct().singleOrNull()?.take(8) ?: "video"
-        return "CC_${key}_${exportId.take(12)}." + if (movie) "mp4" else "zip"
+        return "CC_${key}_${part?.suffix ?: exportId.take(12)}." + if (movie) "mp4" else "zip"
     }
     val sound get() = !mute && clips.any { (it.spec?.channels ?: 0) > 0 }
     val mime get() = if (movie) "video/mp4" else "application/zip"
@@ -32,6 +35,14 @@ internal data class ExportSelection(
 
 /** 文件来自已确定归属的私有片段，外部包中的路径只由 UUID 和固定名称构造。 */
 internal class ClipExport(private val archive: ClipArchive, private val cache: File) {
+    private inline fun <T> checkClip(clip: Clip, read: () -> T): T = try {
+        read()
+    } catch (cancel: java.util.concurrent.CancellationException) {
+        throw cancel
+    } catch (failure: Exception) {
+        throw ExportClipFailure(clip,failure)
+    }
+
     fun estimate(selection: ExportSelection): Long = selection.clips.sumOf { clip ->
         val spec = requireNotNull(clip.spec)
         val rendered = if (selection.includeAr && !clip.interrupted && clip.arAvailable) maxOf(spec.bytes,spec.durationMs*2000L) else 0L
@@ -43,9 +54,12 @@ internal class ClipExport(private val archive: ClipArchive, private val cache: F
     fun write(selection: ExportSelection, output: OutputStream, progress: (Float) -> Unit = {}) {
         val current = archive.load().clips.associateBy { it.id }
         for (clip in selection.clips) {
-            require(clip == current[clip.id])
-            val actual = ClipArchive.inspect(archive.video(clip.id),clip.options?.audio == true)
-            require(actual == clip.spec)
+            progress(0f)
+            checkClip(clip) {
+                require(clip == current[clip.id])
+                val actual = ClipArchive.inspect(archive.video(clip.id),clip.options?.audio == true)
+                require(actual == clip.spec)
+            }
         }
         val work = File(cache,"export-${selection.exportId}")
         check(work.mkdir())
@@ -55,7 +69,7 @@ internal class ClipExport(private val archive: ClipArchive, private val cache: F
                 val source = if (selection.includeAr) {
                     require(clip.arAvailable)
                     File(work,"ar.mp4").also { ClipRender.render(archive,clip,it,selection.mute,progress) }
-                } else clean(clip,selection.mute,work)
+                } else clean(clip,selection.mute,work) { progress(0f) }
                 source.inputStream().use { it.copyTo(output,128*1024) }
                 output.flush()
                 progress(1f)
@@ -69,11 +83,11 @@ internal class ClipExport(private val archive: ClipArchive, private val cache: F
         }
     }
 
-    private fun clean(clip: Clip, mute: Boolean, temp: File): File {
+    private fun clean(clip: Clip, mute: Boolean, temp: File, check: () -> Unit): File {
         val source = archive.video(clip.id)
         val spec = requireNotNull(clip.spec)
         if (!mute || spec.channels == 0) return source
-        return File(temp,"${clip.id}-muted.mp4").also { ClipRender.mute(source,spec,it) }
+        return File(temp,"${clip.id}-muted.mp4").also { ClipRender.mute(source,spec,it,check) }
     }
 
     private fun pack(request: ExportSelection, destination: OutputStream, work: File, progress: (Float) -> Unit) {
@@ -108,17 +122,23 @@ internal class ClipExport(private val archive: ClipArchive, private val cache: F
                 val path = "clips/${clip.id}/"
                 val linked = !clip.interrupted && options?.ar == true
                 val root = archive.data(clip.id)
-                val info = if (linked) ClipFiles.verified(archive,clip) else
+                val info = if (linked) checkClip(clip) {
+                    ClipFiles.verified(archive,clip) { progress(index.toFloat()/count) }
+                } else
                     JSONObject().put("schemaMajor",1).put("clipId",clip.id).put("rotation",spec.rotation)
                         .put("complete",!clip.interrupted).put("rawOnly",true)
                 val files = JSONObject()
                 val hashes = JSONObject()
                 fun part(name: String, file: File) {
                     require(file.isFile && file.length() >= 0)
-                    hashes.put(name,add(path+name,file))
+                    val written = add(path+name,file)
+                    if (linked && (name != "original.mp4" || file.parentFile != work) && name != "preview-ar.mp4") {
+                        require(written == info.getJSONObject("sha256").getString(name))
+                    }
+                    hashes.put(name,written)
                     files.put(name,file.length())
                 }
-                val video = clean(clip,request.mute,work)
+                val video = clean(clip,request.mute,work) { progress(index.toFloat()/count) }
                 part("original.mp4",video)
                 val actual = ClipArchive.inspect(video,!request.mute && spec.channels > 0)
                 info.put("channels",actual.channels).put("sampleRate",actual.audioHz)
@@ -148,8 +168,11 @@ internal class ClipExport(private val archive: ClipArchive, private val cache: F
                 content.put(JSONObject().put("clipId",clip.id).put("batchId",options?.batch?.id)
                     .put("channels",actual.channels).put("ar",linked && clip.arAvailable))
             }
-            bytes("batch.json",JSONObject().put("schemaMajor",1).put("exportId",request.exportId)
-                .put("clips",content).toString())
+            val batch = JSONObject().put("schemaMajor",1).put("exportId",request.exportId).put("clips",content)
+            request.part?.let {
+                batch.put("setId",it.group).put("part",it.index).put("parts",it.count).put("totalClips",it.clips)
+            }
+            bytes("batch.json",batch.toString())
             bytes("checksums.sha256",digests.toString(),false)
             progress(1f)
         }

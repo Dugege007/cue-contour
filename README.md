@@ -6,6 +6,8 @@
 
 **扫描开发**　[自动对齐](docs/tasks/CC-034.md) · [球位累积与防抖](docs/tasks/CC-035.md) · [单图框选最近桌](docs/tasks/CC-015.md) · [多图对照](docs/tasks/CC-008.md) · [我的球桌](docs/tasks/CC-017.md) · [实桌高模与扫描反馈设计](docs/TABLE_RECONSTRUCTION.md) · [任务索引](docs/tasks/CC-014.md)
 
+**录像与近景跟踪规划**　[可行性与操作设计](docs/SCAN_RECORDING.md) · [同步数据与批量导出](docs/RECORDING_DATA.md) · [任务索引](docs/tasks/CC-036.md)。下述试用流程仍按 0.4.0。
+
 **球生欲 · 随机练习可选**　[16 球角色](docs/figures/ball-cast.svg) · [对话与烟迹分镜](docs/figures/ball-cast-beats.svg) · [动静表演设计](docs/BALL_CAST.md) · [任务索引](docs/tasks/CC-024.md)
 
 进入「随机练习」即可点球换组、查看直进路线和出杆方向的等径瞄准示意。双指缩放，点「调整球位」纠错。点顶部局号可选八种练习示例，或输入数字并调整每组球数。第一次可选「半球切」，生成后查看 30° 切球的半球重叠。设置可换桌和切换极简黑、台呢绿。「视图 → 母球走位」可看定杆或自然滚动的碰后方向。绿线从假想球出发，碰库用剩余长度反射，红线提醒自落风险。点「视图 → 球生欲」开启角色，精瞄时自动收起。当前球路仅用于合成练习，见[几何依据](docs/TABLE_GEOMETRY.md)和[CC-005](docs/tasks/CC-005.md)。

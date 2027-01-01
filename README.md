@@ -8,6 +8,8 @@
 
 **录像与分析**　[录制和导出](docs/TRAINING_PREVIEW.md#录一段再回看) · [电脑逐帧对照与 HDR 处理](docs/CAPTURE_REVIEW.md) · [颜色与花纹推断球号](docs/BALL_NUMBER_RECOGNITION.md) · [实拍分组核验](docs/FIELD_CHECKS.md) · [任务索引](docs/tasks/CC-036.md)
 
+**批量分享提案**　[采集包、视频和截图分享计划](docs/SHARING_PLAN.md) · [通用分享模块设计](docs/SHARING_DESIGN.md) · [CC-050](docs/tasks/CC-050.md)
+
 **球生欲 · 随机练习可选**　[16 球角色](docs/figures/ball-cast.svg) · [对话与烟迹分镜](docs/figures/ball-cast-beats.svg) · [动静表演设计](docs/BALL_CAST.md) · [任务索引](docs/tasks/CC-024.md)
 
 进入「随机练习」即可点球换组、查看直进路线和出杆方向的等径瞄准示意。双指缩放，点「调整球位」纠错。点顶部局号可选八种练习示例，或输入数字并调整每组球数。第一次可选「半球切」，生成后查看 30° 切球的半球重叠。设置可换桌和切换极简黑、台呢绿。「视图 → 母球走位」可看定杆或自然滚动的碰后方向。绿线从假想球出发，碰库用剩余长度反射，红线提醒自落风险。点「视图 → 球生欲」开启角色，精瞄时自动收起。当前球路仅用于合成练习，见[几何依据](docs/TABLE_GEOMETRY.md)和[CC-005](docs/tasks/CC-005.md)。

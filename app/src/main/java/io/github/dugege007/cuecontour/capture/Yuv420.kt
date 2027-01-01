@@ -52,24 +52,32 @@ internal class Yuv420(val width: Int, val height: Int) {
 
     fun copyTo(target: Image) {
         require(target.format == ImageFormat.YUV_420_888 && target.width == width && target.height == height)
-        val planes = target.planes
-        for (i in 0..2) {
-            val data = when (i) { 0 -> y; 1 -> u; else -> v }
-            val w = if (i == 0) width else width/2
-            val p = planes[i]
-            val dst = p.buffer.slice()
-            val row = p.rowStride
-            val step = p.pixelStride
-            if (step == 1 && w == row) {
-                dst.put(data)
-            } else for (r in 0 until data.size/w) {
-                if (step == 1) {
-                    dst.position(r*row)
-                    dst.put(data,r*w,w)
-                } else {
-                    // UV 的直接缓冲可能共享底层内存，不写相邻通道和行尾补齐字节。
-                    for (x in 0 until w) dst.put(r*row+x*step,data[r*w+x])
+        for ((i,p) in target.planes.withIndex()) write(i,p.buffer,p.rowStride,p.pixelStride)
+    }
+
+    /** 某些编解码器把相邻的 UV 字节映射到两片重叠的直接缓冲。保留同一行的另一通道和行尾补齐字节。 */
+    internal fun write(i: Int, plane: ByteBuffer, row: Int, step: Int) {
+        val data = when (i) { 0 -> y; 1 -> u; else -> v }
+        val w = if (i == 0) width else width/2
+        val dst = plane.slice()
+        if (step == 1 && w == row) {
+            dst.put(data)
+            return
+        }
+        for (r in 0 until data.size/w) {
+            val start = r*row
+            dst.position(start)
+            when (step) {
+                1 -> dst.put(data,r*w,w)
+                2 -> {
+                    // 一行只需两次批量传输。末行不要求能读到最后一个像素之外。
+                    val n = w*2-1
+                    dst.get(scratch,0,n)
+                    for (x in 0 until w) scratch[x*2] = data[r*w+x]
+                    dst.position(start)
+                    dst.put(scratch,0,n)
                 }
+                else -> for (x in 0 until w) dst.put(start+x*step,data[r*w+x])
             }
         }
     }

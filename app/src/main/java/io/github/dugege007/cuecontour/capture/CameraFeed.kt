@@ -60,6 +60,7 @@ internal class CameraFeed(
 
     private val main = ContextCompat.getMainExecutor(context)
     private val analyzer = Executors.newSingleThreadExecutor()
+    private val slot = AnalysisSlot()
     private val future = ProcessCameraProvider.getInstance(context)
     private var provider: ProcessCameraProvider? = null
     private var observed: Camera? = null
@@ -180,11 +181,6 @@ internal class CameraFeed(
         camera: DepthCamera? = null,
     ) {
         fun active() = !closed && direct === camera
-        val exposure: Exposure?
-        val trace: AnalysisTrace?
-        val shot: CaptureRequest?
-        val frozen: FrozenFrame?
-        val work: (() -> TrackingPreview?)?
         try {
             if (!active()) return
             val now = image.stamp
@@ -198,42 +194,53 @@ internal class CameraFeed(
                 previousTime = now
                 frames = 0
             } else frames++
-            shot = request()
+            val arrivedNs = AnalysisTrace.now()
             val current = recording
-            exposure = try { current?.receive(image) } catch (_: RuntimeException) {
+            val analyze = slot.available
+            val exposure = try { current?.receive(image,analyze) } catch (_: RuntimeException) {
                 current?.stop()
                 null
             }
-            trace = if (exposure?.journal?.full == true) AnalysisTrace() else null
-            if (shot != null) current?.journal?.event("SHUTTER",exposure?.id)
-            val copy = if (camera != null) TrackingPixels.copy(image) else null
-            val frame = copy?.let {
-                Bitmap.createBitmap(it.argb,it.info.widthPx,it.info.heightPx,Bitmap.Config.ARGB_8888)
+            val trace = if (exposure?.journal?.full == true) AnalysisTrace() else null
+            val accepted = analyze && slot.dispatch(background = exposure != null) {
+                val shot = request()
+                if (shot != null) current?.journal?.event("SHUTTER",exposure?.id)
+                val copy = if (camera != null) TrackingPixels.copy(image,tracking.edge) else null
+                val frame = copy?.let {
+                    Bitmap.createBitmap(it.argb,it.info.widthPx,it.info.heightPx,Bitmap.Config.ARGB_8888)
+                }
+                if (frame != null) main.execute { if (active()) directPreview = frame }
+                val work = runCatching { tracking.prepare(image,copy,frame,trace,arrivedNs) }
+                    .onFailure { trace?.result = "PREPARE_FAILED" }.getOrNull()
+                if (shot == null && work == null && exposure == null) return@dispatch null
+                val frozen = if (shot != null) runCatching {
+                    image.freeze(shot.withTracking)
+                }.getOrNull() else null
+                image.close()
+                Runnable {
+                    // 相机缓冲先归还，随后才衡量本次拍摄的副本，不占用主线程。
+                    if (!active()) return@Runnable
+                    val next = work?.let { runCatching(it).onFailure { trace?.result = "ANALYSIS_FAILED" }.getOrNull() }
+                    val readyNs = android.os.SystemClock.elapsedRealtimeNanos()
+                    val clarity = if (shot?.choose == true && frozen != null) {
+                        runCatching { FrameClarity.measure(frozen.photo()) }.getOrNull()
+                    } else null
+                    main.execute {
+                        if (active()) {
+                            val shown = if (work != null) tracking.publish(next) else null
+                            if (next != null && shown == null) trace?.result = "NOT_PUBLISHED"
+                            exposure?.publish(shown,readyNs,trace)
+                            if (shot != null) complete(shot.ticket,frozen,clarity,shown)
+                        }
+                    }
+                }
             }
-            if (frame != null) main.execute { if (active()) directPreview = frame }
-            work = runCatching { tracking.prepare(image,copy,frame,trace) }
-                .onFailure { trace?.result = "PREPARE_FAILED" }.getOrNull()
-            if (shot == null && work == null && exposure == null) return
-            frozen = if (shot != null) runCatching {
-                image.freeze(shot.withTracking)
-            }.getOrNull() else null
+            if (!accepted && exposure != null && trace != null) {
+                trace.result = "BUSY"
+                exposure.publish(null,AnalysisTrace.now(),trace)
+            }
         } finally {
             image.close()
-        }
-        // 相机缓冲先归还，随后才衡量本次拍摄的副本，不占用主线程。
-        if (!active()) return
-        val next = work?.let { runCatching(it).onFailure { trace?.result = "ANALYSIS_FAILED" }.getOrNull() }
-        val readyNs = android.os.SystemClock.elapsedRealtimeNanos()
-        val clarity = if (shot?.choose == true && frozen != null) {
-            runCatching { FrameClarity.measure(frozen.photo()) }.getOrNull()
-        } else null
-        main.execute {
-            if (active()) {
-                val shown = if (work != null) tracking.publish(next) else null
-                if (next != null && shown == null) trace?.result = "NOT_PUBLISHED"
-                exposure?.publish(shown,readyNs,trace)
-                if (shot != null) complete(shot.ticket,frozen,clarity,shown)
-            }
         }
     }
 
@@ -309,6 +316,7 @@ internal class CameraFeed(
         observed?.cameraInfo?.cameraState?.removeObserver(cameraState)
         val cases = listOfNotNull(preview, analysis, video)
         if (cases.isNotEmpty()) provider?.unbind(*cases.toTypedArray())
+        slot.close()
         analyzer.shutdown()
     }
 }

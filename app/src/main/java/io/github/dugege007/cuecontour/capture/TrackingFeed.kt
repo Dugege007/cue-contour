@@ -60,6 +60,7 @@ internal class TrackingFeed(context: Context) {
     private var table: TableSpec? = null
     private var lens: TrackingLens? = null
     @Volatile private var run: Session? = null
+    val edge get() = run?.budget?.edge ?: 800
     var preview by mutableStateOf<TrackingPreview?>(null)
         private set
     private val expire = Runnable { withdraw("expired") }
@@ -97,29 +98,36 @@ internal class TrackingFeed(context: Context) {
 
     /** 分析线程持有的都是自有像素。此函数返回后先归还相机缓冲，再执行返回的计算。 */
     fun prepare(image: ColorInput, cached: TrackingPixels? = null, visible: Bitmap? = null,
-                trace: AnalysisTrace? = null): (() -> TrackingPreview?)? {
+                trace: AnalysisTrace? = null, arrivedNs: Long = AnalysisTrace.now()): (() -> TrackingPreview?)? {
         val session = run ?: return null
-        val received = SystemClock.elapsedRealtimeNanos()
+        val received = arrivedNs
         val time = image.stamp
         // 有的设备声明 REALTIME，但曝光戳在回调之后。此时只用接收时刻管撤画，停用惯性配对。
         if (time > received) session.clockConsistent = false
         val start = if (session.clockConsistent) time else received
         val deadline = start+TrackingPreview.LIFETIME_NS
-        val copy = if (start in 0..received && received <= deadline) {
-            try { cached ?: TrackingPixels.copy(image) } catch (_: RuntimeException) { null }
+        val copy = if (start in 0..received && AnalysisTrace.now() <= deadline) {
+            try { cached ?: TrackingPixels.copy(image,session.budget.edge) } catch (_: RuntimeException) { null }
         } else null
         val k = copy?.let { image.transform?.let { m -> session.lens.map(m,copy.crop,copy.info) } }
         val patches = if (copy != null) runCatching { session.windows(image,copy) }.getOrDefault(emptyMap())
             else emptyMap()
+        trace?.longEdge = copy?.info?.let { maxOf(it.widthPx,it.heightPx) }
         trace?.preparedNs = AnalysisTrace.now()
         return calculate@{
             trace?.workNs = AnalysisTrace.now()
             fun skip(reason: String): TrackingPreview? {
+                if (reason == "PREPARE_LATE" || reason == "ANALYSIS_LATE")
+                    session.budget.finished(AnalysisTrace.now()-received,false)
                 trace?.result = reason
                 return null
             }
             if (run !== session) return@calculate skip("REPLACED")
-            if (copy == null) return@calculate skip(if (received > deadline) "INPUT_LATE" else "COPY_FAILED")
+            if (copy == null) return@calculate skip(when {
+                received > deadline -> "INPUT_LATE"
+                AnalysisTrace.now() > deadline -> "PREPARE_LATE"
+                else -> "COPY_FAILED"
+            })
             if (SystemClock.elapsedRealtimeNanos() > deadline) return@calculate skip("PREPARE_LATE")
             val (reading,balls,numbers) = session.analyze(copy,k,patches,trace)
             if (run !== session) return@calculate skip("REPLACED")
@@ -132,6 +140,7 @@ internal class TrackingFeed(context: Context) {
                 TrackingPreview(session,deadline,copy.crop,AlignmentState.FIND_TABLE,null,bitmap,balls,numbers)
             else TrackingPreview(session,deadline,copy.crop,reading.state,reading.alignment,bitmap,balls,numbers)
             view.also {
+                session.budget.finished(AnalysisTrace.now()-received,it.showing)
                 it.series = session.series
                 trace?.result = if (it.local) "LOCAL" else "READY"
             }
@@ -151,6 +160,7 @@ internal class TrackingFeed(context: Context) {
     }
 
     private class Session(val table: TableSpec, val lens: TrackingLens, settings: ScanTrials) : SensorEventListener {
+        val budget = TrackingBudget()
         var clockConsistent = lens.realtime
         private val motion = CameraMotion()
         private val worker = CoroutineScope(SupervisorJob()+Dispatchers.Default)
@@ -164,6 +174,10 @@ internal class TrackingFeed(context: Context) {
             private set
         private var tracker = LiveTableTracker(table)
         private var crop: FrameCrop? = null
+        private var analysisWidth = 0
+        private var analysisHeight = 0
+        private fun samePixels(frame: TrackingPixels) = frame.crop == crop &&
+            frame.info.widthPx == analysisWidth && frame.info.heightPx == analysisHeight
         fun close() = worker.cancel()
         fun rejectsAlignment() = follow && !balls.alignmentAccepted
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -178,19 +192,21 @@ internal class TrackingFeed(context: Context) {
         }
 
         fun windows(image: ColorInput, frame: TrackingPixels) =
-            if (frame.crop == crop) numbers.prepare(image,frame) else emptyMap()
+            if (samePixels(frame)) numbers.prepare(image,frame) else emptyMap()
 
         fun analyze(
             frame: TrackingPixels, k: CameraIntrinsics?, patches: Map<Long,TrackingPixels>,
             trace: AnalysisTrace?,
         ): Triple<AlignmentResult,LiveBallFrame?,NumberSnapshot?> {
-            if (frame.crop != crop) {
+            if (!samePixels(frame)) {
                 tracker = LiveTableTracker(table)
                 balls = ScanContinuity(table,applyRelations=refine)
                 baseline = LiveBallTracker(table)
                 numbers = NumberSampler(options,worker)
                 series = Any()
                 crop = frame.crop
+                analysisWidth = frame.info.widthPx
+                analysisHeight = frame.info.heightPx
             }
             val rotation = lens.degrees(frame.crop)
             val result = tracker.observe(frame.photo,k,motion.takeIf { clockConsistent && rotation != null },

@@ -29,31 +29,44 @@ internal class LiveRails(
             val w = photo.info.widthPx / step
             val h = photo.info.heightPx / step
             if (min(w,h) < 45) return emptyList()
-            val grid = IntArray(w*h) {
-                ClothAssist.clothTone(photo.pixel(it % w * step + step/2, it / w * step + step/2))
-            }
+            val pitch = w+2
+            val grid = photo.clothGrid(step)
             val queue = IntArray(w*h)
             val patches = mutableListOf<LiveRails>()
             for (start in grid.indices) {
                 val seed = grid[start]
-                if (seed < 0) continue
+                if (seed <= 0) continue
+                // 正色调范围 15..49。边界与已访问点均不再入队，负号保留原色用于投票。
+                val low = max(1,seed-5)
+                val high = seed+5
                 var head = 0
-                var end = 0
-                fun visit(index: Int) {
-                    if (abs(grid[index] - seed) <= 5) {
-                        grid[index] = -1
-                        queue[end++] = index
-                    }
-                }
-                visit(start)
+                var end = 1
+                grid[start] = -seed
+                queue[0] = start
                 while (head < end) {
                     val i = queue[head++]
-                    if (i % w > 0) visit(i-1)
-                    if (i % w < w-1) visit(i+1)
-                    if (i >= w) visit(i-w)
-                    if (i < grid.size-w) visit(i+w)
+                    val left = grid[i-1]
+                    if (left in low..high) {
+                        grid[i-1] = -left
+                        queue[end++] = i-1
+                    }
+                    val right = grid[i+1]
+                    if (right in low..high) {
+                        grid[i+1] = -right
+                        queue[end++] = i+1
+                    }
+                    val up = grid[i-pitch]
+                    if (up in low..high) {
+                        grid[i-pitch] = -up
+                        queue[end++] = i-pitch
+                    }
+                    val down = grid[i+pitch]
+                    if (down in low..high) {
+                        grid[i+pitch] = -down
+                        queue[end++] = i+pitch
+                    }
                 }
-                if (end < grid.size / 60) continue
+                if (end < queue.size / 60) continue
                 val left = IntArray(h) { w }
                 val right = IntArray(h) { -1 }
                 val top = IntArray(w) { h }
@@ -62,18 +75,17 @@ internal class LiveRails(
                 var sy = .0
                 val tones = IntArray(72)
                 for (j in 0 until end) {
-                    val x = queue[j] % w
-                    val y = queue[j] / w
+                    val index = queue[j]
+                    val row = index/pitch
+                    val x = index-row*pitch-1
+                    val y = row-1
                     sx += x
                     sy += y
                     left[y] = min(left[y],x)
                     right[y] = max(right[y],x)
                     top[x] = min(top[x],y)
                     bottom[x] = max(bottom[x],y)
-                    if (j % 8 == 0) {
-                        val tone = ClothAssist.clothTone(photo.pixel(x*step+step/2,y*step+step/2))
-                        if (tone >= 0) tones[tone]++
-                    }
+                    if (j % 8 == 0) tones[-grid[index]]++
                 }
                 val tone = tones.indices.maxBy { tones[it] }
                 val center = Vec((sx/end + .5)*step,(sy/end + .5)*step)
@@ -89,7 +101,7 @@ internal class LiveRails(
                         if (right[y] < w-1) add(Vec((right[y]+1)*step.toDouble(),(y+.5)*step))
                     }
                 }
-                val support = end.toDouble() / grid.size
+                val support = end.toDouble() / queue.size
                 patches += LiveRails(tone,center,support) {
                     val fast = if (hint != null && abs(hint.tone-tone) <= 5 && support >= .045) {
                         follow(hint,outline,center,step,photo,tone)

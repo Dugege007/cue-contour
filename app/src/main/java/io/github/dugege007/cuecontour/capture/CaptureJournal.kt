@@ -179,7 +179,7 @@ internal class CaptureJournal(
         }
         val sent = enqueue {
             try {
-                if (epoch !== previous) { segment++; previous = epoch }
+                if (epoch != null && epoch !== previous) { segment++; previous = epoch }
                 val row = record.encode(e.id,full,e.crop)
                 if (full) row.put("segment",segment)
                 ar.line(row)

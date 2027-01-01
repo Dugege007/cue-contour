@@ -81,6 +81,8 @@ internal object ClipRender {
                                         require(pts == mark.time)
                                         while (true) {
                                             val info = JSONObject(requireNotNull(records.readLine()))
+                                            // 忙帧在相机线程直接登记，可早于上一张在途图像，永远不参与绘制。
+                                            if (info.optJSONObject("analysis")?.optString("result") == "BUSY") continue
                                             val id = info.getLong("sourceId")
                                             require(id > previous && id <= mark.source)
                                             previous = id

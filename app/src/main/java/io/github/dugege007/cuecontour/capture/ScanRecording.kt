@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
 internal class ScanRecording(
     private val context: Context, private val ticket: ClipTicket, val journal: CaptureJournal,
 ) {
-    private data class Pending(val entry: Exposure, val pixels: Yuv420)
+    private class Pending(val entry: Exposure, val pixels: Yuv420, val analyzed: Boolean)
     private val pending = ArrayBlockingQueue<Pending>(3)
     private val free = ArrayBlockingQueue<Yuv420>(4)
     private val options = requireNotNull(ticket.clip.options)
@@ -37,17 +37,19 @@ internal class ScanRecording(
     }
 
     /** 每个提交分析的源帧都有编号。队列满时不等待，明确记下未编码的底图。 */
-    fun receive(image: ColorInput): Exposure? {
+    fun receive(image: ColorInput, analyze: Boolean): Exposure? {
         if (stopped) return null
         val c = image.cropRect
         val crop = FrameCrop(c.left,c.top,c.width(),c.height(),image.clockwise)
         val matrix = if (journal.full) image.transform?.let { m ->
             FloatArray(9).also(m::getValues).takeIf { a -> a.all(Float::isFinite) }
         } else null
-        return offer(image.stamp,crop,matrix) { it.copyFrom(image,crop) }
+        return offer(image.stamp,crop,matrix,analyze) { it.copyFrom(image,crop) }
     }
 
-    internal fun offer(stamp: Long, crop: FrameCrop, matrix: FloatArray?, copy: (Yuv420) -> Unit): Exposure? {
+    internal fun offer(
+        stamp: Long, crop: FrameCrop, matrix: FloatArray?, analyze: Boolean = true, copy: (Yuv420) -> Unit,
+    ): Exposure? {
         if (stopped) return null
         val entry = Exposure(++next,stamp,SystemClock.elapsedRealtimeNanos(),crop,matrix,journal)
         val original = firstCrop ?: crop.also { firstCrop = it }
@@ -61,14 +63,22 @@ internal class ScanRecording(
             return entry
         }
         lastTime = stamp
-        val frame = free.poll() ?: if (allocated < 4) {
+        // 只在拥堵已发生时让分析帧优先。拿回尚未送编码的最后一张忙帧，首张和已经出队的画面不动。
+        val spare = if (analyze && pending.remainingCapacity() == 0) {
+            pending.lastOrNull { !it.analyzed && it.entry.id != 1L }?.takeIf { pending.remove(it) }
+        } else null
+        if (spare != null) {
+            spare.entry.skip = "analysis_priority"
+            journal.event("DROP",spare.entry.id,spare.entry.skip)
+        }
+        val frame = spare?.pixels ?: free.poll() ?: if (allocated < 4) {
             allocated++
             Yuv420(crop.width,crop.height)
         } else null
         if (frame != null && pending.remainingCapacity() > 0) {
             try {
                 copy(frame)
-                if (!stopped && pending.offer(Pending(entry,frame))) return entry
+                if (!stopped && pending.offer(Pending(entry,frame,analyze))) return entry
             } catch (_: RuntimeException) {
                 entry.skip = "copy_failed"
                 failed = true

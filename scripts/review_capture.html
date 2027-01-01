@@ -23,7 +23,8 @@ canvas{margin-top:6px}select{max-width:100%}#extra{margin:.5em 0 0;font-size:.9e
 <video src="original.mp4" muted playsinline preload="auto"></video>
 <canvas aria-label="已核对源帧的录像"></canvas>
 <input id="slider" aria-label="时间轴" type="range" min="0" value="0">
-<section><button id="play" class="primary">播放</button><button id="prev">上一帧</button><button id="next">下一帧</button><button id="sound" hidden>打开声音</button><output id="label">正在读取</output></section>
+<section><button id="play" class="primary">播放</button><button id="prev">上一帧</button><button id="next">下一帧</button><button id="jump" hidden>下一处现场标记</button><button id="sound" hidden>打开声音</button><output id="label">正在读取</output></section>
+<p id="coverage" hidden></p>
 <p id="hint">画面按视频采样时间显示，仅有提交记录的帧会叠加 AR。显示事件记录应用的绘制与撤画，未测屏幕发光时刻。原片链接保留所选声音。</p>
 <p id="extra" hidden></p>
 </main>
@@ -55,15 +56,29 @@ if(data.channels>0){
  $("sound").hidden=false;
  $("sound").onclick=()=>{v.muted=!v.muted;$("sound").textContent=v.muted?"打开声音":"关闭声音"};
 }
+const marked=frames.flatMap((f,i)=>f[2]?[i]:[]);
+if(data.coverage){
+ const info=data.coverage;
+ $("coverage").hidden=false;
+ $("coverage").textContent="相机输入 "+info.sources+" 帧 · 写入视频 "+info.recorded+" 帧"+
+  (info.busy==null?"":" · 分析忙 "+info.busy+" 帧")+" · 现场提交 "+info.submitted+" 帧 · 有同帧底图 "+info.paired+" 帧";
+}
+$("jump").onclick=()=>{
+ if(!marked.length||mode.disabled)return;
+ const next=marked.find(i=>i>selected)??marked[0];
+ if(!compare())mode.value="ar";
+ play.disabled=false;slider.max=frames.length-1;layout();select(next);
+};
 function layout(){
+ $("jump").hidden=mode.disabled||!marked.length;
  c.width=(compare()?2:1)*W;c.height=H;$("keys").hidden=!compare();
 }
 const states={FIND_TABLE:"寻找球台",TRACKING:"已定位",STABILIZING:"稳定中",MULTIPLE:"多张球桌",
  TOO_FAST:"移动过快",INCONSISTENT:"姿态不一致",NO_ANALYSIS:"未分析"};
 const describe=s=>states[s]||s||"原画";
-const reasons={INACTIVE:"未启用分析",PREPARE_FAILED:"取图失败",ANALYSIS_FAILED:"分析失败",REPLACED:"会话已更换",
+const reasons={BUSY:"上一帧仍在计算，本帧只录像",INACTIVE:"未启用分析",PREPARE_FAILED:"取图失败",ANALYSIS_FAILED:"分析失败",REPLACED:"会话已更换",
  INPUT_LATE:"相机图像到达时已过期",COPY_FAILED:"取样失败",PREPARE_LATE:"计算前已过期",ANALYSIS_LATE:"分析完成时已过期",
- REJECTED:"证据冲突",NOT_PUBLISHED:"未发布",LOCAL:"局部跟随",BUSY:"分析繁忙"};
+ REJECTED:"证据冲突",NOT_PUBLISHED:"未发布",LOCAL:"局部跟随"};
 function find(t){
  let a=0,b=frames.length;
  while(a<b){const m=(a+b)>>1;if(frames[m][0]<t)a=m+1;else b=m}
@@ -122,7 +137,8 @@ function draw(i){
  if(recompute())layer(compare()?W:0,recomputed[2]);
  const timing=data.analysis?.[i];
  const reason=timing&&reasons[timing[0]];
- const elapsed=timing?.[8]!=null?" · 接收到发布检查 "+Math.round(timing[8])+" ms":"";
+ const edge=timing?.[9]?" · 分析长边 "+timing[9]+" px":"";
+ const elapsed=timing?.[8]!=null&&!["BUSY","INACTIVE"].includes(timing[0])?" · 接收到发布检查 "+Math.round(timing[8])+" ms"+edge:"";
  const now=data.rawOnly?"原画":(reason||describe(state))+(mark?" · 已提交":" · 无标记")+elapsed;
  const after=()=> "重算 · "+(recomputed[1]?"局部跟随":describe(recomputed[0]))+(recomputed[2]?"":" · 无标记");
  $("label").textContent=(event?"提交 +"+events[eventIndex][0]+" ms · ":"")+

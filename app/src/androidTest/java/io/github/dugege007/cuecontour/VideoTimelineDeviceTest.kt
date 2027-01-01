@@ -23,6 +23,29 @@ class VideoTimelineDeviceTest {
         assertEquals(1,bytes.position())
     }
 
+    @Test fun stridedEncoderWritesRespectBothChromaOrdersAndPartialFinalRows() {
+        val image = Yuv420(6,4)
+        image.u.indices.forEach { image.u[it] = (10+it).toByte(); image.v[it] = (30+it).toByte() }
+        for (first in 1..2) {
+            val raw = ByteBuffer.allocateDirect(16)
+            repeat(raw.capacity()) { raw.put(it,99) }
+            for (i in 1..2) {
+                val offset = if (first == i) 2 else 3
+                val plane = raw.duplicate().apply { position(offset); limit(offset+13) }
+                image.write(i,plane,8,2)
+                assertEquals(offset,plane.position())
+                assertEquals(offset+13,plane.limit())
+            }
+            for (r in 0..1) for (x in 0..2) {
+                val j = r*3+x
+                val base = 2+r*8+x*2
+                assertEquals(image.u[j],raw.get(base+if (first == 1) 0 else 1))
+                assertEquals(image.v[j],raw.get(base+if (first == 2) 0 else 1))
+            }
+            for (i in listOf(0,1,8,9)) assertEquals(99,raw.get(i).toInt())
+        }
+    }
+
     @Test fun scanSizeClipStartsWithDeviceAvcProfileAndKeepsItsOrder() {
         val file = File.createTempFile("scan-size",".mp4",
             ApplicationProvider.getApplicationContext<Context>().cacheDir)

@@ -50,8 +50,8 @@ internal class TrackingPixels(val info: FrameInfo, val crop: FrameCrop, val argb
             return block(image.stamp,crop,planes[0],planes[1],planes[2])
         }
 
-        fun copy(image: ColorInput): TrackingPixels = read(image) { time,crop,y,u,v ->
-            convert(time,crop,y,u,v)
+        fun copy(image: ColorInput, edge: Int = 800): TrackingPixels = read(image) { time,crop,y,u,v ->
+            convert(time,crop,y,u,v,edge=edge)
         }
 
         /** 仅复制本次曝光的少数小窗，read 返回后不再持有原平面。 */
@@ -80,9 +80,9 @@ internal class TrackingPixels(val info: FrameInfo, val crop: FrameCrop, val argb
         }
 
         fun convert(
-            time: Long, crop: FrameCrop, y: Plane, u: Plane, v: Plane, original: Boolean = false,
+            time: Long, crop: FrameCrop, y: Plane, u: Plane, v: Plane, original: Boolean = false, edge: Int = 800,
         ): TrackingPixels {
-            val scale = if (original) 1.0 else min(1.0,800.0/max(crop.width,crop.height))
+            val scale = if (original) 1.0 else min(1.0,edge.toDouble()/max(crop.width,crop.height))
             val w = max(1,(crop.width*scale).roundToInt())
             val h = max(1,(crop.height*scale).roundToInt())
             val pixels = IntArray(w*h)

@@ -34,6 +34,75 @@ class RecordingOptionsTest {
         root.deleteRecursively()
     }
 
+    @Test fun encoderReplacesOnlyWaitingBusyFramesWhenFull() {
+        val archive = ClipArchive(TrainingLibrary(root))
+        val ticket = archive.prepare(round,ClipOptions(false,true,CaptureBatch()))
+        val journal = CaptureJournal(archive.data(ticket.clip.id),ticket.clip,JSONObject(),
+            TableProfiles.STUDY.table,"test",false)
+        val recording = ScanRecording(context,ticket,journal)
+        val crop = FrameCrop(0,0,640,360,0)
+        try {
+            var copies = 0
+            fun push(time: Long, analyze: Boolean) =
+                requireNotNull(recording.offer(time,crop,null,analyze) { copies++ })
+            val first = push(10,false)
+            val a = push(20,false)
+            val b = push(30,false)
+            assertNull(b.skip)
+            assertEquals("queue_full",push(35,false).skip)
+            assertEquals(3,copies)
+            assertNull(push(40,true).skip)
+            assertEquals("analysis_priority",b.skip)
+            assertNull(a.skip)
+            assertNull(push(50,true).skip)
+            assertEquals("analysis_priority",a.skip)
+            assertEquals("queue_full",push(60,true).skip)
+            assertNull(first.skip)
+            assertEquals(5,copies)
+        } finally {
+            recording.stop()
+            journal.close()
+        }
+    }
+
+    @Test fun cameraDoesNotPrepareOldFramesWhileAnalysisIsRunning() {
+        val busy = CountDownLatch(1)
+        val unlock = CountDownLatch(1)
+        val completed = CountDownLatch(1)
+        val slot = AnalysisSlot()
+        val caller = Thread.currentThread()
+        try {
+            assertTrue(slot.dispatch(true) {
+                assertSame(caller,Thread.currentThread())
+                Runnable {
+                    if (Thread.currentThread() !== caller) busy.countDown()
+                    if (unlock.await(5,TimeUnit.SECONDS)) completed.countDown()
+                }
+            })
+            assertTrue(busy.await(2,TimeUnit.SECONDS))
+            repeat(10) {
+                assertFalse(slot.dispatch(true) { error("不应复制或占用快门") })
+            }
+            unlock.countDown()
+            assertTrue(completed.await(2,TimeUnit.SECONDS))
+            var claimed = false
+            val end = System.nanoTime()+2_000_000_000L
+            while (!claimed && System.nanoTime() < end) {
+                slot.dispatch(false) { Runnable { claimed = true } }
+                Thread.yield()
+            }
+            assertTrue(claimed)
+            assertFails { slot.dispatch(false) { error("取图失败") } }
+            assertTrue(slot.dispatch(false) { null })
+            assertFails { slot.dispatch(false) { Runnable { error("计算失败") } } }
+            assertTrue(slot.dispatch(false) { null })
+        } finally {
+            unlock.countDown()
+            slot.close()
+        }
+        assertFalse(slot.dispatch(false) { error("关闭后不可继续") })
+    }
+
     @Test fun pastDeadlineIsDiagnosticOnlyAndNeverLeaksIntoOrdinaryClips() {
         val crop = FrameCrop(0,0,800,450,0)
         val trace = AnalysisTrace().apply {

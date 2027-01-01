@@ -23,6 +23,41 @@ import kotlin.math.*
 
 @RunWith(AndroidJUnit4::class)
 class TrackingPreviewTest {
+    @Test
+    fun onlyPersistentPressureBeforeFirstLockCanReduceAnalysisResolution() {
+        val budget = TrackingBudget()
+        val slow = 320_000_000L
+        repeat(4) { budget.finished(slow,false) }
+        repeat(2) { budget.finished(70_000_000L,false) }
+        repeat(4) { budget.finished(slow,false) }
+        assertEquals(800,budget.edge)
+        budget.finished(slow,false)
+        assertEquals(640,budget.edge)
+        repeat(6) { budget.finished(205_000_000L,false) }
+        assertEquals(640,budget.edge)
+        budget.finished(slow,true)
+        repeat(20) { budget.finished(slow,false) }
+        assertEquals(640,budget.edge)
+        val next = TrackingBudget()
+        assertEquals(800,next.edge)
+        repeat(18) { next.finished(slow,false) }
+        assertEquals(416,next.edge)
+    }
+
+    @Test
+    fun trackingLoadNeverResizesTheCapturedCropOrChangesRotation() {
+        val crop = FrameCrop(0,0,1280,720,90)
+        val y = TrackingPixels.Plane(ByteBuffer.allocate(1280*720),1280,1)
+        val uv = TrackingPixels.Plane(ByteBuffer.allocate(640*360),640,1)
+        for (edge in listOf(800,640,416)) {
+            val pixels = TrackingPixels.convert(108,crop,y,uv,uv,edge=edge)
+            assertEquals(FrameInfo(108,edge*9/16,edge),pixels.info)
+            assertEquals(crop,pixels.crop)
+        }
+        val raw = TrackingPixels.convert(108,crop,y,uv,uv,original=true,edge=416)
+        assertEquals(FrameInfo(108,720,1280),raw.info)
+    }
+
     @get:Rule val ui = createComposeRule()
     private val profile = TableProfiles.STUDY
 
@@ -221,6 +256,7 @@ class TrackingPreviewTest {
                     }
                 }
                 ControlledEncoder(mux,ControlledEncoder.videoFormat(800,600)).use { enc ->
+                    var inFlight: Exposure? = null
                     for (i in 1L..6L) {
                         val e = Exposure(i,i*100_000_000L,SystemClock.elapsedRealtimeNanos(),requireNotNull(shot.crop),
                             null,journal)
@@ -228,11 +264,18 @@ class TrackingPreviewTest {
                         e.targetUs = (i-1L)*100_000L
                         enc.video(buffer,requireNotNull(e.targetUs))
                         // 第 4 帧故意迟到，送上同一张图也不能复用第 3 帧的标记。
-                        e.publish(view,SystemClock.elapsedRealtimeNanos())
-                        if (i == 3L) {
+                        if (i == 3L && sound) {
+                            inFlight = e
+                            continue
+                        }
+                        if (i == 4L && sound) {
+                            e.publish(null,AnalysisTrace.now(),AnalysisTrace().apply { result = "BUSY" })
+                            requireNotNull(inFlight).publish(view,AnalysisTrace.now())
+                        } else e.publish(view,SystemClock.elapsedRealtimeNanos())
+                        if (i == 3L || (i == 4L && sound)) {
                             ui.setContent { TrackingOverlay { view } }
                             ui.waitForIdle()
-                            e.draw(800f,600f,2f)
+                            (inFlight ?: e).draw(800f,600f,2f)
                         }
                         if (i == 4L) e.draw(800f,600f,2f)
                     }
@@ -253,7 +296,9 @@ class TrackingPreviewTest {
             assertEquals(first.getLong(0),first.getLong(1))
             assertTrue(requireNotNull(ClipHealth.read(archive,clip)).coverage.contains("AR 1 帧（"))
             assertEquals(6,frames.size)
-            val records = File(dir,"ar.jsonl").readLines().map(::JSONObject)
+            val published = File(dir,"ar.jsonl").readLines().map(::JSONObject)
+            if (sound) assertEquals(listOf(1L,2L,4L,3L,5L,6L),published.map { it.getLong("sourceId") })
+            val records = published.sortedBy { it.getLong("sourceId") }
             assertTrue(records[2].getJSONArray("rails16").length() > 0)
             assertFalse(records[3].has("rails16"))
             assertFalse(records[3].has("label"))

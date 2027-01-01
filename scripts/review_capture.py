@@ -177,7 +177,7 @@ def motion(dir_, clip_id):
     return result
 
 STAGE_COLUMNS = ("analysis_result","measured_pose","prepare_ms","queue_ms","table_ms",
-                 "follow_ms","ready_ms","publish_ms","receive_to_publish_ms")
+                 "follow_ms","ready_ms","publish_ms","receive_to_publish_ms","analysis_long_edge_px")
 
 
 def analysis_stages(row, view, full):
@@ -190,6 +190,8 @@ def analysis_stages(row, view, full):
     for name in (result, pose or "UNKNOWN"):
         require(type(name) is str and re.fullmatch("[A-Z_]{1,48}", name), "分析诊断状态无效")
     require(pose is None or type(pose) is str and pose, "定位状态无效")
+    edge = trace.get("longEdge")
+    require(edge is None or type(edge) is int and 1 <= edge <= 16384, "分析尺寸无效")
     stages = [trace.get(k) for k in ("preparedNs","workNs","tableNs","followNs")]
     checkpoints = [row.get("receivedNs"), *stages, view.get("readyNs"), view.get("publishedNs")]
     visited = [t for t in checkpoints if t is not None]
@@ -204,7 +206,17 @@ def analysis_stages(row, view, full):
     def millis(a, b):
         return None if a is None or b is None else round((b-a)/1e6, 4)
     return [result, pose, *[millis(a,b) for a,b in zip(checkpoints,checkpoints[1:])],
-            millis(checkpoints[0],checkpoints[-1])]
+            millis(checkpoints[0],checkpoints[-1]), edge]
+
+
+def stage_summary(analysis):
+    counts = Counter(a[0] for a in analysis if a[0])
+    if not counts:
+        return None
+    active = [a for a in analysis if a[0] and a[0] not in {"BUSY","INACTIVE"}]
+    return {"counts":dict(counts), "longEdges":dict(Counter(a[-1] for a in active if a[-1])),
+            "timing":{col:stats([r[i] for r in active if r[i] is not None])
+                      for i,col in enumerate(STAGE_COLUMNS) if col.endswith("_ms")}}
 
 
 def analyze(dir_, replay=None, meta=None, display=False):
@@ -313,7 +325,16 @@ def analyze(dir_, replay=None, meta=None, display=False):
                    "events": dict(Counter(e["event"] for e in events)), "states": dict(Counter(v.get("state","unknown") for v in views.values())),
                    "encodeResidualUs": stats(residuals), "submitDelayMsUnverified": stats(delays),
                    "imu": motion(dir_,meta["clipId"])})
+    skipped = [f for f in frames if "sample" not in f]
+    missing = Counter(f.get("reason","unknown") for f in skipped)
+    require(all(type(k) is str and re.fullmatch("[a-z_]{1,48}",k) for k in missing), "跳过原因无效")
+    result.update(sourceFrames=len(frames), noVideoReasons=dict(missing))
     if full:
+        all_results = Counter(row[0] for row in analysis)
+        for f in skipped:
+            state = analysis_stages(f,views.get(f["sourceId"],{}),True)[0]
+            all_results[state] += 1
+        result["sourceStates"] = {k or "MISSING":n for k,n in all_results.items()}
         calibration = strict_json((dir_/"calibration.json").read_bytes())
         result["camera"] = capture_depth.camera(dir_,meta,frames)
         result["depth"] = capture_depth.measurements(dir_,meta,frames,calibration)
@@ -323,18 +344,20 @@ def analyze(dir_, replay=None, meta=None, display=False):
     if submissions:
         epoch = submissions[0][0]
         submissions = [[round((t-epoch)/1e6,3),i] for t,i in submissions]
-    counts = Counter(a[0] for a in analysis if a[0])
-    if counts:
-        result["analysis"] = {"counts":dict(counts), "timing": {
-            col:stats([r[i] for r in analysis if r[i] is not None])
-            for i,col in enumerate(STAGE_COLUMNS) if i >= 2}}
-    inspect_frames(dir_,result,meta,stamped,ink,submissions,replay,analysis if counts else None)
+    summary = stage_summary(analysis)
+    if summary:
+        result["analysis"] = summary
+    inspect_frames(dir_,result,meta,stamped,ink,submissions,replay,analysis if summary else None)
     return result
 
 
 def inspect_frames(dir_, result, meta, stamped, ink, submissions, replay, analysis=None):
     payload = {"frames":ink,"analysis":analysis,"events":submissions,"rotation":meta["rotation"],
                "width":meta["width"],"height":meta["height"],"rawOnly":bool(meta.get("rawOnly")),"channels":meta["channels"]}
+    if "sourceFrames" in result:
+        payload["coverage"] = {"sources":result["sourceFrames"], "recorded":result["samples"],
+                               "submitted":result["submitted"], "paired":result["authorized"],
+                               "busy":result.get("sourceStates",{}).get("BUSY")}
     if replay:
         times = [frame[0] for frame in ink]
         payload["rerun"],summary = run(replay,dir_,meta,times,stamped,ink)

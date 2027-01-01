@@ -16,6 +16,26 @@ class TablePhoto private constructor(
     fun visible(x: Int, y: Int) = mask?.contains(x, y) ?: (x in 0 until info.widthPx && y in 0 until info.heightPx)
     fun pixel(x: Int, y: Int) = if (visible(x, y)) argb[y * info.widthPx + x] else 0
 
+    /** 台布采样点位于每格中心。外圈保持 0，便于连通搜索，不向调用方暴露像素数组。 */
+    internal fun clothGrid(step: Int): IntArray {
+        val count = info.widthPx / step
+        val rows = info.heightPx / step
+        val pitch = count+2
+        val grid = IntArray(pitch*(rows+2))
+        val width = info.widthPx
+        for (j in 0 until rows) {
+            val y = j*step+step/2
+            var x = step/2
+            var offset = (j+1)*pitch+1
+            repeat(count) {
+                grid[offset++] = if (mask == null || mask.contains(x,y))
+                    ClothAssist.clothTone(argb[y*width+x]) else -1
+                x += step
+            }
+        }
+        return grid
+    }
+
     /** 复制时直接清空无权读取的像素。二次裁剪不能恢复已排除区域。 */
     fun masked(region: TableMask): TablePhoto {
         require(region.info == info)

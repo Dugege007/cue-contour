@@ -70,11 +70,11 @@ class CaptureTest(unittest.TestCase):
                     workNs=6000000,tableNs=10000000,followNs=15000000)
         view = dict(readyNs=21000000,publishedNs=28000000,analysis=info)
         clocks = capture.analysis_stages(row,view,True)
-        self.assertEqual(clocks,["LOCAL","FIND_TABLE",2,3,4,5,6,7,27])
+        self.assertEqual(clocks,["LOCAL","FIND_TABLE",2,3,4,5,6,7,27,None])
         self.assertEqual(len(clocks),len(capture.STAGE_COLUMNS))
         self.assertFalse(any(capture.analysis_stages(row,{},True)))
         for change in [dict(workNs=0),dict(result="ANALYSIS_LATE"),dict(tableNs=None),
-                       dict(result="=1"),dict(measured=False)]:
+                       dict(result="=1"),dict(measured=False),dict(longEdge=0),dict(longEdge=True)]:
             with self.assertRaises(ValueError):
                 capture.analysis_stages(row,dict(view,analysis=dict(info,**change)),True)
         with self.assertRaises(ValueError):
@@ -84,7 +84,17 @@ class CaptureTest(unittest.TestCase):
         clocks = capture.analysis_stages(dict(receivedNs=0,draw=False),
             dict(readyNs=1234,publishedNs=777777,analysis=dict(result="INACTIVE")), True)
         self.assertEqual(clocks[:7],["INACTIVE",None,None,None,None,None,None])
-        self.assertAlmostEqual(clocks[-1],.7778)
+        self.assertAlmostEqual(clocks[8],.7778)
+        busy = capture.analysis_stages(dict(receivedNs=0,draw=False),
+            dict(readyNs=111,publishedNs=222,analysis=dict(result="BUSY")), True)
+        active = capture.analysis_stages(dict(receivedNs=0,draw=False),
+            dict(readyNs=20000000,publishedNs=25000000,analysis=dict(result="ANALYSIS_LATE",longEdge=640)), True)
+        result = capture.stage_summary([clocks,busy,busy,active])
+        self.assertEqual(result["counts"]["BUSY"],2)
+        self.assertEqual(result["longEdges"],{640:1})
+        self.assertEqual(result["timing"]["receive_to_publish_ms"]["median"],25)
+        self.assertIsNone(capture.stage_summary([busy])["timing"]["publish_ms"])
+        self.assertIsNone(capture.stage_summary([[None]*len(capture.STAGE_COLUMNS)]))
 
     def split(self, group, n, count=2, same_clip=False):
         if not same_clip:
@@ -132,6 +142,10 @@ class CaptureTest(unittest.TestCase):
     def test_gap_is_not_a_video_sample(self):
         info, path = self.run_check()
         self.assertEqual((info["samples"], info["noVideo"], info["authorized"]), (2, 1, 1))
+        self.assertEqual(info["sourceFrames"],3)
+        self.assertEqual(info["noVideoReasons"],{"unknown":1})
+        self.assertIn('"coverage":{"sources":3,"recorded":2,"submitted":1,"paired":1,',
+                      (path/"review.html").read_text("utf-8"))
         self.assertIn("1,80000,3,", (path / "timeline.csv").read_text(encoding="utf-8"))
         self.assertIn('"events":[[0.0,0],[10.0,null]]', (path / "review.html").read_text(encoding="utf-8"))
         self.assertTrue((path.parent.parent / "report.json").exists())

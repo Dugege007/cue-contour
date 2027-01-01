@@ -2,9 +2,7 @@
 """Validate a locally exported CueContour batch, then build an offline frame inspector."""
 import argparse
 import csv
-import hashlib
 import json
-import math
 import re
 import shutil
 import subprocess
@@ -14,42 +12,15 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from uuid import UUID
 
+from capture_format import geometry, require, sha, stats, strict_json
+from rerun_capture import Replay, run
+
 FILES = {"original.mp4", "preview-ar.mp4", "manifest.json", "frames.jsonl", "ar.jsonl", "events.jsonl",
          "calibration.json", "imu.csv", "audio.jsonl", "depth/index.jsonl"}
 
 
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
-
-
-def strict_json(data):
-    def fields(pairs):
-        obj = dict(pairs)
-        require(len(obj) == len(pairs), "重复的 JSON 字段")
-        return obj
-
-    def invalid(value):
-        raise ValueError("非法数字 " + value)
-
-    def decimal(value):
-        num = float(value)
-        require(math.isfinite(num), "数字超出范围")
-        return num
-
-    return json.loads(data, object_pairs_hook=fields, parse_constant=invalid, parse_float=decimal)
-
-
 def valid_id(value):
     return isinstance(value, str) and len(value) == 36 and str(UUID(value)) == value
-
-
-def sha(path):
-    h = hashlib.sha256()
-    with path.open("rb") as src:
-        for chunk in iter(lambda: src.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def unpack(source, output):
@@ -115,21 +86,30 @@ def unpack(source, output):
         return batch
 
 
-def probe(file, meta):
+def stream_info(file):
     command = ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_streams", "-print_format", "json", str(file)]
     command[-1:-1] = ["-f", "mov", "-enable_drefs", "0"]
     streams = strict_json(subprocess.check_output(command))["streams"]
     video = [s for s in streams if s["codec_type"] == "video"]
     audio = [s for s in streams if s["codec_type"] == "audio"]
-    require(len(video) == 1 and len(audio) == int(meta["channels"] > 0), "音视频轨道数不符")
-    if audio:
-        require(audio[0]["channels"] == meta["channels"] and int(audio[0]["sample_rate"]) == meta["sampleRate"], "声音声明不符")
+    require(len(video)==1 and len(audio)<=1, "音视频轨道数不符")
     v = video[0]
-    require((v["width"], v["height"]) == (meta["width"], meta["height"]), "视频尺寸不符")
-    angle = next((int(x["rotation"]) for x in v.get("side_data_list", []) if "rotation" in x), 0)
-    require((-angle) % 360 == meta["rotation"], "轨道旋转不符")
+    angle = next((float(x["rotation"]) for x in v.get("side_data_list", []) if "rotation" in x),0)
+    require(angle % 90 == 0, "不支持非直角的轨道旋转")
+    return {"width":v["width"],"height":v["height"],"rotation":int(-angle)%360,
+            "channels":audio[0]["channels"] if audio else 0,
+            "sampleRate":int(audio[0]["sample_rate"]) if audio else 0,
+            "transfer":v.get("color_transfer","unknown")}
+
+
+def probe(file, meta):
+    received = stream_info(file)
+    require(all(received[key]==meta[key] for key in ("width","height","rotation","channels")), "音轨、尺寸或旋转不符")
+    if received["channels"]:
+        require(received["sampleRate"] == meta["sampleRate"], "声音声明不符")
+    meta["transfer"] = received["transfer"]
     command = ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0",
-               "-show_frames", "-show_entries", "frame=best_effort_timestamp_time", "-of", "json", str(file)]
+               "-show_frames", "-show_entries", "frame=best_effort_timestamp_time:frame_side_data=:side_data=", "-of", "json", str(file)]
     command[-1:-1] = ["-f", "mov", "-enable_drefs", "0"]
     frames = strict_json(subprocess.check_output(command))["frames"]
     times = [round(float(frame["best_effort_timestamp_time"])*1e6) for frame in frames]
@@ -141,14 +121,6 @@ def records(file):
     with file.open(encoding="utf-8") as inp:
         for line in inp:
             yield strict_json(line)
-
-
-def stats(numbers):
-    if not numbers:
-        return None
-    values = sorted(numbers)
-    return {"n": len(values), "median": values[len(values)//2],
-            "p95": values[math.ceil(.95*len(values))-1], "max": values[-1]}
 
 
 def motion(dir_, clip_id):
@@ -166,8 +138,9 @@ def motion(dir_, clip_id):
                            "intervalMs": stats(gaps)}
     return result
 
-def analyze(dir_):
-    meta = strict_json((dir_ / "manifest.json").read_bytes())
+def analyze(dir_, replay=None, meta=None):
+    if meta is None:
+        meta = strict_json((dir_ / "manifest.json").read_bytes())
     times = probe(dir_ / "original.mp4", meta)
     if (dir_ / "preview-ar.mp4").exists():
         preview = probe(dir_ / "preview-ar.mp4", meta)
@@ -178,6 +151,7 @@ def analyze(dir_):
               "frameIntervalMs": stats([(b-a)/1000 for a, b in zip(times, times[1:])])}
     if meta.get("rawOnly"):
         result["rawOnly"] = True
+        inspect_frames(dir_,result,meta,[],[[t,"",None] for t in times],[],replay)
         return result
     frames = list(records(dir_ / "frames.jsonl"))
     events = list(records(dir_ / "events.jsonl"))
@@ -190,7 +164,8 @@ def analyze(dir_):
     views = {}
     for item in records(dir_ / "ar.jsonl"):
         number = item["sourceId"]
-        require(number in known and number not in views and item["style"] == 1, "AR 编号未知、重复或样式未知")
+        require(type(number) is int and number in known and number not in views and item["style"] == 1,
+                "AR 编号未知、重复或样式未知")
         if meta["options"].get("batch") or "state" in item:
             require(re.fullmatch("[A-Z_]{1,48}", item["state"]), "分析状态无效")
         views[number] = item
@@ -199,7 +174,8 @@ def analyze(dir_):
         require(type(item["timeNs"]) is int and item["timeNs"] >= 0, "无效的显示时刻")
         if item.get("event") == "DRAW":
             number = item["sourceId"]
-            require(number not in draws and number in views and 0 < item["penPx"] < 100, "无来源的绘制或重复提交")
+            require(type(number) is int and number not in draws and number in views and
+                    type(item["penPx"]) in (float,int) and 0 < item["penPx"] < 100, "无来源的绘制或重复提交")
             draws[number] = item
     stamped = [f for f in frames if "sample" in f]
     require(len(stamped) == len(times) == meta["summary"]["samples"], "索引分母不一致")
@@ -227,8 +203,7 @@ def analyze(dir_):
             stamp = row.get("captureNs")
             if row["draw"]:
                 require(row["paired"] and source in draws and view.get("width") and view.get("height"), "绘制缺少同源图元")
-                require(view["rotation"] in (0,90,180,270) and 0 < view["width"] <= 16384 and
-                        0 < view["height"] <= 16384, "图元画幅无效")
+                checked = geometry(view,meta)
                 require(source not in accepted, "重复绘制底图")
                 accepted[source] = i
                 if full:
@@ -238,7 +213,7 @@ def analyze(dir_):
                         lag = round((draws[source]["timeNs"]-stamp)/1e6, 4)
                         delays.append(lag)
             writer.writerow([i,time,source,stamp,residual,int(row["draw"]),view.get("state"),lag])
-            ink.append([time,view.get("state",""),[draws[source]["penPx"],view] if row["draw"] else None])
+            ink.append([time,view.get("state",""),[draws[source]["penPx"],checked] if row["draw"] else None])
     require(len(mapped) == meta["summary"]["paired"] and len(accepted) == meta["summary"]["marks"], "AR 计数不一致")
     submissions = [[e["timeNs"], accepted.get(e.get("sourceId")) if e["event"]=="DRAW" else None]
                    for e in events if e["event"] in ("DRAW","CLEAR")]
@@ -258,21 +233,77 @@ def analyze(dir_):
     if submissions:
         epoch = submissions[0][0]
         submissions = [[round((t-epoch)/1e6,3),i] for t,i in submissions]
-    payload = {"frames":ink,"events":submissions,"rotation":meta["rotation"],
-               "width":meta["width"],"height":meta["height"]}
-    template = Path(__file__).with_name("review_capture.html").read_text(encoding="utf-8")
-    encoded = json.dumps(payload,ensure_ascii=True,separators=(",",":")).replace("<",r"\u003c")
-    (dir_ / "review.html").write_text(template.replace("/*FRAME_DATA*/",encoded),encoding="utf-8")
+    inspect_frames(dir_,result,meta,stamped,ink,submissions,replay)
     return result
 
 
-def review(source, destination):
+def inspect_frames(dir_, result, meta, stamped, ink, submissions, replay):
+    payload = {"frames":ink,"events":submissions,"rotation":meta["rotation"],
+               "width":meta["width"],"height":meta["height"],"rawOnly":bool(meta.get("rawOnly")),"channels":meta["channels"]}
+    if replay:
+        times = [frame[0] for frame in ink]
+        payload["rerun"],summary = run(replay,dir_,meta,times,stamped,ink)
+        result["rerun"] = summary
+        payload["motion"] = summary["motion"]
+    template = Path(__file__).with_name("review_capture.html").read_text(encoding="utf-8")
+    encoded = json.dumps(payload,ensure_ascii=True,separators=(",",":")).replace("<",r"\u003c")
+    (dir_ / "review.html").write_text(template.replace("/*FRAME_DATA*/",encoded),encoding="utf-8")
+
+
+
+def catalog(destination, report):
+    # Clip IDs are canonical UUIDs. No labels, paths or HTML from the package are interpolated.
+    rows = []
+    for i,clip in enumerate(report["clips"],1):
+        identifier = clip["clipId"]
+        require(valid_id(identifier),"索引片段编号非法")
+        path = "clips/"+identifier+"/"
+        page = "review.html" if (destination/path/"review.html").is_file() else "original.mp4"
+        source = "仅原片" if clip.get("rawOnly") else f'{clip["authorized"]} 帧叠加'
+        data = clip.get("rerun")
+        outcome = f'{data["aligned"]} 整桌 · {data["local"]} 局部' if data else "未重算"
+        audio = {0:"无声",1:"单声道",2:"双声道"}.get(clip["channels"],"多声道")
+        rows.append(f'<tr><td><a href="{path}{page}">{i:02} · {identifier[:8]}</a></td>'
+                    f'<td>{clip["samples"]}</td><td>{audio}</td><td>{source}</td><td>{outcome}</td></tr>')
+    html = """<!doctype html><html lang="zh"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>扫描录像 · 批次</title><style>
+body{margin:6vh auto;max-width:980px;color:#ebf7f6;background:#091418;padding:0 16px;font:16px/1.55 system-ui}
+table{border-collapse:collapse;white-space:nowrap;width:100%;font-variant-numeric:tabular-nums}
+td,th{border-bottom:1px solid #304845;padding:12px;text-align:left}th,p{color:#a9c3c1}
+a{color:#90ecdf}a:hover{color:#ffdb83}div{overflow:auto}h1{font-size:26px}
+</style><main><h1>扫描录像 · 批次检查</h1>
+<p>点击片段打开原片或逐帧检查。现场栏只统计确有绘制且匹配原片的帧。电脑重算单独统计，不能用来证明位置准确。</p>
+<div><table><thead><tr><th>片段</th><th>视频帧</th><th>声音</th><th>现场</th><th>电脑重算</th></tr></thead>
+<tbody>"""+"".join(rows)+"""</tbody></table></div><p><a href="report.json">打开详细报告</a></p></main></html>"""
+    (destination/"index.html").write_text(html,encoding="utf-8")
+
+
+def review(source, destination, replay=None, movie=False):
+    require(not movie or replay, "单原片需要 --rerun 指定本机复算工具")
+    if replay:
+        require(replay.jar.is_file() and destination.resolve() not in replay.jar.resolve().parents,
+                "复算工具应预先构建，不得来自正在解压的包")
     destination.mkdir(parents=True, exist_ok=False)
-    index = unpack(source, destination)
-    report = {"packageSha256": sha(source), "clips": []}
-    for clip in index["clips"]:
-        report["clips"].append(analyze(destination / "clips" / clip["clipId"]))
+    if movie:
+        require(source.suffix.lower()==".mp4","请选择 MP4 原片")
+        digest = sha(source)
+        clip_id = str(UUID(digest[:32]))
+        folder = destination/"clips"/clip_id
+        folder.mkdir(parents=True)
+        copy = folder/"original.mp4"
+        shutil.copyfile(source,copy)
+        require(sha(copy)==digest,"原片复制不完整")
+        info = dict(stream_info(copy),clipId=clip_id,rawOnly=True)
+        report = {"originalSha256":digest,"clips":[analyze(folder,replay,info)]}
+    else:
+        index = unpack(source, destination)
+        report = {"packageSha256": sha(source), "clips": []}
+        for clip in index["clips"]:
+            report["clips"].append(analyze(destination / "clips" / clip["clipId"],replay))
     (destination / "report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
+    catalog(destination,report)
     return report
 
 
@@ -280,13 +311,28 @@ def main():
     parser = argparse.ArgumentParser(description="离线检查 CueContour 批次和逐帧对应，需要 ffprobe")
     parser.add_argument("zip", type=Path)
     parser.add_argument("--out", required=True, type=Path, help="新的结果目录，已经存在时拒绝覆盖")
+    parser.add_argument("--rerun", type=Path, metavar="JAR", help="用本地构建的 cue-replay.jar 独立重算，需要 ffmpeg 和 Java 17+")
+    parser.add_argument("--movie", action="store_true", help="输入为一段 MP4 原片，复制到新目录，仅重算")
+    parser.add_argument("--profile", choices=("STUDY","HUACAI"), default="STUDY",help="缺台面尺寸时假设的台型")
+    parser.add_argument("--imu", action="store_true", help="仅当时基和方向足够时，试用同步惯性数据")
+    parser.add_argument("--numbers", action="store_true", help="从原片同步计算 A 到 D 四组候选，写入 rerun.jsonl")
+    parser.add_argument("--refine", action="store_true", help="试用近景球组约束")
+    parser.add_argument("--whole-only", action="store_true", help="重算时仅使用整桌定位")
     args = parser.parse_args()
+    if args.whole_only and (args.numbers or args.refine):
+        parser.error("号码和球组约束需要局部跟随")
+    if not args.rerun and (args.imu or args.movie or args.refine or args.numbers or args.whole_only):
+        parser.error("以上重算选项需要 --rerun")
     try:
-        report = review(args.zip, args.out)
+        replay = Replay(args.rerun,args.imu,args.numbers,args.refine,not args.whole_only,args.profile) if args.rerun else None
+        report = review(args.zip, args.out, replay, args.movie)
         for clip in report["clips"]:
             print(clip["clipId"], "视频帧",clip["samples"], "有绘制",clip.get("authorized",0),
                   "声道",clip["channels"], "IMU",clip["imuSync"])
-        print("检查完成", args.out / "report.json")
+            if "rerun" in clip:
+                data = clip["rerun"]
+                print("  重算定位",data["aligned"],"近景跟随",data["local"],"惯性",data["motion"])
+        print("检查完成", args.out / "index.html")
     except (OSError, AttributeError, OverflowError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError, zipfile.BadZipFile) as err:
         print("未通过校验，请勿使用未完成的输出。", err, file=sys.stderr)
         return 1

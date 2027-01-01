@@ -70,6 +70,7 @@ class CaptureTest(unittest.TestCase):
         self.assertIn("1,80000,3,", (path / "timeline.csv").read_text(encoding="utf-8"))
         self.assertIn('"events":[[0.0,0],[10.0,null]]', (path / "review.html").read_text(encoding="utf-8"))
         self.assertTrue((path.parent.parent / "report.json").exists())
+        self.assertIn("clips/"+self.id+"/review.html",(path.parent.parent/"index.html").read_text("utf-8"))
 
     def test_ordinary_graphics_need_no_developer_status(self):
         self.parts["ar.jsonl"] = self.parts["ar.jsonl"].replace(b'"state":"TRACKING",', b"")
@@ -121,6 +122,18 @@ class CaptureTest(unittest.TestCase):
         self.parts["imu.csv"] = b""
         with self.assertRaises(ValueError):
             self.run_check()
+
+    def test_raw_copy_prohibits_sidecars_and_no_synthetic_events_are_added(self):
+        self.meta["rawOnly"] = True
+        self.batch["clips"][0]["ar"] = False
+        with self.assertRaises(ValueError):
+            self.run_check()
+        with self.assertRaises(ValueError):
+            capture.review(self.root/"unused.mp4",self.root/"standalone",movie=True)
+        with patch.object(capture,"probe",return_value=[0,14000]):
+            capture.analyze(self.root,meta=self.meta)
+        self.assertIn('"events":[]',(self.root/"review.html").read_text("utf-8"))
+        self.assertFalse((self.root/"timeline.csv").exists())
 
     def test_no_overwrite(self):
         with self.assertRaises(FileExistsError):

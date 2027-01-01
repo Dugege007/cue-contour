@@ -10,15 +10,22 @@ button,select{font:inherit;border:1px solid #38585e;background:#10292e;border-ra
 button:hover,select:hover,button:focus-visible{border-color:#8df2e7}button.primary{background:#90ecdf;color:#06272a}
 button:disabled{opacity:.5;cursor:default}a{color:#90ecdf}video{display:none}canvas{background:#020606;display:block;width:100%;max-height:67vh;object-fit:contain;margin:12px 0}
 input{width:100%;accent-color:#76eee1}p,output{color:#b0c5ca}#label{margin-inline-start:auto;color:#f7d480;font-variant-numeric:tabular-nums}
+#keys{display:grid;grid-template-columns:1fr 1fr;gap:1rem;text-align:center;margin-top:12px;color:#8df2e7}
+#keys span+span{color:#ffdb83}#keys[hidden],[hidden]{display:none}
+canvas{margin-top:6px}select{max-width:100%}#extra{margin:.5em 0 0;font-size:.9em}
+@media(max-width:720px){main{padding:12px}nav{width:100%}select{margin-left:auto}#label{margin:0;font-size:.9em}}
 </style>
 <main>
-<header><h1>扫描录像 · 同帧检查</h1><nav><a href="original.mp4">原片</a><a href="timeline.csv">时间对照表</a>
+<header><h1><a href="../../index.html">扫描录像</a> · 同帧检查</h1><nav><a href="original.mp4">原片</a><a id="timeline" href="timeline.csv">时间对照表</a>
+<a id="diff" href="difference.csv" hidden>差异表</a>
 <select id="mode" aria-label="查看模式"><option value="ar">按源帧看 AR</option><option value="raw">仅看原画</option><option value="events">逐条显示事件</option></select></nav></header>
+<div id="keys" hidden><span id="leftKey">现场提交</span><span>电脑重算</span></div>
 <video src="original.mp4" muted playsinline preload="auto"></video>
 <canvas aria-label="已核对源帧的录像"></canvas>
 <input id="slider" aria-label="时间轴" type="range" min="0" value="0">
-<section><button id="play" class="primary">播放</button><button id="prev">上一帧</button><button id="next">下一帧</button><output id="label">正在读取</output></section>
+<section><button id="play" class="primary">播放</button><button id="prev">上一帧</button><button id="next">下一帧</button><button id="sound" hidden>打开声音</button><output id="label">正在读取</output></section>
 <p id="hint">画面按视频采样时间显示，仅有提交记录的帧会叠加 AR。显示事件记录应用的绘制与撤画，未测屏幕发光时刻。原片链接保留所选声音。</p>
+<p id="extra" hidden></p>
 </main>
 <script>
 const data=/*FRAME_DATA*/;
@@ -28,6 +35,32 @@ let selected=0, eventIndex=0, presented=-1;
 const count=()=>mode.value==="events"?events.length:frames.length;
 slider.max=frames.length-1;
 if(!events.length)mode.options[2].disabled=true;
+const W=data.rotation%180?data.height:data.width, H=data.rotation%180?data.width:data.height;
+const compare=()=>mode.value==="compare", recompute=()=>mode.value==="rerun"||compare();
+if(data.rerun){
+ mode.add(new Option("电脑重算","rerun"));
+ mode.add(new Option(data.rawOnly?"原画与重算并排":"现场与重算并排","compare"));
+ $("diff").hidden=false;
+ $("extra").hidden=false;
+ $("extra").textContent="重算从片头重新识别，仅使用这段原画和可用的标定。"+
+  (data.motion==="realtime_experiment_unverified"?"尝试时间一致的惯性数据，未校准精度。":
+   data.motion==="disabled"?"仅使用视觉。":"传感器时间或方向不可核对，使用纯视觉。")+
+   " 画面差异可用于查找问题，不能代替实测误差。";
+}
+if(data.rawOnly){
+ $("timeline").hidden=true;mode.options[0].disabled=true;mode.value=data.rerun?"rerun":"raw";$("leftKey").textContent="原画";
+ $("hint").textContent="只有原片，现场是否画过 AR 未知。";
+}
+if(data.channels>0){
+ $("sound").hidden=false;
+ $("sound").onclick=()=>{v.muted=!v.muted;$("sound").textContent=v.muted?"打开声音":"关闭声音"};
+}
+function layout(){
+ c.width=(compare()?2:1)*W;c.height=H;$("keys").hidden=!compare();
+}
+const states={FIND_TABLE:"寻找球台",TRACKING:"已定位",STABILIZING:"稳定中",MULTIPLE:"多张球桌",
+ TOO_FAST:"移动过快",INCONSISTENT:"姿态不一致",NO_ANALYSIS:"未分析"};
+const describe=s=>states[s]||s||"原画";
 function find(t){
  let a=0,b=frames.length;
  while(a<b){const m=(a+b)>>1;if(frames[m][0]<t)a=m+1;else b=m}
@@ -77,10 +110,18 @@ function draw(i){
  selected=i;
  const [t,state,mark]=frames[i], event=mode.value==="events";
  slider.value=event?eventIndex:i;
- ctx.drawImage(v,0,0,c.width,c.height);
- if(mark&&mode.value!=="raw")overlay(mark);
+ const layer=(offset,rec)=>{
+  ctx.save();ctx.translate(offset,0);ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();
+  ctx.drawImage(v,0,0,W,H);if(rec)overlay(rec);ctx.restore();
+ };
+ const recomputed=data.rerun?.[i];
+ if(mode.value!=="rerun")layer(0,mode.value==="raw"?null:mark);
+ if(recompute())layer(compare()?W:0,recomputed[2]);
+ const now=data.rawOnly?"原画":describe(state)+(mark?" · 已提交":" · 无标记");
+ const after=()=> "重算 · "+(recomputed[1]?"局部跟随":describe(recomputed[0]))+(recomputed[2]?"":" · 无标记");
  $("label").textContent=(event?"提交 +"+events[eventIndex][0]+" ms · ":"")+
- "第 "+(i+1)+" / "+frames.length+" 帧 · "+(t/1e6).toFixed(3)+" s · "+(state||"原画")+(mark?" · 已提交":" · 无标记");
+ "第 "+(i+1)+" / "+frames.length+" 帧 · "+(t/1e6).toFixed(3)+" s · "+
+ (compare()?now+"  /  "+after():mode.value==="rerun"?after():mode.value==="raw"?"原画":now);
 }
 function select(k){
  v.pause();k=Math.max(0,Math.min(count()-1,k));slider.value=k;
@@ -101,14 +142,14 @@ v.onseeked=ready;v.onloadeddata=ready;
 if("requestVideoFrameCallback" in v)v.requestVideoFrameCallback(tick);
 else $("hint").textContent="浏览器缺少逐帧接口，请使用支持 requestVideoFrameCallback 的浏览器。";
 v.onloadedmetadata=()=>{
- c.width=data.rotation%180?data.height:data.width;c.height=data.rotation%180?data.width:data.height;
- if(v.videoWidth!==c.width||v.videoHeight!==c.height){mode.value="raw";mode.disabled=true;$("hint").textContent="轨道方向不符，已停用叠加。"}
+ if(v.videoWidth!==W||v.videoHeight!==H){mode.value="raw";mode.disabled=true;$("hint").textContent="轨道方向不符，已停用叠加。"}
+ layout();
 };
 v.onerror=()=>clear("无法解码，请在电脑上打开完整文件夹");
 v.onplay=()=>play.textContent="暂停";v.onpause=()=>play.textContent="播放";
 play.onclick=()=>v.paused?v.play():v.pause();
 slider.oninput=()=>select(+slider.value);
 $("prev").onclick=()=>select(+slider.value-1);$("next").onclick=()=>select(+slider.value+1);
-mode.onchange=()=>{play.disabled=mode.value==="events";slider.max=count()-1;
+mode.onchange=()=>{layout();play.disabled=mode.value==="events";slider.max=count()-1;
  select(mode.value==="events"?0:Math.max(0,selected))};
 </script></html>

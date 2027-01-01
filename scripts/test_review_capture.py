@@ -64,6 +64,28 @@ class CaptureTest(unittest.TestCase):
             result = capture.review(src, dest)
         return result["clips"][0], dest / "clips" / self.id
 
+    def test_optional_stage_times_share_only_the_monotonic_receive_clock(self):
+        row = dict(captureNs=9900000000,receivedNs=1000000,draw=True)
+        info = dict(result="LOCAL",measured="FIND_TABLE",preparedNs=3000000,
+                    workNs=6000000,tableNs=10000000,followNs=15000000)
+        view = dict(readyNs=21000000,publishedNs=28000000,analysis=info)
+        clocks = capture.analysis_stages(row,view,True)
+        self.assertEqual(clocks,["LOCAL","FIND_TABLE",2,3,4,5,6,7,27])
+        self.assertEqual(len(clocks),len(capture.STAGE_COLUMNS))
+        self.assertFalse(any(capture.analysis_stages(row,{},True)))
+        for change in [dict(workNs=0),dict(result="ANALYSIS_LATE"),dict(tableNs=None),
+                       dict(result="=1"),dict(measured=False)]:
+            with self.assertRaises(ValueError):
+                capture.analysis_stages(row,dict(view,analysis=dict(info,**change)),True)
+        with self.assertRaises(ValueError):
+            capture.analysis_stages(row,view,False)
+
+    def test_skipped_analysis_does_not_invent_pose_cost(self):
+        clocks = capture.analysis_stages(dict(receivedNs=0,draw=False),
+            dict(readyNs=1234,publishedNs=777777,analysis=dict(result="INACTIVE")), True)
+        self.assertEqual(clocks[:7],["INACTIVE",None,None,None,None,None,None])
+        self.assertAlmostEqual(clocks[-1],.7778)
+
     def split(self, group, n, count=2, same_clip=False):
         if not same_clip:
             self.id = str(uuid4())

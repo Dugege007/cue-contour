@@ -96,7 +96,8 @@ internal class TrackingFeed(context: Context) {
     }
 
     /** 分析线程持有的都是自有像素。此函数返回后先归还相机缓冲，再执行返回的计算。 */
-    fun prepare(image: ColorInput, cached: TrackingPixels? = null, visible: Bitmap? = null): (() -> TrackingPreview?)? {
+    fun prepare(image: ColorInput, cached: TrackingPixels? = null, visible: Bitmap? = null,
+                trace: AnalysisTrace? = null): (() -> TrackingPreview?)? {
         val session = run ?: return null
         val received = SystemClock.elapsedRealtimeNanos()
         val time = image.stamp
@@ -110,18 +111,30 @@ internal class TrackingFeed(context: Context) {
         val k = copy?.let { image.transform?.let { m -> session.lens.map(m,copy.crop,copy.info) } }
         val patches = if (copy != null) runCatching { session.windows(image,copy) }.getOrDefault(emptyMap())
             else emptyMap()
+        trace?.preparedNs = AnalysisTrace.now()
         return calculate@{
-            if (run !== session || copy == null || SystemClock.elapsedRealtimeNanos() > deadline) return@calculate null
-            val (reading,balls,numbers) = session.analyze(copy,k,patches)
-            if (run !== session || SystemClock.elapsedRealtimeNanos() > deadline) return@calculate null
-            if (session.rejectsAlignment() && balls?.continuity?.local != true) return@calculate null
+            trace?.workNs = AnalysisTrace.now()
+            fun skip(reason: String): TrackingPreview? {
+                trace?.result = reason
+                return null
+            }
+            if (run !== session) return@calculate skip("REPLACED")
+            if (copy == null) return@calculate skip(if (received > deadline) "INPUT_LATE" else "COPY_FAILED")
+            if (SystemClock.elapsedRealtimeNanos() > deadline) return@calculate skip("PREPARE_LATE")
+            val (reading,balls,numbers) = session.analyze(copy,k,patches,trace)
+            if (run !== session) return@calculate skip("REPLACED")
+            if (SystemClock.elapsedRealtimeNanos() > deadline) return@calculate skip("ANALYSIS_LATE")
+            if (session.rejectsAlignment() && balls?.continuity?.local != true) return@calculate skip("REJECTED")
             val bitmap = if (reading.alignment == null && balls?.continuity?.local != true) null else
                 visible ?: Bitmap.createBitmap(copy.argb,copy.info.widthPx,copy.info.heightPx,Bitmap.Config.ARGB_8888)
             // 局部观测能证明球缘，不能证明本帧三边解。整桌重检回来后再恢复库线与快门。
             val view = if (balls?.continuity?.local == true)
                 TrackingPreview(session,deadline,copy.crop,AlignmentState.FIND_TABLE,null,bitmap,balls,numbers)
             else TrackingPreview(session,deadline,copy.crop,reading.state,reading.alignment,bitmap,balls,numbers)
-            view.also { it.series = session.series }
+            view.also {
+                it.series = session.series
+                trace?.result = if (it.local) "LOCAL" else "READY"
+            }
         }
     }
 
@@ -169,6 +182,7 @@ internal class TrackingFeed(context: Context) {
 
         fun analyze(
             frame: TrackingPixels, k: CameraIntrinsics?, patches: Map<Long,TrackingPixels>,
+            trace: AnalysisTrace?,
         ): Triple<AlignmentResult,LiveBallFrame?,NumberSnapshot?> {
             if (frame.crop != crop) {
                 tracker = LiveTableTracker(table)
@@ -181,11 +195,14 @@ internal class TrackingFeed(context: Context) {
             val rotation = lens.degrees(frame.crop)
             val result = tracker.observe(frame.photo,k,motion.takeIf { clockConsistent && rotation != null },
                 rotation ?: 0,lens.nominal)
+            trace?.tableNs = AnalysisTrace.now()
+            trace?.measured = result.state.name
             // 本帧只做局部复核，整桌重检由独立任务处理。没有待处理图像队列。
             val submit: (() -> Unit) -> Unit = { read -> worker.launch { read() } }
             val updated = if (follow) balls.update(frame.photo,result,
                 motion.takeIf { clockConsistent && rotation != null },rotation ?: 0,submit)
             else baseline.update(frame.photo,result.alignment,submit)
+            trace?.followNs = AnalysisTrace.now()
             val snapshot = runCatching { numbers.observe(frame,updated,result.state,patches) }.getOrNull()
             return Triple(result,updated,snapshot)
         }

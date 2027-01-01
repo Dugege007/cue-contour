@@ -34,6 +34,27 @@ class RecordingOptionsTest {
         root.deleteRecursively()
     }
 
+    @Test fun pastDeadlineIsDiagnosticOnlyAndNeverLeaksIntoOrdinaryClips() {
+        val crop = FrameCrop(0,0,800,450,0)
+        val trace = AnalysisTrace().apply {
+            result = "ANALYSIS_LATE"
+            preparedNs = 10L
+            workNs = 20L
+            tableNs = 290_000_000L
+            followNs = 291_000_000L
+            measured = AlignmentState.TRACKING.name
+        }
+        val missing = ArRecord(null,null,null,292_000_000L,293_000_000L,trace=trace)
+        val full = missing.encode(7,true,crop)
+        assertFalse(missing.marked)
+        assertEquals("NO_ANALYSIS",full.getString("state"))
+        assertEquals("ANALYSIS_LATE",full.getJSONObject("analysis").getString("result"))
+        assertEquals("TRACKING",full.getJSONObject("analysis").getString("measured"))
+        assertFalse(full.has("rails16"))
+        val ordinary = missing.encode(7,false,crop)
+        for (key in listOf("analysis","state","readyNs","publishedNs")) assertFalse(ordinary.has(key))
+    }
+
     @Test fun preferencesAreIndependentAndTemporarySilenceDoesNotChangeThem() {
         val pref = RecordingPreferences(store)
         assertEquals(ClipOptions(true,true),pref.read())

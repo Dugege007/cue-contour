@@ -61,6 +61,9 @@ function layout(){
 const states={FIND_TABLE:"寻找球台",TRACKING:"已定位",STABILIZING:"稳定中",MULTIPLE:"多张球桌",
  TOO_FAST:"移动过快",INCONSISTENT:"姿态不一致",NO_ANALYSIS:"未分析"};
 const describe=s=>states[s]||s||"原画";
+const reasons={INACTIVE:"未启用分析",PREPARE_FAILED:"取图失败",ANALYSIS_FAILED:"分析失败",REPLACED:"会话已更换",
+ INPUT_LATE:"相机图像到达时已过期",COPY_FAILED:"取样失败",PREPARE_LATE:"计算前已过期",ANALYSIS_LATE:"分析完成时已过期",
+ REJECTED:"证据冲突",NOT_PUBLISHED:"未发布",LOCAL:"局部跟随",BUSY:"分析繁忙"};
 function find(t){
  let a=0,b=frames.length;
  while(a<b){const m=(a+b)>>1;if(frames[m][0]<t)a=m+1;else b=m}
@@ -117,7 +120,10 @@ function draw(i){
  const recomputed=data.rerun?.[i];
  if(mode.value!=="rerun")layer(0,mode.value==="raw"?null:mark);
  if(recompute())layer(compare()?W:0,recomputed[2]);
- const now=data.rawOnly?"原画":describe(state)+(mark?" · 已提交":" · 无标记");
+ const timing=data.analysis?.[i];
+ const reason=timing&&reasons[timing[0]];
+ const elapsed=timing?.[8]!=null?" · 接收到发布检查 "+Math.round(timing[8])+" ms":"";
+ const now=data.rawOnly?"原画":(reason||describe(state))+(mark?" · 已提交":" · 无标记")+elapsed;
  const after=()=> "重算 · "+(recomputed[1]?"局部跟随":describe(recomputed[0]))+(recomputed[2]?"":" · 无标记");
  $("label").textContent=(event?"提交 +"+events[eventIndex][0]+" ms · ":"")+
  "第 "+(i+1)+" / "+frames.length+" 帧 · "+(t/1e6).toFixed(3)+" s · "+

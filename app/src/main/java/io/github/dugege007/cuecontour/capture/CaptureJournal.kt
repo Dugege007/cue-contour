@@ -30,12 +30,12 @@ internal class Exposure(
     private var drawn = false
     private var displayed: ArRecord? = null
 
-    fun publish(view: TrackingPreview?, readyNs: Long) {
+    fun publish(view: TrackingPreview?, readyNs: Long, trace: AnalysisTrace? = null) {
         val linked = view?.takeIf {
             it.crop == crop && (it.alignment?.camera?.info?.timestampNs ?: it.balls?.info?.timestampNs ?: timeNs) == timeNs
         }
         val record = ArRecord(linked?.state,linked?.alignment,linked?.balls,readyNs,SystemClock.elapsedRealtimeNanos(),
-            linked?.numbers,linked?.label)
+            linked?.numbers,linked?.label,trace)
         if (record.marked) linked?.exposure = this
         if (journal.full) journal.analysis(this,record,linked?.series)
         else if (record.marked) displayed = record

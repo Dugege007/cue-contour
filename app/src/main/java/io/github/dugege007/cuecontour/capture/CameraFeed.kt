@@ -181,6 +181,7 @@ internal class CameraFeed(
     ) {
         fun active() = !closed && direct === camera
         val exposure: Exposure?
+        val trace: AnalysisTrace?
         val shot: CaptureRequest?
         val frozen: FrozenFrame?
         val work: (() -> TrackingPreview?)?
@@ -203,13 +204,15 @@ internal class CameraFeed(
                 current?.stop()
                 null
             }
+            trace = if (exposure?.journal?.full == true) AnalysisTrace() else null
             if (shot != null) current?.journal?.event("SHUTTER",exposure?.id)
             val copy = if (camera != null) TrackingPixels.copy(image) else null
             val frame = copy?.let {
                 Bitmap.createBitmap(it.argb,it.info.widthPx,it.info.heightPx,Bitmap.Config.ARGB_8888)
             }
             if (frame != null) main.execute { if (active()) directPreview = frame }
-            work = runCatching { tracking.prepare(image,copy,frame) }.getOrNull()
+            work = runCatching { tracking.prepare(image,copy,frame,trace) }
+                .onFailure { trace?.result = "PREPARE_FAILED" }.getOrNull()
             if (shot == null && work == null && exposure == null) return
             frozen = if (shot != null) runCatching {
                 image.freeze(shot.withTracking)
@@ -219,7 +222,7 @@ internal class CameraFeed(
         }
         // 相机缓冲先归还，随后才衡量本次拍摄的副本，不占用主线程。
         if (!active()) return
-        val next = work?.let { runCatching(it).getOrNull() }
+        val next = work?.let { runCatching(it).onFailure { trace?.result = "ANALYSIS_FAILED" }.getOrNull() }
         val readyNs = android.os.SystemClock.elapsedRealtimeNanos()
         val clarity = if (shot?.choose == true && frozen != null) {
             runCatching { FrameClarity.measure(frozen.photo()) }.getOrNull()
@@ -227,7 +230,8 @@ internal class CameraFeed(
         main.execute {
             if (active()) {
                 val shown = if (work != null) tracking.publish(next) else null
-                exposure?.publish(shown,readyNs)
+                if (next != null && shown == null) trace?.result = "NOT_PUBLISHED"
+                exposure?.publish(shown,readyNs,trace)
                 if (shot != null) complete(shot.ticket,frozen,clarity,shown)
             }
         }

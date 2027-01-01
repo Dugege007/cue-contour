@@ -10,6 +10,7 @@ internal class ArRecord(
     private val state: AlignmentState?, private val alignment: TableAlignment?,
     private val balls: LiveBallFrame?, private val readyNs: Long, private val publishedNs: Long,
     private val numbers: NumberSnapshot? = null, private val label: NumberInk? = null,
+    private val trace: AnalysisTrace? = null,
 ) {
     private val info = alignment?.camera?.info ?: balls?.info
     val marked get() = info != null && (!alignment?.strokes.isNullOrEmpty() ||
@@ -19,7 +20,7 @@ internal class ArRecord(
         val result = JSONObject().put("sourceId",id).put("style",1)
         val size = info
         if (full) result.put("state",state?.name ?: "NO_ANALYSIS").put("readyNs",readyNs)
-            .put("publishedNs",publishedNs)
+            .put("publishedNs",publishedNs).put("analysis",trace?.encode())
         if (size == null) return result
         VideoTransform(crop,size.widthPx,size.heightPx)
         result.put("width",size.widthPx).put("height",size.heightPx).put("rotation",crop.clockwise)

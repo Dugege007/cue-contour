@@ -176,6 +176,37 @@ def motion(dir_, clip_id):
                            "intervalMs": stats(gaps)}
     return result
 
+STAGE_COLUMNS = ("analysis_result","measured_pose","prepare_ms","queue_ms","table_ms",
+                 "follow_ms","ready_ms","publish_ms","receive_to_publish_ms")
+
+
+def analysis_stages(row, view, full):
+    """Only device elapsed-realtime timestamps are comparable, even if the lens clock is unknown."""
+    trace = view.get("analysis")
+    if trace is None:
+        return [None] * len(STAGE_COLUMNS)
+    require(full and type(trace) is dict, "普通录像不应附加开发计时")
+    result, pose = trace.get("result"), trace.get("measured")
+    for name in (result, pose or "UNKNOWN"):
+        require(type(name) is str and re.fullmatch("[A-Z_]{1,48}", name), "分析诊断状态无效")
+    require(pose is None or type(pose) is str and pose, "定位状态无效")
+    stages = [trace.get(k) for k in ("preparedNs","workNs","tableNs","followNs")]
+    checkpoints = [row.get("receivedNs"), *stages, view.get("readyNs"), view.get("publishedNs")]
+    visited = [t for t in checkpoints if t is not None]
+    require(type(checkpoints[0]) is int and None not in checkpoints[-2:] and
+            all(type(t) is int and 0 <= t < 2**63 for t in visited) and visited == sorted(visited),
+            "分析计时缺失或顺序异常")
+    require(all(before is not None or after is None for before,after in zip(stages,stages[1:])),
+            "分析阶段不连续")
+    require(not row.get("draw") or result in {"LOCAL","READY"}, "未送显的画面存在绘制记录")
+    if result in {"LOCAL","READY"}:
+        require(None not in stages and pose, "完整分析缺少计时")
+    def millis(a, b):
+        return None if a is None or b is None else round((b-a)/1e6, 4)
+    return [result, pose, *[millis(a,b) for a,b in zip(checkpoints,checkpoints[1:])],
+            millis(checkpoints[0],checkpoints[-1])]
+
+
 def analyze(dir_, replay=None, meta=None, display=False):
     if meta is None:
         meta = strict_json((dir_ / "manifest.json").read_bytes())
@@ -237,9 +268,10 @@ def analyze(dir_, replay=None, meta=None, display=False):
     full = bool(meta["options"].get("batch"))
     mapped = set()
     delays, residuals, ink, accepted = [], [], [], {}
+    analysis = []
     with (dir_ / "timeline.csv").open("x", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
-        writer.writerow(["sample","pts_us","source","capture_ns","residual_us","draw","state","draw_delay_ms"])
+        writer.writerow(["sample","pts_us","source","capture_ns","residual_us","draw","state","draw_delay_ms",*STAGE_COLUMNS])
         for i, (row, time) in enumerate(zip(stamped, times)):
             require(i == row["sample"] and abs(row["ptsUs"]-time) <= 12, "视频样本号或解码 PTS 不符")
             source = row.get("sourceId")
@@ -266,7 +298,9 @@ def analyze(dir_, replay=None, meta=None, display=False):
                     if meta.get("imuSync") == "realtime_not_verified" and stamp <= row["receivedNs"]:
                         lag = round((draws[source]["timeNs"]-stamp)/1e6, 4)
                         delays.append(lag)
-            writer.writerow([i,time,source,stamp,residual,int(row["draw"]),view.get("state"),lag])
+            clocks = analysis_stages(row,view,full)
+            analysis.append(clocks)
+            writer.writerow([i,time,source,stamp,residual,int(row["draw"]),view.get("state"),lag,*clocks])
             ink.append([time,view.get("state",""),[draws[source]["penPx"],checked] if row["draw"] else None])
     require(len(mapped) == meta["summary"]["paired"] and len(accepted) == meta["summary"]["marks"], "AR 计数不一致")
     submissions = [[e["timeNs"], accepted.get(e.get("sourceId")) if e["event"]=="DRAW" else None]
@@ -289,12 +323,17 @@ def analyze(dir_, replay=None, meta=None, display=False):
     if submissions:
         epoch = submissions[0][0]
         submissions = [[round((t-epoch)/1e6,3),i] for t,i in submissions]
-    inspect_frames(dir_,result,meta,stamped,ink,submissions,replay)
+    counts = Counter(a[0] for a in analysis if a[0])
+    if counts:
+        result["analysis"] = {"counts":dict(counts), "timing": {
+            col:stats([r[i] for r in analysis if r[i] is not None])
+            for i,col in enumerate(STAGE_COLUMNS) if i >= 2}}
+    inspect_frames(dir_,result,meta,stamped,ink,submissions,replay,analysis if counts else None)
     return result
 
 
-def inspect_frames(dir_, result, meta, stamped, ink, submissions, replay):
-    payload = {"frames":ink,"events":submissions,"rotation":meta["rotation"],
+def inspect_frames(dir_, result, meta, stamped, ink, submissions, replay, analysis=None):
+    payload = {"frames":ink,"analysis":analysis,"events":submissions,"rotation":meta["rotation"],
                "width":meta["width"],"height":meta["height"],"rawOnly":bool(meta.get("rawOnly")),"channels":meta["channels"]}
     if replay:
         times = [frame[0] for frame in ink]

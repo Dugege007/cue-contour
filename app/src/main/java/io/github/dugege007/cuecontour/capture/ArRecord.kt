@@ -61,7 +61,7 @@ internal class ArRecord(
         result.put("circles16",circles)
         if (numbers != null && numbers.timeNs == size.timestampNs) {
             label?.let { result.put("label",it.json()) }
-            if (full) result.put("identities",numbers.diagnostics())
+            if (full) result.put("identities",numbers.diagnostics()).put("labelTrack",label?.track)
         }
         if (full) {
             result.put("balls",detail).put("moved",balls?.moved).put("sampled",balls?.sampled)

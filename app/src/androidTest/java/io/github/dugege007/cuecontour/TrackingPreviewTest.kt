@@ -252,6 +252,8 @@ class TrackingPreviewTest {
             assertFalse(records[3].has("label"))
             if (sound) {
                 assertTrue(records[2].has("identities"))
+                assertTrue(records[2].getLong("labelTrack") > 0)
+                assertFalse(records[3].has("labelTrack"))
                 assertTrue(records[2].getJSONObject("label").getBoolean("inferred"))
             }
             val copy = File(tmp,"review.mp4")
@@ -334,6 +336,7 @@ class TrackingPreviewTest {
         val ordinary = ArRecord(view.state,view.alignment,balls,1L,2L,numbers,view.label).encode(1,false,view.crop)
         assertTrue(ordinary.has("label"))
         assertFalse(ordinary.has("identities"))
+        assertFalse(ordinary.has("labelTrack"))
         assertFalse(ordinary.has("balls"))
         val draft = Ball("found-1",BallKind.SOLID,dot.evidence.ball.center)
         val review = requireNotNull(numbers?.review(listOf(draft),balls,profile.table.ballDiameterMm))

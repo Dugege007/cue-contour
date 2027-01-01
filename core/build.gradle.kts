@@ -27,7 +27,9 @@ tasks.register<Jar>("replayJar") {
     archiveFileName.set("cue-replay.jar")
     manifest.attributes["Main-Class"] = "io.github.dugege007.cuecontour.core.ReplayCapture"
     from(sourceSets.main.get().output)
-    from(sourceSets.test.get().output.classesDirs) { include("**/ReplayCapture.class", "**/ReplayCapture\$*.class") }
+    from(sourceSets.test.get().output.classesDirs) {
+        include("**/ReplayCapture.class", "**/ReplayCapture\$*.class", "**/ReplayPatches.class", "**/ReplayPatches\$*.class")
+    }
     val runtime = configurations.runtimeClasspath
     from({ runtime.get().filter { it.name.startsWith("kotlin-stdlib-") }.map { zipTree(it) } }) {
         include("kotlin/**")

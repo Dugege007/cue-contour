@@ -10,6 +10,7 @@ import kotlin.math.*
 /** 只画一个靠近取景中心、有可靠现时对应的标签。不盖住其他球。坐标为转正分析像素。 */
 internal data class NumberInk(
     val text: String, val inferred: Boolean, val x: Float, val y: Float, val size: Float,
+    val track: Long? = null,
 ) {
     fun json() = JSONObject().put("style",1).put("text",text).put("inferred",inferred)
         .put("x",x).put("y",y).put("size",size)
@@ -46,7 +47,8 @@ internal data class NumberInk(
                 (it.track?.quality ?: .0) >= .43 && snapshot.choices[it.track?.key]?.show == true
             }
                 .minByOrNull { hypot(it.image.xPx-w*.5,it.image.yPx-h*.5) } ?: return null
-            val result = snapshot.choices.getValue(nearest.track!!.key)
+            val owner = nearest.track?.key ?: return null
+            val result = snapshot.choices.getValue(owner)
             val infer = result.state == NumberState.INFERRED
             val lead = when {
                 infer -> "推断"
@@ -61,7 +63,7 @@ internal data class NumberInk(
                 if (balls.visible.any {
                     abs(x-it.image.xPx) < it.radiusPx+size*3.2 && abs(y-it.image.yPx) < it.radiusPx+size*.96
                 }) continue
-                return NumberInk("$lead ${result.number} 号",infer,x,y,size)
+                return NumberInk("$lead ${result.number} 号",infer,x,y,size,owner)
             }
             return null
         }

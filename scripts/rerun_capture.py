@@ -152,8 +152,12 @@ def hdr(meta):
     return meta.get("transfer") in ("arib-std-b67","smpte2084")
 
 
-def decode(path, meta, args, audit, times):
+def decode(path, meta, args, audit, times, indices=None):
     flip = {0: "null",90:"transpose=clock",180:"hflip,vflip",270:"transpose=cclock"}[meta["rotation"]]
+    if indices is not None:
+        check(0<len(indices)<=1024 and all(type(i) is int and 0<=i<=10**9 for i in indices) and
+              indices==sorted(set(indices)) and len(indices)==len(times), "标注帧筛选无效")
+        flip = "select="+"+".join(f"eq(n\\,{i})" for i in indices)+","+flip
     if hdr(meta):
         # Fixed diagnostic display transform, not a measured scene calibration.
         flip += (",zscale=transfer=linear:npl=100,format=gbrpf32le,zscale=primaries=bt709,"

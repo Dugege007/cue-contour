@@ -5,7 +5,7 @@ import kotlin.test.*
 
 class LiveTableTrackerTest {
     private val table = TableProfiles.STUDY.table
-    private val tracker = LiveTableTracker(table)
+    private val tracker = LiveTableTracker(table, RailBand(44.0,42.0))
     private val motion = CameraMotion()
     private val step = 100_000_000L
     private val green = 0xff52b758.toInt()
@@ -64,6 +64,36 @@ class LiveTableTrackerTest {
         }
         assertTrue(lock.strokes.all { scene.info.includes(it.from) && scene.info.includes(it.to) })
         return lock
+    }
+
+    @Test
+    fun inkIsOnTheNoseNotTheSeamOrTheClothAndLeavesGapsForPocketsAndOcclusion() {
+        val nose = table.ballDiameterMm*.635
+        for (i in 0..4) {
+            val scene = Scene(i,x=640.0+i*30,turn=.03)
+            val pixels = scene.pixels()
+            val occluder = scene.project(ModelPoint(600.0,2540.0,nose))
+            for (x in -8..8) for (y in -4..4) {
+                pixels[(occluder.yPx.toInt()+y)*scene.width+occluder.xPx.toInt()+x] = -1
+            }
+            val result = observe(scene,pixels=pixels)
+            if (i < 2) continue
+            val lock = checkPose(scene,result)
+            val sides = mutableSetOf<Int>()
+            for (stroke in lock.strokes) for (p in listOf(stroke.from,stroke.to)) {
+                val a = assertNotNull(lock.camera.ray(p).plane(nose))
+                val distances = listOf(abs(a.yMm),abs(1260-a.xMm),abs(2540-a.yMm),abs(a.xMm))
+                assertTrue(distances.min() < 0.001)
+                val side = distances.indexOf(distances.min())
+                sides.add(side)
+                if (side%2 == 1) assertTrue(abs(a.yMm-1270) > 89)
+                assertTrue(distances.sorted()[1] > 99)
+                assertTrue(abs(p.xPx-occluder.xPx) > 7 || abs(p.yPx-occluder.yPx) > 3)
+            }
+            assertEquals(4,sides.size)
+            val topLeft = assertNotNull(lock.camera.ray(lock.bedCorners.first()).plane(.0))
+            assertTrue(hypot(topLeft.xMm,topLeft.yMm) < .001)
+        }
     }
 
     private fun gyro(until: Int, turnRate: Double) {
@@ -158,7 +188,7 @@ class LiveTableTrackerTest {
 
     @Test
     fun croppedTableRequiresLensAndPocketChecksAndNeverBecomesAFrozenQuad() {
-        val unknown = LiveTableTracker(table)
+        val unknown = LiveTableTracker(table, RailBand(44.0,42.0))
         for (i in 0..2) {
             val scene = Scene(i,height=252)
             val pixels = scene.pixels()
@@ -246,8 +276,8 @@ class LiveTableTrackerTest {
 
     @Test
     fun threeRailsCanRecoverScaleFromMovingViewsOnlyWhenThePocketsAgree() {
-        val unknown = LiveTableTracker(table)
-        val obscured = LiveTableTracker(table)
+        val unknown = LiveTableTracker(table, RailBand(44.0,42.0))
+        val obscured = LiveTableTracker(table, RailBand(44.0,42.0))
         var last: TableAlignment? = null
         for (i in 0..12) {
             val scene = Scene(i,x=520.0+i*18,y=3700.0-i*12,height=340)
@@ -384,7 +414,7 @@ class LiveTableTrackerTest {
     @Test
     fun inferredFocalLengthAndFourDisplayRotationsKeepTheSamePhysicalLocation() {
         for (quarter in 0..3) {
-            val follow = LiveTableTracker(table)
+            val follow = LiveTableTracker(table, RailBand(44.0,42.0))
             for (i in 1..3) {
                 val scene = Scene(i,x=675.0)
                 val raw = scene.pixels()
@@ -408,7 +438,7 @@ class LiveTableTrackerTest {
 
     @Test
     fun gravityAndInterFrameSpinAreUsedToRefineVisionWithoutGrantingIdentity() {
-        val visual = LiveTableTracker(table)
+        val visual = LiveTableTracker(table, RailBand(44.0,42.0))
         gyro(4,.012)
         for (i in 1..4) {
             val scene = Scene(i)

@@ -99,7 +99,7 @@ internal fun TrackingPreview?.trackingMessage(): String = when (this?.state) {
 }
 
 internal fun TableAlignment?.poseLabel(): String {
-    if (this == null) return "台面跟踪试用"
+    if (this == null) return "自动找桌"
     val source = when {
         gyro -> "视觉 + 陀螺仪"
         gravity -> "视觉 + 重力"

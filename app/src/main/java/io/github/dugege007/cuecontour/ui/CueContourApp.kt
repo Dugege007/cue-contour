@@ -146,7 +146,7 @@ private fun HomeActions(open: (String) -> Unit, modifier: Modifier, compact: Boo
                 }
             }
         }
-        action(R.string.scan, "AR 对齐与照片核球", R.drawable.ic_scan, SCAN)
+        action(R.string.scan, "自动对齐与照片核球", R.drawable.ic_scan, SCAN)
         action(R.string.practice, "生成一局，随时练习", R.drawable.ic_manual, PRACTICE)
         action(R.string.history, "回看球局和录像", R.drawable.ic_history, HISTORY)
     }

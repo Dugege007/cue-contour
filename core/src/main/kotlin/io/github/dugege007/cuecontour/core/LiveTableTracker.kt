@@ -43,7 +43,7 @@ class AlignmentResult internal constructor(val state: AlignmentState, val alignm
 
 /** 每次取景单独持有，在分析线程串行调用。只保留相机位姿，不持有图像。 */
 class LiveTableTracker(
-    private val table: TableSpec, band: RailBand = RailBand(44.0,42.0),
+    private val table: TableSpec, band: RailBand = RailBand(50.0,42.0),
 ) {
     private val locator = LiveTableLocator(table,band)
     private val stabilizer = PoseStabilizer(table)

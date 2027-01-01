@@ -305,27 +305,50 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
         return update.solve()
     }
 
-    /** 只描当前图像中能复核的接缝短段。袋口、遮挡、截边及未观测的一侧留空。 */
+    /** 接缝只作可见性证据。台面坐标的零点已经在库鼻正下方，不能再减一次外退量。 */
     fun strokes(photo: TablePhoto, observation: TableObservation): List<InkSegment> = buildList {
         val camera = observation.camera
+        val noseZ = table.ballDiameterMm * .635
+        val width = table.widthMm
+        val length = table.heightMm
+        fun felt(x: Double, y: Double): Boolean {
+            val rgb = photo.pixel(floor(x).toInt(),floor(y).toInt())
+            return abs(ClothAssist.clothTone(rgb)-observation.tone) <= 5
+        }
         for ((i,edge) in observation.measurements.withIndex()) {
             if (edge == null) continue
+            val size = if (i%2 == 0) width else length
+            val dx = edge.normal.x*2.5
+            val dy = edge.normal.y*2.5
+            fun sample(t: Double): ImagePoint? {
+                // 直边止于袋肩之前。接缝与库鼻在同一沿边坐标取样，不能分别等分两条线。
+                if (i%2 == 1 && abs(t-.5)*size < 90) return null
+                val seam = camera.project(point(i,(d+size*t)/(size+2*d))) ?: return null
+                if (!photo.info.includes(seam) || !felt(seam.xPx+dx,seam.yPx+dy) ||
+                    felt(seam.xPx-dx,seam.yPx-dy)) return null
+                val at = when (i) {
+                    0 -> ModelPoint(width*t,.0,noseZ)
+                    1 -> ModelPoint(width,length*t,noseZ)
+                    2 -> ModelPoint(width*(1-t),length,noseZ)
+                    else -> ModelPoint(.0,length*(1-t),noseZ)
+                }
+                val p = camera.project(at) ?: return null
+                return p.takeIf { photo.info.includes(it) && felt(it.xPx,it.yPx) }
+            }
             var last: ImagePoint? = null
-            for (j in 6..94) {
-                val p = camera.project(point(i,j*.01))
-                fun cloth(distance: Double): Boolean {
-                    if (p == null) return false
-                    val rgb = photo.pixel(floor(p.xPx+edge.normal.x*distance).toInt(),
-                        floor(p.yPx+edge.normal.y*distance).toInt())
-                    return abs(ClothAssist.clothTone(rgb)-observation.tone) <= 5
+            for (j in 1..99) {
+                val t = j*.01
+                if (min(t,1-t)*size < 100) continue
+                val p = sample(t)
+                val a = last
+                if (a != null && p != null) {
+                    val distance = hypot(a.xPx-p.xPx,a.yPx-p.yPx)
+                    // 不跨过球、球杆或短遮挡补画。按像素间距复核，近边会比远边多采点。
+                    if (distance < 32 && (1 until ceil(distance/2).toInt()).all { step ->
+                            val f = step*2.0/distance
+                            felt(a.xPx+(p.xPx-a.xPx)*f,a.yPx+(p.yPx-a.yPx)*f)
+                        }) add(InkSegment(a,p))
                 }
-                if (p == null || !photo.info.includes(p) || i%2 == 1 && j in 47..53 ||
-                    !cloth(2.5) || cloth(-2.5)) {
-                    last = null
-                    continue
-                }
-                val start = last
-                if (start != null && hypot(start.xPx-p.xPx,start.yPx-p.yPx) < 32.0) add(InkSegment(start,p))
                 last = p
             }
         }

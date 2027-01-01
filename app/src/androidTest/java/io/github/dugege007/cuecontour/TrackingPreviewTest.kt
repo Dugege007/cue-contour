@@ -1,6 +1,11 @@
 package io.github.dugege007.cuecontour
 
+import android.content.Context
 import android.graphics.*
+import androidx.test.core.app.ApplicationProvider
+import io.github.dugege007.cuecontour.history.*
+import org.json.JSONObject
+import java.io.File
 import android.os.SystemClock
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -133,6 +138,56 @@ class TrackingPreviewTest {
             canvas.drawCircle(q.x,q.y,8f,paint)
         }
         return bmp
+    }
+
+    @Test fun fullRecordingAuthorizesOnlyDrawnMarksOnTheirExactSource() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tmp = File(context.cacheDir,newId())
+        try {
+            val archive = ClipArchive(TrainingLibrary(tmp))
+            val ticket = archive.prepare(ScanRound(newId(),1),ClipOptions(false,true,CaptureBatch()))
+            val dir = archive.data(ticket.clip.id)
+            val journal = CaptureJournal(dir,ticket.clip,JSONObject(),profile.table,"test",true)
+            val (shot,lock) = scene()
+            val view = preview(shot,lock)
+            val buffer = Yuv420(800,600)
+            val pixels = IntArray(800*600)
+            shot.bitmap.getPixels(pixels,0,800,0,0,800,600)
+            for ((i,pixel) in pixels.withIndex()) buffer.y[i] = Color.green(pixel).toByte()
+            buffer.u.fill(128.toByte())
+            buffer.v.fill(128.toByte())
+            val mux = ClipMux(ticket.file,0,false)
+            mux.use {
+                ControlledEncoder(mux,ControlledEncoder.videoFormat(800,600)).use { enc ->
+                    for (i in 1L..6L) {
+                        val e = Exposure(i,i*100_000_000L,SystemClock.elapsedRealtimeNanos(),requireNotNull(shot.crop),
+                            null,journal)
+                        journal.source(e)
+                        e.targetUs = (i-1L)*100_000L
+                        enc.video(buffer,requireNotNull(e.targetUs))
+                        // 第 4 帧故意迟到，送上同一张图也不能复用第 3 帧的标记。
+                        e.publish(view,SystemClock.elapsedRealtimeNanos())
+                        if (i == 3L) {
+                            ui.setContent { TrackingOverlay { view } }
+                            ui.waitForIdle()
+                            e.draw(800f,600f,2f)
+                        }
+                        if (i == 4L) e.draw(800f,600f,2f)
+                    }
+                    enc.finish()
+                }
+            }
+            assertTrue(journal.finish(ticket.file,mux.videoTimes,0,0,false))
+            val clip = requireNotNull(archive.finish(ticket.clip.id,false))
+            assertEquals(1,clip.summary?.marks)
+            assertTrue(clip.arAvailable)
+            val frames = File(dir,"frames.jsonl").readLines().map(::JSONObject)
+            assertEquals(3L,frames.single { it.getBoolean("draw") }.getLong("sourceId"))
+            assertEquals(6,frames.size)
+            val records = File(dir,"ar.jsonl").readLines().map(::JSONObject)
+            assertTrue(records[2].getJSONArray("rails16").length() > 0)
+            assertFalse(records[3].has("rails16"))
+        } finally { tmp.deleteRecursively() }
     }
 
     private fun scene(): Pair<FrozenFrame,TableAlignment> {

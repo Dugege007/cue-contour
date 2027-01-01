@@ -12,6 +12,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
@@ -34,6 +35,7 @@ internal fun SettingsScreen(
     skin: Skin, select: (Skin) -> Unit,
     profile: TableProfiles, selectTable: (TableProfiles) -> Unit,
     back: () -> Unit,
+    tools: () -> Unit,
     tables: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -109,6 +111,8 @@ internal fun SettingsScreen(
             style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant,
         )
+        RecordingSettings()
+        OutlinedButton(tools,Modifier.fillMaxWidth()) { Text("开发者选项") }
         StripeSettings()
     }
 }

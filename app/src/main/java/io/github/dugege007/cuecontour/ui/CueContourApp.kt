@@ -62,9 +62,17 @@ internal fun CueContourApp(
                 Home(currentSkin) { route -> controller.navigate(route) { launchSingleTop = true } }
             }
             composable(SETTINGS) {
-                SettingsScreen(currentSkin, changeSkin, currentProfile, changeProfile, home) {
+                SettingsScreen(currentSkin, changeSkin, currentProfile, changeProfile, home,
+                    tools={ controller.navigate("capture-tools") }) {
                     controller.navigate(TABLES) { launchSingleTop = true }
                 }
+            }
+            composable("capture-tools") {
+                CaptureTools({ controller.popBackStack() },{ controller.navigate("capture-scan") },
+                    { controller.navigate(HISTORY) })
+            }
+            composable("capture-scan") {
+                ScanScreen(currentProfile,{ controller.popBackStack() },fullData=true)
             }
             composable(TABLES) { TableShelf(currentProfile, back = { controller.popBackStack() }) }
             composable(PRACTICE) { PracticeScreen(currentProfile, home) }

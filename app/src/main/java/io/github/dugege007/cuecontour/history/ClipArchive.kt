@@ -18,11 +18,12 @@ import java.io.IOException
 
 internal data class VideoSpec(
     val durationMs: Long, val width: Int, val height: Int, val rotation: Int,
-    val bytes: Long, val declaredFps: Int?,
+    val bytes: Long, val declaredFps: Int?, val channels: Int = 0, val audioHz: Int = 0,
 ) {
     init {
         require(durationMs in 1..Int.MAX_VALUE.toLong() && width in 1..16384 && height in 1..16384)
         require(rotation in listOf(0, 90, 180, 270) && bytes > 0)
+        require(channels in 0..2 && if (channels == 0) audioHz == 0 else audioHz in 8000..192000)
     }
 
     val rotated get() = rotation == 90 || rotation == 270
@@ -33,8 +34,19 @@ internal data class VideoSpec(
 internal data class Clip(
     val id: String, val round: ScanRound, val created: Long,
     val spec: VideoSpec? = null, val interrupted: Boolean = false,
+    val options: ClipOptions? = null, val summary: ClipSummary? = null,
 ) {
     init { require(id.validId() && created > 0) }
+    val soundLabel get() = when (spec?.channels) {
+        2 -> "双声道"
+        1 -> "单声道"
+        else -> "无声"
+    }
+    val arAvailable get() = options?.ar == true && (summary?.marks ?: 0) > 0
+    val recordingLabel get() = listOfNotNull(
+        if (options?.full == true) "全数据" else null,soundLabel,
+        if (arAvailable) "AR" else if (options?.ar == true) "无有效标记" else "原画",
+    ).joinToString(" · ")
 }
 
 internal data class ClipTicket(val clip: Clip, val file: File, val byteLimit: Long)
@@ -52,13 +64,14 @@ internal class ClipArchive(private val store: TrainingLibrary) {
     fun video(id: String) = path(id, "mp4")
     private fun record(id: String) = path(id, "json")
 
-    fun prepare(round: ScanRound): ClipTicket = synchronized(lock) {
+    fun data(id: String) = path(id,"data")
+    fun prepare(round: ScanRound, options: ClipOptions? = null): ClipTicket = synchronized(lock) {
         if (!directory.isDirectory && !directory.mkdirs()) throw IOException("录像目录不可用")
         // 给索引、容器收尾和并行球局写入留出空间。文件上限随本次可用空间确定。
         val limit = store.available(directory) - 8L * 1024 * 1024
         if (limit < 1024 * 1024) throw NoClipSpace()
-        val clip = Clip(newId(), round, System.currentTimeMillis())
-        check(!record(clip.id).exists() && !video(clip.id).exists())
+        val clip = Clip(newId(), round, System.currentTimeMillis(), options=options)
+        check(!record(clip.id).exists() && !video(clip.id).exists() && !data(clip.id).exists())
         persist(clip)
         active.add(clip.id)
         ClipTicket(clip, video(clip.id), limit)
@@ -80,16 +93,38 @@ internal class ClipArchive(private val store: TrainingLibrary) {
         val file = video(clip.id)
         if (file.length() == 0L) {
             if (file.exists() && !file.delete()) throw IOException("空片段无法回收")
+            removeData(clip.id)
             AtomicFile(record(clip.id)).delete()
             return null
         }
         val metadata = try {
-            inspect(file)
+            inspect(file,clip.options?.audio == true)
         } catch (_: Exception) {
             // 可能是中断的片段。保留原文件和局次，允许在历史中单独移除。
             return null
         }
-        return clip.copy(spec = metadata, interrupted = interrupted).also { persist(it) }
+        val summary = summary(clip)
+        return clip.copy(spec=metadata,summary=summary,interrupted=interrupted ||
+            clip.options?.ar == true && summary == null ||
+            clip.options?.audio == true && metadata.channels == 0).also { persist(it) }
+    }
+
+    private fun summary(clip: Clip): ClipSummary? {
+        val options = clip.options?.takeIf { it.ar } ?: return null
+        val root = data(clip.id)
+        return runCatching {
+            val manifest = readJson(File(root,"manifest.json"))
+            require(manifest.getInt("schemaMajor") == 1 && manifest.getString("clipId") == clip.id)
+            require(ClipOptions.read(manifest.getJSONObject("options")) == options)
+            val files = manifest.getJSONObject("sizes")
+            val required = listOf("frames.jsonl","ar.jsonl","events.jsonl") +
+                if (options.full) listOf("imu.csv","calibration.json") else emptyList()
+            for (name in required) {
+                val file = File(root,name)
+                require(file.isFile && file.length() == files.getLong(name))
+            }
+            ClipSummary.read(manifest.getJSONObject("summary"))
+        }.getOrNull()
     }
 
     fun load(): ClipIndex = synchronized(lock) {
@@ -108,6 +143,8 @@ internal class ClipArchive(private val store: TrainingLibrary) {
                         else errors++
                     }
                     !media.isFile || media.length() != clip.spec.bytes -> clips.add(clip.copy(spec = null))
+                    clip.options?.ar == true && (clip.summary == null || summary(clip) != clip.summary) ->
+                        clips.add(clip.copy(interrupted=true,summary=null))
                     else -> clips.add(clip)
                 }
             } catch (_: Exception) {
@@ -137,13 +174,29 @@ internal class ClipArchive(private val store: TrainingLibrary) {
         read(index)
         val file = video(id)
         if (file.exists() && !file.delete()) throw IOException("录像文件无法移除")
+        removeData(id)
         AtomicFile(index).delete()
         check(!index.exists())
     }
 
+    private fun removeData(id: String) {
+        val dir = data(id)
+        if (!dir.exists()) return
+        check(dir.canonicalFile.parentFile == directory.canonicalFile && dir.canonicalFile.name == "$id.data")
+        // 仅在确认移除这段或空文件收尾时清理其私有附属资料。禁止追随目录外链接。
+        fun removeInside(item: File) {
+            check(item.canonicalFile.parentFile == item.parentFile?.canonicalFile && item.canonicalFile.name == item.name)
+            if (item.isDirectory) requireNotNull(item.listFiles()).forEach(::removeInside)
+            if (!item.delete()) throw IOException("录像附属资料无法移除")
+        }
+        removeInside(dir)
+    }
+
     private fun persist(clip: Clip) {
         val data = JSONObject().apply {
-            put("v", 1)
+            put("v", if (clip.options == null) 1 else 2)
+            put("options",clip.options?.json())
+            put("summary",clip.summary?.json())
             put("id", clip.id)
             put("created", clip.created)
             putRound(clip.round)
@@ -156,6 +209,10 @@ internal class ClipArchive(private val store: TrainingLibrary) {
                     put("rotation", spec.rotation)
                     put("bytes", spec.bytes)
                     put("fps", spec.declaredFps)
+                    if (clip.options != null) {
+                        put("channels",spec.channels)
+                        put("audioHz",spec.audioHz)
+                    }
                 })
             }
         }
@@ -164,13 +221,19 @@ internal class ClipArchive(private val store: TrainingLibrary) {
 
     private fun read(file: File): Clip {
         val data = readJson(file)
-        require(data.get("v") == 1 && file.nameWithoutExtension == data.getString("id"))
+        val modern = data.get("v") == 2
+        require((modern || data.get("v") == 1) && file.nameWithoutExtension == data.getString("id"))
+        val options = if (modern) ClipOptions.read(data.getJSONObject("options")) else null
+        val summary = if (modern && data.has("summary")) ClipSummary.read(data.getJSONObject("summary")) else null
         val metadata = if (!data.has("video")) null else data.getJSONObject("video").let {
             VideoSpec(it.getLong("duration"), it.getInt("width"), it.getInt("height"),
-                it.getInt("rotation"), it.getLong("bytes"), it.optInt("fps").takeIf { fps -> fps > 0 })
+                it.getInt("rotation"), it.getLong("bytes"), it.optInt("fps").takeIf { fps -> fps > 0 },
+                if (modern) it.getInt("channels") else 0,if (modern) it.getInt("audioHz") else 0).also { spec ->
+                require(spec.channels == 0 || options?.audio == true)
+            }
         }
         return Clip(data.getString("id"), requireNotNull(data.readRound()), data.getLong("created"),
-            metadata, data.getBoolean("interrupted"))
+            metadata, data.getBoolean("interrupted"),options,summary)
     }
 
     companion object {
@@ -190,13 +253,21 @@ internal class ClipArchive(private val store: TrainingLibrary) {
         }
 
         /** 检查实际媒体轨道和可解码帧。封装内帧率仅作标称参考，不能代替真机逐帧测量。 */
-        internal fun inspect(file: File): VideoSpec {
+        internal fun inspect(file: File, allowAudio: Boolean = false): VideoSpec {
+            var channels = 0
+            var rate = 0
             val extractor = MediaExtractor()
             val fps = try {
                 extractor.setDataSource(file.path)
                 val tracks = List(extractor.trackCount) { extractor.getTrackFormat(it) }
-                require(tracks.none { it.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true })
-                val video = tracks.first { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+                val sounds = tracks.filter { it.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+                require(sounds.size <= if (allowAudio) 1 else 0)
+                sounds.singleOrNull()?.let {
+                    channels = it.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    rate = it.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    require(channels in 1..2)
+                }
+                val video = tracks.single { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
                 runCatching { video.getInteger(MediaFormat.KEY_FRAME_RATE) }.getOrNull()?.takeIf { it > 0 }
             } finally {
                 extractor.release()
@@ -210,7 +281,7 @@ internal class ClipArchive(private val store: TrainingLibrary) {
                     value(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH).toInt(),
                     value(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT).toInt(),
                     reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toInt() ?: 0,
-                    file.length(), fps,
+                    file.length(), fps,channels,rate,
                 )
                 requireNotNull(firstFrame(reader)).recycle()
                 return spec

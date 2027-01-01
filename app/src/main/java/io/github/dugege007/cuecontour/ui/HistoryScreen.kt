@@ -381,6 +381,8 @@ private fun ClipCard(clip: Clip, archive: ClipArchive, open: () -> Unit) {
                     Text("$name  ·  ${timeLabel(spec.durationMs)}", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                     val size = if (spec.bytes < 1048576L) "${(spec.bytes + 1023) / 1024} KB"
                     else String.format(Locale.ROOT, "%.1f MB", spec.bytes / 1048576.0)
+                    Text(clip.recordingLabel,color=colors.primary,fontSize=13.sp)
+                    clip.options?.batch?.let { Text(it.label,fontSize=12.sp) }
                     Text("${spec.displayWidth} × ${spec.displayHeight}  ·  $size",
                         color = colors.onSurfaceVariant, fontSize = 13.sp)
                 }

@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Size
 import android.view.Surface
 import androidx.camera.core.*
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
@@ -26,6 +28,27 @@ internal class CameraFeed(context: Context) {
     // 只标识本次预览绑定，不携带设备信息，不跨采集来源复用。
     val stream = PreviewStream()
     val tracking = TrackingFeed(context)
+    private val evidence = CameraEvidence()
+    @Volatile private var recording: ScanRecording? = null
+    fun calibration() = CameraEvidence.calibration(observed?.cameraInfo)
+
+    fun start(session: ScanRecording) {
+        check(!closed && recording == null && ready && problem == null)
+        if (session.journal.full) {
+            evidence.journal = session.journal
+            tracking.sensors.record(session.journal)
+        }
+        recording = session
+    }
+
+    fun end(session: ScanRecording) {
+        if (recording !== session) return
+        recording = null
+        session.stop()
+        evidence.journal = null
+        tracking.sensors.record(null)
+    }
+
     private val main = ContextCompat.getMainExecutor(context)
     private val analyzer = Executors.newSingleThreadExecutor()
     private val future = ProcessCameraProvider.getInstance(context)
@@ -63,12 +86,14 @@ internal class CameraFeed(context: Context) {
     fun rotate(nextRotation: Int) {
         if (rotation == nextRotation) return
         rotation = nextRotation
+        recording?.journal?.event("ROTATE",reason=nextRotation.toString())
         tracking.restart()
         preview?.targetRotation = rotation
         analysis?.targetRotation = rotation
         // 录像方向由片段开始时固定，转屏时不重新绑定。
     }
 
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
     fun bind(
         owner: LifecycleOwner,
         view: PreviewView,
@@ -92,13 +117,16 @@ internal class CameraFeed(context: Context) {
                     )).build()
                 val live = Preview.Builder().setTargetRotation(rotation)
                     .setResolutionSelector(resolution).build()
-                val still = ImageAnalysis.Builder().setTargetRotation(rotation)
+                val analysisBuilder = ImageAnalysis.Builder().setTargetRotation(rotation)
                     .setResolutionSelector(resolution)
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                Camera2Interop.Extender(analysisBuilder).setSessionCaptureCallback(evidence)
+                val still = analysisBuilder.build()
                 preview = live
                 analysis = still
                 live.setSurfaceProvider(view.surfaceProvider)
                 still.setAnalyzer(analyzer) { image ->
+                    val exposure: Exposure?
                     val shot: CaptureRequest?
                     val frozen: FrozenFrame?
                     val work: (() -> TrackingPreview?)?
@@ -116,8 +144,14 @@ internal class CameraFeed(context: Context) {
                             frames = 0
                         } else frames++
                         shot = request()
+                        val current = recording
+                        exposure = try { current?.receive(image) } catch (_: RuntimeException) {
+                            current?.stop()
+                            null
+                        }
+                        if (shot != null) current?.journal?.event("SHUTTER",exposure?.id)
                         work = runCatching { tracking.prepare(image) }.getOrNull()
-                        if (shot == null && work == null) return@setAnalyzer
+                        if (shot == null && work == null && exposure == null) return@setAnalyzer
                         frozen = if (shot != null) runCatching {
                             if (shot.withTracking) TrackingPixels.capture(image) else FrozenFrame.capture(image)
                         }.getOrNull() else null
@@ -127,12 +161,14 @@ internal class CameraFeed(context: Context) {
                     // 相机缓冲先归还，随后才衡量本次拍摄的副本，不占用主线程。
                     if (closed) return@setAnalyzer
                     val next = work?.let { runCatching(it).getOrNull() }
+                    val readyNs = android.os.SystemClock.elapsedRealtimeNanos()
                     val clarity = if (shot?.choose == true && frozen != null) {
                         runCatching { FrameClarity.measure(frozen.photo()) }.getOrNull()
                     } else null
                     main.execute {
                         if (!closed) {
                             val shown = if (work != null) tracking.publish(next) else null
+                            exposure?.publish(shown,readyNs)
                             if (shot != null) complete(shot.ticket,frozen,clarity,shown)
                         }
                     }
@@ -159,8 +195,10 @@ internal class CameraFeed(context: Context) {
 
     fun close() {
         closed = true
+        recording?.let(::end)
         tracking.target(null)
         tracking.source(null)
+        tracking.sensors.close()
         analysis?.clearAnalyzer()
         observed?.cameraInfo?.cameraState?.removeObserver(cameraState)
         val cases = listOfNotNull(preview, analysis, video)

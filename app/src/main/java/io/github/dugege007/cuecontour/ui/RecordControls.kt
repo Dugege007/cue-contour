@@ -1,5 +1,9 @@
 package io.github.dugege007.cuecontour.ui
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import io.github.dugege007.cuecontour.history.ClipOptions
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -49,47 +53,105 @@ internal fun timeLabel(milliseconds: Long): String {
 @Composable
 internal fun rememberRecordControls(
     round: ScanRound, feed: CameraFeed?, preview: PreviewView?, live: Boolean, permission: Boolean,
-    armed: Boolean, arm: (Boolean) -> Unit,
+    armed: Boolean, table: TableSpec, options: ClipOptions, arm: (Boolean) -> Unit,
 ): RecordControls {
     val ctx = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val store = library()
     val archive = remember(store) { ClipArchive(store) }
+    val pref = remember(ctx) { RecordingPreferences(ctx) }
     val phase = ClipRecorder.phase
     val mine = ClipRecorder.owner == round
     val active = mine && phase != RecordingPhase.IDLE
     val busy = phase != RecordingPhase.IDLE
     val ready = feed?.ready == true && feed.problem == null
     val video = feed?.video
-    val frame = video?.resolutionInfo?.resolution
     val previous = ClipRecorder.message
+    val gate = remember { RecordPermissionGate() }
+    var selected by remember(round,options) { mutableStateOf(options) }
+    var request by remember { mutableStateOf<Long?>(null) }
+    var returned by remember { mutableStateOf(false) }
+    var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    var denied by remember(round) { mutableStateOf(false) }
     var feedback by remember(round) { mutableStateOf<String?>(null) }
-
-    fun start() {
-        if (video != null && ready && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            ClipRecorder.start(ctx, archive, round, video, preview?.display?.rotation ?: 0)
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        pref.permission(granted)
+        request?.let { id ->
+            gate.result(id,granted)
+            returned = true
+        }
+    }
+    fun armOnce(next: ClipOptions) {
+        if (!permission || busy || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        selected = next
+        arm(true)
+    }
+    fun begin() {
+        if (request != null || !resumed) return
+        when {
+            !options.audio -> armOnce(options)
+            ctx.canRecordSound() -> {
+                pref.permission(true)
+                armOnce(options)
+            }
+            pref.denied() -> denied = true
+            else -> {
+                request = gate.begin(round)
+                ask.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
     }
     DisposableEffect(round, lifecycle) {
         val listener = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) resumed = true
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                resumed = false
                 arm(false)
                 ClipRecorder.stop(round)
+            }
+            if (event == Lifecycle.Event.ON_STOP) {
+                gate.clear()
+                request = null
+                returned = false
+                denied = false
             }
         }
         lifecycle.addObserver(listener)
         onDispose {
+            gate.clear()
+            request = null
+            returned = false
             lifecycle.removeObserver(listener)
             ClipRecorder.stop(round)
         }
     }
-    LaunchedEffect(armed, ready, permission, feed?.problem, video) {
+    LaunchedEffect(returned,resumed,round) {
+        if (returned && resumed) {
+            val accepted = gate.consume(round,true,ctx.canRecordSound())
+            request = null
+            returned = false
+            if (accepted == true) armOnce(options)
+            if (accepted == false) denied = true
+        }
+    }
+    if (denied) {
+        AlertDialog(onDismissRequest={ denied = false },
+            title={ Text("麦克风未授权") },
+            text={ Text("可保留当前设置，只将这一段录成无声。也可在设置里重新授权。") },
+            confirmButton={ TextButton({ denied = false; armOnce(options.silent()) }) { Text("本段无声") } },
+            dismissButton={ TextButton({ denied = false }) { Text("取消") } })
+    }
+    LaunchedEffect(armed,ready,permission,feed?.problem,video,resumed) {
         if (!permission || feed?.problem != null) ClipRecorder.stop(round)
-        if (armed) {
+        if (armed && resumed) {
             when {
                 !permission || feed?.problem != null -> feedback = "相机不可用，请重扫后再试"
-                ready && video == null -> feedback = "当前相机不支持同时录像"
-                ready -> start()
+                ready && !selected.ar && video == null -> feedback = "当前相机不支持原画录像"
+                selected.audio && !ctx.canRecordSound() -> denied = true
+                ready && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) -> {
+                    ClipRecorder.start(ctx,archive,round,requireNotNull(feed),preview?.display?.rotation ?: 0,
+                        table,selected)
+                }
                 else -> {
                     delay(12000)
                     feedback = "相机未就绪，请重试"
@@ -103,26 +165,33 @@ internal fun rememberRecordControls(
     }
     LaunchedEffect(feedback) {
         if (feedback != null) {
-            delay(5000)
+            delay(6000)
             feedback = null
         }
     }
     val preparing = armed || (mine && phase == RecordingPhase.PREPARING)
     val saving = busy && (!mine || phase == RecordingPhase.SAVING)
+    val mode = if (options.full) "全数据" else if (options.ar) "原画 + AR" else "原画"
+    val sound = when {
+        !options.audio -> "无声"
+        !ctx.canRecordSound() -> "收音待授权"
+        options.stereo -> "优先双声道"
+        else -> "收音"
+    }
     val detail = when {
         saving -> "正在检查录像"
         preparing -> "正在准备相机"
-        active -> "相机原画 · 无声"
+        active -> ClipRecorder.mode
         feedback != null -> feedback.orEmpty()
         !permission -> "未获相机权限"
-        !live -> "录制相机原画 · 无声"
-        ready && video == null -> "当前设备仅支持扫描"
-        frame != null -> "无声录像 · ${frame.width} × ${frame.height}"
-        else -> "无声录像"
+        ready && video == null && !options.ar -> "当前设备仅支持扫描"
+        !live -> "$mode · $sound · 当前无实景标记"
+        else -> "$mode · $sound"
     }
     return RecordControls(
-        active, preparing, saving,
-        enabled = !saving && (active || armed || permission && (!live || ready && video != null)),
+        active,preparing,saving,
+        enabled = !saving && request == null && (active || armed ||
+            permission && (!live || ready && (video != null || options.ar))),
         message = detail,
         clipResult = previous.takeIf { mine && !busy && !armed },
     ) {
@@ -130,8 +199,7 @@ internal fun rememberRecordControls(
         when {
             armed -> arm(false)
             active -> ClipRecorder.stop(round)
-            live -> start()
-            else -> arm(true)
+            else -> begin()
         }
     }
 }
@@ -167,7 +235,7 @@ internal fun RecordButton(controls: RecordControls) {
 internal fun RecordingStatus(controls: RecordControls, modifier: Modifier = Modifier, single: Boolean = false) {
     val running = controls.active && !controls.saving && !controls.preparing
     val clock = if (running) timeLabel(ClipRecorder.elapsedMs) + "   " else ""
-    val message = if (single && running) "无声" else controls.message
+    val message = controls.message
     Text(clock + message, modifier.testTag("recordStatus"), fontSize = 12.sp, lineHeight = 16.sp,
         maxLines = if (single) 1 else Int.MAX_VALUE, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         color = if (running) Color(0xFFFFBABC) else Color(0xFFE3E3E9))

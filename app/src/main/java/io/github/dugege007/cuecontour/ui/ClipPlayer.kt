@@ -183,7 +183,7 @@ internal fun ClipPlayer(
         if (!full && !failed && spec != null) {
             val fps = spec.declaredFps?.let { " · 标称 $it fps" }.orEmpty()
             Text(
-                "无声原画 · ${spec.displayWidth} × ${spec.displayHeight}$fps",
+                "${clip.recordingLabel} · ${spec.displayWidth} × ${spec.displayHeight}$fps",
                 Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp,
             )
@@ -195,7 +195,7 @@ internal fun ClipPlayer(
         AlertDialog(
             onDismissRequest = { if (!deleting) confirm = false },
             title = { Text("删除这段录像？") },
-            text = { Text("只移除这段本机视频。已保存的球局和其他录像都会保留。") },
+            text = { Text("只移除这段本机视频和对应的回放、采集资料。已保存的球局和其他录像都会保留。") },
             confirmButton = {
                 TextButton({
                     if (!deleting) {

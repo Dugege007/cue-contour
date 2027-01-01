@@ -49,6 +49,13 @@ data class VideoSample(val index: Int, val ptsUs: Long, val input: VideoInput?, 
 object VideoTimeline {
     const val QUANTUM_US = 12L
 
+    /** 封装前先量化到整毫秒，避免某些 MP4 写入器合并相差很小的帧时长。
+     * 始终相对原点取整，误差不随片长累积。原始曝光另存，禁止从编码时间恢复 IMU 时刻。 */
+    fun encodeUs(relativeUs: Long): Long {
+        require(relativeUs in 0..Long.MAX_VALUE/1000)
+        return ((relativeUs+500)/1000)*1000
+    }
+
     fun verify(inputs: List<VideoInput>, outputUs: List<Long>, muxedUs: List<Long>): List<VideoSample> {
         val byTime = inputs.associateBy { it.ptsUs }
         fun unique(times: List<Long>) = times.all { it >= 0 } &&

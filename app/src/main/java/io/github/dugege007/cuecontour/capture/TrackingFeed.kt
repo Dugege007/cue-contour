@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
-import android.hardware.SensorManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -24,6 +23,7 @@ internal class TrackingPreview(
     val state: AlignmentState, val alignment: TableAlignment?, val bitmap: Bitmap?,
     balls: LiveBallFrame? = null,
 ) {
+    internal var exposure: Exposure? = null
     val balls = balls?.takeIf { it.info == alignment?.camera?.info }
     fun visible(now: Long) = now in deadlineNs-LIFETIME_NS..deadlineNs
     val canFreeze get() = alignment?.bedCorners?.size == 4 && balls?.moved != true
@@ -44,14 +44,19 @@ internal class TrackingPreview(
 
 /** 沿用唯一的 CameraX 分析器。会话替换、暂停或旋转后，即使后台计算稍后才完成也不能再画。 */
 internal class TrackingFeed(context: Context) {
-    private val manager = context.getSystemService(SensorManager::class.java)
+    val sensors = MotionSource(context)
     private val main = Handler(Looper.getMainLooper())
     private var table: TableSpec? = null
     private var lens: TrackingLens? = null
     @Volatile private var run: Session? = null
     var preview by mutableStateOf<TrackingPreview?>(null)
         private set
-    private val expire = Runnable { preview = null }
+    private val expire = Runnable { withdraw("expired") }
+
+    private fun withdraw(reason: String) {
+        preview?.exposure?.let { it.journal.event("CLEAR",it.id,reason) }
+        preview = null
+    }
 
     fun target(value: TableSpec?) {
         table = value
@@ -65,28 +70,17 @@ internal class TrackingFeed(context: Context) {
 
     fun restart() {
         main.removeCallbacks(expire)
-        preview = null
+        withdraw("reset")
         val old = run
         run = null
         if (old != null) {
-            manager?.unregisterListener(old)
+            sensors.track(null)
             old.close()
         }
         val spec = table ?: return
         val optics = lens ?: return
         val session = Session(spec,optics)
-        if (optics.realtime && optics.orientation != null && manager != null) {
-            for (type in listOf(Sensor.TYPE_GYROSCOPE,Sensor.TYPE_GRAVITY)) {
-                val sensor = manager.getDefaultSensor(type) ?: continue
-                // 缺传感器、拒绝注册或丢样时仍可使用视觉观测。
-                try {
-                    manager.registerListener(session,sensor,SensorManager.SENSOR_DELAY_GAME)
-                } catch (_: SecurityException) {
-                    manager.unregisterListener(session)
-                    break
-                }
-            }
-        }
+        if (optics.realtime && optics.orientation != null) sensors.track(session)
         run = session
     }
 
@@ -95,7 +89,9 @@ internal class TrackingFeed(context: Context) {
         val session = run ?: return null
         val received = SystemClock.elapsedRealtimeNanos()
         val time = image.imageInfo.timestamp
-        val start = if (session.lens.realtime) time else received
+        // 有的设备声明 REALTIME，但曝光戳在回调之后。此时只用接收时刻管撤画，停用惯性配对。
+        if (time > received) session.clockConsistent = false
+        val start = if (session.clockConsistent) time else received
         val deadline = start+TrackingPreview.LIFETIME_NS
         val copy = if (start in 0..received && received <= deadline) {
             try { TrackingPixels.copy(image) } catch (_: RuntimeException) { null }
@@ -116,6 +112,7 @@ internal class TrackingFeed(context: Context) {
         if (next != null && next.epoch !== run) return null
         main.removeCallbacks(expire)
         val now = SystemClock.elapsedRealtimeNanos()
+        withdraw("replaced")
         preview = next?.takeIf { it.visible(now) }
         val current = preview ?: return null
         main.postDelayed(expire,((current.deadlineNs-now)/1_000_000L).coerceAtLeast(1))
@@ -123,6 +120,7 @@ internal class TrackingFeed(context: Context) {
     }
 
     private class Session(val table: TableSpec, val lens: TrackingLens) : SensorEventListener {
+        var clockConsistent = lens.realtime
         private val motion = CameraMotion()
         private val worker = CoroutineScope(SupervisorJob()+Dispatchers.Default)
         private val balls = LiveBallTracker(table)
@@ -146,7 +144,7 @@ internal class TrackingFeed(context: Context) {
                 crop = frame.crop
             }
             val rotation = lens.degrees(frame.crop)
-            val result = tracker.observe(frame.photo,k,motion.takeIf { lens.realtime && rotation != null },
+            val result = tracker.observe(frame.photo,k,motion.takeIf { clockConsistent && rotation != null },
                 rotation ?: 0,lens.nominal)
             // 本帧只做局部复核，整桌重检由独立任务处理。没有待处理图像队列。
             val updated = balls.update(frame.photo,result.alignment) { read -> worker.launch { read() } }

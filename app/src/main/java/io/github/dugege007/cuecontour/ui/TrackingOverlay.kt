@@ -49,6 +49,7 @@ internal fun TrackingOverlay(latest: () -> TrackingPreview?) {
         }
         val s = minOf(size.width/image.width,size.height/image.height)
         val width = 1.8.dp.toPx()/s
+        frame.exposure?.draw(size.width,size.height,width)
         drawRect(Color.Black)
         withTransform({
             translate((size.width-image.width*s)/2,(size.height-image.height*s)/2)

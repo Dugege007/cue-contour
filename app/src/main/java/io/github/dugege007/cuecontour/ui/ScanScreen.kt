@@ -49,7 +49,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanState = viewModel()) {
+internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanState = viewModel(),
+    fullData: Boolean = false,
+) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val profile = scan.custom ?: default
@@ -131,7 +133,13 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
             feed?.tracking?.target(null)
         }
     }
-    val record = rememberRecordControls(scan.round, feed, preview, live, permission, armed) { armed = it }
+    val defaults = remember(context,fullData) { RecordingPreferences(context).read(fullData) }
+    val options = remember(defaults,scan.round) {
+        val batch = defaults.batch
+        if (batch == null) defaults else defaults.copy(batch=batch.copy(
+            game=(batch.game+scan.round.number-1).coerceIn(1,9999)))
+    }
+    val record = rememberRecordControls(scan.round,feed,preview,live,permission,armed,table,options) { armed = it }
     // 自动对齐不授予瞄准权限。实拍瞄准仍需独立验位与已确认的球局。
     val liveAim = scan.liveAim(feed?.takeIf { live && it.ready && it.problem == null }?.stream,profile)
     val registered = scan.aiming
@@ -220,7 +228,7 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
         } else if (live) {
             LiveScan(
                 feed, moving, profile, scan, denied, { if (adding) scan.cancel() else leave(ScanExit.HOME) }, record,
-                tracking = tracking,
+                tracking = tracking, fullData = fullData,
                 table = { chooseTable = true },
                 grant = { grant.launch(Manifest.permission.CAMERA) },
                 settings = {
@@ -393,7 +401,7 @@ internal fun previewTimedOut(waitingFor: PreviewStream?): Boolean {
 private fun LiveScan(
     feed: CameraFeed?, moving: Boolean?, profile: TableProfiles, scan: ScanState, denied: Boolean,
     back: () -> Unit, record: RecordControls, table: () -> Unit, grant: () -> Unit, settings: () -> Unit,
-    retry: () -> Unit, gallery: () -> Unit, tracking: Boolean,
+    retry: () -> Unit, gallery: () -> Unit, tracking: Boolean, fullData: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
     val adding = scan.supplementLive
@@ -428,8 +436,8 @@ private fun LiveScan(
                 ScreenHeader("补拍同一局",status,back,backLabel="返回原图")
                 return
             }
-            ScreenHeader(stringResource(R.string.scan), status, back) {
-                TextButton(table) {
+            ScreenHeader(if (fullData) "全数据录像" else stringResource(R.string.scan), status, back) {
+                TextButton(table,enabled=!record.active && !record.preparing && !record.saving) {
                     Text(when {
                         scan.reference != null -> "手选 · ${scan.table(profile).widthMm.mmText()}"
                         scan.rebuilding -> "新桌 · ${profile.table.widthMm.mmText()}"

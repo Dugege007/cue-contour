@@ -36,7 +36,9 @@ class VideoTimelineDeviceTest {
             mux.use {
                 ControlledEncoder(mux,ControlledEncoder.videoFormat(frame.width,frame.height)).use { encoder ->
                     for (i in 0..900) {
-                        val pts = clock.next(8_000_000_000L+1_000_000_000L*i/30)
+                        val raw = clock.next(8_000_000_000L+1_000_000_000L*i/30+(i%7)*62_500L)
+                        val pts = VideoTimeline.encodeUs(raw)
+                        assertTrue(kotlin.math.abs(pts-raw) <= 500)
                         if (i%89 == 77) continue
                         val serial = i+1
                         inputs += VideoInput(serial.toLong(),pts)

@@ -1,10 +1,11 @@
 package io.github.dugege007.cuecontour.capture
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import io.github.dugege007.cuecontour.core.TableSpec
 import androidx.camera.video.FileOutputOptions
-import androidx.camera.video.Recorder
 import androidx.camera.video.Recording
-import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.compose.runtime.*
 import androidx.core.content.ContextCompat
@@ -18,6 +19,8 @@ internal object ClipRecorder {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private class Active(val round: ScanRound, val archive: ClipArchive) {
         var recording: Recording? = null
+        var controlled: ScanRecording? = null
+        var quiet = false
         var ticket: ClipTicket? = null
         var finishing = false
         var cancelled = false
@@ -34,8 +37,12 @@ internal object ClipRecorder {
     var revision by mutableIntStateOf(0)
         private set
 
+    var mode by mutableStateOf("")
+        private set
+
     fun start(
-        context: Context, archive: ClipArchive, round: ScanRound, video: VideoCapture<Recorder>, rotation: Int,
+        context: Context, archive: ClipArchive, round: ScanRound, feed: CameraFeed, rotation: Int,
+        table: TableSpec, options: ClipOptions,
     ) {
         if (current != null) return
         val app = context.applicationContext
@@ -45,21 +52,64 @@ internal object ClipRecorder {
         phase = RecordingPhase.PREPARING
         elapsedMs = 0
         message = null
+        mode = ""
+        val video = feed.video
+        val calibration = if (options.full) feed.calibration() else org.json.JSONObject()
+        val preexisting = feed.tracking.preview?.alignment != null
         scope.launch {
             try {
-                val ticket = withContext(Dispatchers.IO) { archive.prepare(op.round) }
+                val ticket = withContext(Dispatchers.IO) { archive.prepare(op.round,options) }
                 op.ticket = ticket
                 if (op.cancelled) {
                     complete(op, true, "已取消录像")
                     return@launch
                 }
+                if (options.ar) {
+                    val journal = withContext(Dispatchers.IO) {
+                        @Suppress("DEPRECATION")
+                        val version = app.packageManager.getPackageInfo(app.packageName,0).versionName.orEmpty()
+                        CaptureJournal(archive.data(ticket.clip.id),ticket.clip,calibration,table,version,preexisting)
+                    }
+                    val session = ScanRecording(app,ticket,journal)
+                    op.controlled = session
+                    val ok = try {
+                        if (!op.cancelled) feed.start(session) else session.stop()
+                        withContext(Dispatchers.IO) {
+                            session.run { elapsed,channels ->
+                                scope.launch {
+                                    if (current === op && !op.cancelled && !op.finishing) {
+                                        mode = (if (options.full) "全数据" else "AR") + when (channels) {
+                                            2 -> " · 双声道"
+                                            1 -> " · 单声道"
+                                            else -> " · 无声"
+                                        }
+                                        phase = RecordingPhase.RECORDING
+                                        elapsedMs = elapsed
+                                    }
+                                }
+                            }
+                        }
+                    } finally {
+                        feed.end(session)
+                        withContext(Dispatchers.IO) { journal.close() }
+                    }
+                    op.quiet = session.quiet
+                    complete(op,!ok,if (op.cancelled && elapsedMs == 0L) "已取消录像" else session.failure)
+                    return@launch
+                }
+                requireNotNull(video)
                 val output = FileOutputOptions.Builder(ticket.file).setFileSizeLimit(ticket.byteLimit).build()
                 video.targetRotation = rotation
-                // 有意不启用录音，也不请求麦克风权限。
-                op.recording = video.output.prepareRecording(app, output)
-                    .start(ContextCompat.getMainExecutor(app)) { event ->
-                        if (current === op && !op.finishing) onEvent(op, event)
-                    }
+                val pending = video.output.prepareRecording(app,output)
+                if (options.audio) {
+                    if (ContextCompat.checkSelfPermission(app,Manifest.permission.RECORD_AUDIO) !=
+                        PackageManager.PERMISSION_GRANTED) throw AudioUnavailable()
+                    pending.withAudioEnabled()
+                }
+                mode = if (options.audio) "原画 · 收音" else "原画 · 无声"
+                op.recording = pending.start(ContextCompat.getMainExecutor(app)) { event ->
+                    if (current === op && !op.finishing) onEvent(op,event)
+                }
             } catch (_: NoClipSpace) {
                 complete(op, true, "可用空间不足，请清理空间后再录制")
             } catch (_: Exception) {
@@ -96,6 +146,7 @@ internal object ClipRecorder {
         op.cancelled = true
         phase = RecordingPhase.SAVING
         try {
+            op.controlled?.stop()
             op.recording?.stop()
         } catch (_: Exception) {
             complete(op, true, "录制中断，请在历史记录中检查")
@@ -114,8 +165,9 @@ internal object ClipRecorder {
                 val info = clip?.spec
                 when {
                     info == null -> failure
-                    interrupted -> "录制中断，可播放部分已保存"
-                    else -> "录像已保存 · ${info.displayWidth} × ${info.displayHeight}"
+                    interrupted || clip.interrupted -> "录制不完整，可播放部分已保存"
+                    op.quiet -> "已保存 · 有音轨，未检出声音信号"
+                    else -> "已保存 · ${clip.recordingLabel} · ${info.displayWidth} × ${info.displayHeight}"
                 }
             } catch (_: Exception) {
                 "未能确认保存结果，请在历史记录中检查"

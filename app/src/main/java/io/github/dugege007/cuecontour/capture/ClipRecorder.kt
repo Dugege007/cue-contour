@@ -55,7 +55,7 @@ internal object ClipRecorder {
         mode = ""
         val video = feed.video
         val calibration = if (options.full) feed.calibration() else org.json.JSONObject()
-        val preexisting = feed.tracking.preview?.alignment != null
+        val preexisting = feed.tracking.preview?.showing == true
         scope.launch {
             try {
                 val ticket = withContext(Dispatchers.IO) { archive.prepare(op.round,options) }

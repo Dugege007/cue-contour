@@ -146,6 +146,22 @@ internal fun CaptureTools(back: () -> Unit, scan: () -> Unit, records: () -> Uni
                 label={ Text(type.label) })
         }
         RecordingSettings(full=true)
+        val trials = remember(context) { ScanTrials(context) }
+        var toggles by remember { mutableStateOf(ScanTrial.entries.associateWith(trials::enabled)) }
+        Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainer) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text("扫描试验",style=MaterialTheme.typography.titleMedium)
+                for (item in ScanTrial.entries) {
+                    if (item == ScanTrial.DISTANCES && toggles[ScanTrial.LOCAL] != true) continue
+                    ToggleLine(item.title,item.name,toggles.getValue(item)) {
+                        trials.save(item,it)
+                        toggles = toggles + (item to it)
+                    }
+                }
+                Text("下次进入扫描时生效。近景球距仅在重见四边并核对后参与微调，实桌精度待验证。",
+                    color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+            }
+        }
         Button(scan,Modifier.fillMaxWidth().heightIn(min=54.dp)) { Text("全数据录像") }
         Text("进入后点「录像」开始。建议先录再找桌，保留初始化过程。",style=MaterialTheme.typography.bodySmall)
     }

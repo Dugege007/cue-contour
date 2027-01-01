@@ -3,19 +3,23 @@ package io.github.dugege007.cuecontour.core
 import kotlin.math.*
 
 /** image 和 radiusPx 已经用当前实时位姿重投影，并经过本帧局部像素复核。 */
-class LiveBall internal constructor(val image: ImagePoint, val radiusPx: Double, val evidence: BallEvidence)
+class LiveBall internal constructor(
+    val image: ImagePoint, val radiusPx: Double, val evidence: BallEvidence,
+    val track: BallTrack? = null,
+)
 
 class LiveBallFrame internal constructor(
     val info: FrameInfo, val visible: List<LiveBall>, val views: Int,
     val sampled: Boolean, val moved: Boolean, private val table: TableSpec,
     /** 受摆法约束的临时像素提示。与 visible 分开，定格时不采纳。 */
     val rackHints: List<ImagePoint> = emptyList(),
+    val continuity: FrameContinuity? = null,
 ) {
     val repeated get() = visible.count { it.evidence.views >= 2 }
 
     /** 新快门必须重新看到这颗球。仅改未确认的初始坐标，不添加漏球，不更改类别或后续手工编辑。 */
     fun refine(current: FrameInfo, spec: TableSpec, found: List<LocatedBall>): List<LocatedBall> {
-        if (moved || current.timestampNs != info.timestampNs || !spec.sameGeometry(table) || found.isEmpty()) return found
+        if (continuity?.local == true || moved || current.timestampNs != info.timestampNs || !spec.sameGeometry(table) || found.isEmpty()) return found
         val d = table.ballDiameterMm
         val stable = visible.map { it.evidence }.filter { it.views >= 2 && it.spreadMm <= .24*d }
         if (stable.isEmpty()) return found

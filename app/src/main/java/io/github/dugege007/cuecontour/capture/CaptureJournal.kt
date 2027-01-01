@@ -36,7 +36,7 @@ internal class Exposure(
         }
         val record = ArRecord(linked?.state,linked?.alignment,linked?.balls,readyNs,SystemClock.elapsedRealtimeNanos())
         if (record.marked) linked?.exposure = this
-        if (journal.full) journal.analysis(this,record,linked?.epoch)
+        if (journal.full) journal.analysis(this,record,linked?.series)
         else if (record.marked) displayed = record
     }
 

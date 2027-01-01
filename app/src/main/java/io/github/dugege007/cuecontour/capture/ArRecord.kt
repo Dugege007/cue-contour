@@ -44,7 +44,16 @@ internal class ArRecord(
             val evidence = dot.evidence
             circles.put(JSONArray().put(q(dot.image.xPx)).put(q(dot.image.yPx)).put(q(dot.radiusPx))
                 .put(if (evidence.views >= 2) 1 else 0))
-            if (full) detail.put(JSONObject().put("id",evidence.ball.id).put("views",evidence.views)
+            if (full) detail.put(JSONObject().put("id",evidence.ball.id).apply {
+                dot.track?.let { track ->
+                    put("track",track.key).put("observedNs",track.observedNs).put("anchorNs",track.anchorNs)
+                        .put("edgeQuality",track.quality).put("recovered",track.recovered)
+                    track.clearance?.let { gap ->
+                        put("priorGap",JSONObject().put("side",gap.side).put("mm",gap.gapMm)
+                            .put("allowanceMm",gap.allowanceMm).put("measuredNs",gap.measuredNs))
+                    }
+                }
+            }.put("views",evidence.views)
                 .put("spreadMm",evidence.spreadMm).put("class",evidence.ball.kind.name)
                 .put("xMm",evidence.ball.center.xMm).put("yMm",evidence.ball.center.yMm))
         }
@@ -52,6 +61,14 @@ internal class ArRecord(
         if (full) {
             result.put("balls",detail).put("moved",balls?.moved).put("sampled",balls?.sampled)
                 .put("views",balls?.views)
+            balls?.continuity?.let { frame ->
+                val pairs = JSONArray()
+                for (pair in frame.relations) pairs.put(JSONObject().put("a",pair.first).put("b",pair.second)
+                    .put("distanceMm",pair.distanceMm).put("weight",pair.weight).put("evidenceNs",JSONArray(pair.sources)))
+                result.put("local",frame.local).put("reason",frame.reason).put("turn",frame.usedTurn)
+                    .put("mapVersion",frame.version).put("rejected",frame.rejected)
+                    .put("adjusted",frame.applied).put("relations",pairs)
+            }
             alignment?.let { lock ->
                 val c = lock.camera
                 val k = c.optics

@@ -24,9 +24,17 @@ internal class TrackingPreview(
     balls: LiveBallFrame? = null,
 ) {
     internal var exposure: Exposure? = null
-    val balls = balls?.takeIf { it.info == alignment?.camera?.info }
+    internal var series: Any = epoch
+    val balls = balls?.takeIf {
+        if (alignment != null) it.info == alignment.camera.info
+        else it.continuity?.local == true && it.visible.isNotEmpty() && bitmap != null &&
+            it.info.widthPx == bitmap.width && it.info.heightPx == bitmap.height &&
+            state in setOf(AlignmentState.FIND_TABLE,AlignmentState.STABILIZING)
+    }
+    val local get() = balls?.continuity?.local == true
+    val showing get() = alignment != null || local
     fun visible(now: Long) = now in deadlineNs-LIFETIME_NS..deadlineNs
-    val canFreeze get() = alignment?.bedCorners?.size == 4 && balls?.moved != true
+    val canFreeze get() = !local && alignment?.bedCorners?.size == 4 && balls?.moved != true
 
     fun freeze(frame: FrozenFrame): TrackedShot? {
         val lock = alignment ?: return null
@@ -45,6 +53,7 @@ internal class TrackingPreview(
 /** 沿用唯一的 CameraX 分析器。会话替换、暂停或旋转后，即使后台计算稍后才完成也不能再画。 */
 internal class TrackingFeed(context: Context) {
     val sensors = MotionSource(context)
+    private val settings = ScanTrials(context)
     private val main = Handler(Looper.getMainLooper())
     private var table: TableSpec? = null
     private var lens: TrackingLens? = null
@@ -79,7 +88,7 @@ internal class TrackingFeed(context: Context) {
         }
         val spec = table ?: return
         val optics = lens ?: return
-        val session = Session(spec,optics)
+        val session = Session(spec,optics,settings)
         if (optics.realtime && optics.orientation != null) sensors.track(session)
         run = session
     }
@@ -101,9 +110,13 @@ internal class TrackingFeed(context: Context) {
             if (run !== session || copy == null || SystemClock.elapsedRealtimeNanos() > deadline) return@calculate null
             val (reading,balls) = session.analyze(copy,k)
             if (run !== session || SystemClock.elapsedRealtimeNanos() > deadline) return@calculate null
-            val bitmap = if (reading.alignment == null) null else
+            val bitmap = if (reading.alignment == null && balls?.continuity?.local != true) null else
                 Bitmap.createBitmap(copy.argb,copy.info.widthPx,copy.info.heightPx,Bitmap.Config.ARGB_8888)
-            TrackingPreview(session,deadline,copy.crop,reading.state,reading.alignment,bitmap,balls)
+            // 局部观测能证明球缘，不能证明本帧三边解。整桌重检回来后再恢复库线与快门。
+            val view = if (balls?.continuity?.local == true)
+                TrackingPreview(session,deadline,copy.crop,AlignmentState.FIND_TABLE,null,bitmap,balls)
+            else TrackingPreview(session,deadline,copy.crop,reading.state,reading.alignment,bitmap,balls)
+            view.also { it.series = session.series }
         }
     }
 
@@ -119,11 +132,16 @@ internal class TrackingFeed(context: Context) {
         return current
     }
 
-    private class Session(val table: TableSpec, val lens: TrackingLens) : SensorEventListener {
+    private class Session(val table: TableSpec, val lens: TrackingLens, settings: ScanTrials) : SensorEventListener {
         var clockConsistent = lens.realtime
         private val motion = CameraMotion()
         private val worker = CoroutineScope(SupervisorJob()+Dispatchers.Default)
-        private val balls = LiveBallTracker(table)
+        private val follow = settings.enabled(ScanTrial.LOCAL)
+        private val refine = settings.enabled(ScanTrial.DISTANCES)
+        private var balls = ScanContinuity(table,applyRelations=refine)
+        private var baseline = LiveBallTracker(table)
+        var series = Any()
+            private set
         private var tracker = LiveTableTracker(table)
         private var crop: FrameCrop? = null
         fun close() = worker.cancel()
@@ -141,13 +159,19 @@ internal class TrackingFeed(context: Context) {
         fun analyze(frame: TrackingPixels, k: CameraIntrinsics?): Pair<AlignmentResult,LiveBallFrame?> {
             if (frame.crop != crop) {
                 tracker = LiveTableTracker(table)
+                balls = ScanContinuity(table,applyRelations=refine)
+                baseline = LiveBallTracker(table)
+                series = Any()
                 crop = frame.crop
             }
             val rotation = lens.degrees(frame.crop)
             val result = tracker.observe(frame.photo,k,motion.takeIf { clockConsistent && rotation != null },
                 rotation ?: 0,lens.nominal)
             // 本帧只做局部复核，整桌重检由独立任务处理。没有待处理图像队列。
-            val updated = balls.update(frame.photo,result.alignment) { read -> worker.launch { read() } }
+            val submit: (() -> Unit) -> Unit = { read -> worker.launch { read() } }
+            val updated = if (follow) balls.update(frame.photo,result,
+                motion.takeIf { clockConsistent && rotation != null },rotation ?: 0,submit)
+            else baseline.update(frame.photo,result.alignment,submit)
             return result to updated
         }
     }

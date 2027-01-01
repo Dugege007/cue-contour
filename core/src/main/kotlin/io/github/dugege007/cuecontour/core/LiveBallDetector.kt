@@ -92,7 +92,7 @@ internal object LiveBallDetector {
     }
 
     /** 扫描线与球心平面相交的区间。使用 3、4 倒角距离，只在该区间计算两趟。 */
-    private fun distance(grid: Grid, polygon: List<ImagePoint>, felt: Cloth): IntArray {
+    internal fun distance(grid: Grid, polygon: List<ImagePoint>, felt: Cloth): IntArray {
         val w = grid.w
         val left = IntArray(grid.h)
         val right = IntArray(grid.h)

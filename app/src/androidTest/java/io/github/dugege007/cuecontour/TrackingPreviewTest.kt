@@ -140,6 +140,51 @@ class TrackingPreviewTest {
         return bmp
     }
 
+    @Test fun lossOfRailsCanShowObservedBallEdgesButNeverFreezeOrRecordOldRails() {
+        val tracker = LiveTableTracker(profile.table)
+        val map = ScanContinuity(profile.table)
+        val crop = FrameCrop(0,0,800,600,0)
+        val epoch = Any()
+        val bmp = tableImage(630.0)
+        val data = IntArray(800*600)
+        bmp.getPixels(data,0,800,0,0,800,600)
+        for (i in 1..6) {
+            val info = FrameInfo(i*100_000_000L,800,600)
+            val photo = TablePhoto(info,data)
+            val result = tracker.observe(photo,CameraIntrinsics(info,640.0,640.0,400.0,300.0))
+            map.update(photo,result)
+        }
+        // 同一颗球与周边台呢保留，四周库线、袋口全部出画。
+        val color = 0xff52b758.toInt()
+        for (index in data.indices) if (data[index] != Color.WHITE && data[index] != Color.RED) data[index] = color
+        val stamp = 700_000_000L
+        val info = FrameInfo(stamp,800,600)
+        val image = Bitmap.createBitmap(data,800,600,Bitmap.Config.ARGB_8888)
+        val photo = TablePhoto(info,data)
+        val result = tracker.observe(photo,CameraIntrinsics(info,640.0,640.0,400.0,300.0))
+        assertNull(result.alignment)
+        val balls = requireNotNull(map.update(photo,result))
+        val view = TrackingPreview(epoch,SystemClock.elapsedRealtimeNanos()+TrackingPreview.LIFETIME_NS,crop,
+            result.state,null,image,balls)
+        assertTrue(view.showing)
+        assertTrue(view.local)
+        assertFalse(view.canFreeze)
+        assertNull(view.freeze(FrozenFrame(image,info,Origin.STILL,crop)))
+        val record = ArRecord(result.state,null,view.balls,stamp,stamp+10L)
+        assertTrue(record.marked)
+        val dev = record.encode(7L,true,crop)
+        assertTrue(dev.getBoolean("local"))
+        assertFalse(dev.has("eyeMm"))
+        assertEquals(0,dev.getJSONArray("rails16").length())
+        assertEquals(2,dev.getJSONArray("balls").length())
+        val ordinary = record.encode(7L,false,crop)
+        assertFalse(ordinary.has("balls"))
+        assertEquals(2,ordinary.getJSONArray("circles16").length())
+        assertFalse(TrackingPreview(epoch,stamp,crop,result.state,null,null,balls).showing)
+        val empty = TablePhoto(info.copy(timestampNs=800_000_000L),IntArray(800*600) { color })
+        assertNull(map.update(empty,tracker.observe(empty)))
+    }
+
     @Test fun fullRecordingAuthorizesOnlyDrawnMarksOnTheirExactSource() = renderFixture(false)
     @Test fun stereoAudioSurvivesArExportAndCanBeRemovedOnBothCopies() = renderFixture(true)
 

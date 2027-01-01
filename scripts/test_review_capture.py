@@ -71,6 +71,12 @@ class CaptureTest(unittest.TestCase):
         self.assertIn('"events":[[0.0,0],[10.0,null]]', (path / "review.html").read_text(encoding="utf-8"))
         self.assertTrue((path.parent.parent / "report.json").exists())
 
+    def test_ordinary_graphics_need_no_developer_status(self):
+        self.parts["ar.jsonl"] = self.parts["ar.jsonl"].replace(b'"state":"TRACKING",', b"")
+        info, _ = self.run_check()
+        self.assertEqual(info["authorized"], 1)
+        self.assertEqual(info["imu"], {})
+
     def test_paths_rejected_before_extraction(self):
         for path in ("../x.mp4", "clips/"+self.id+"/../../x.mp4", "clips/"+self.id+"/C:\\x.mp4"):
             with self.subTest(path=path), self.assertRaises(ValueError):

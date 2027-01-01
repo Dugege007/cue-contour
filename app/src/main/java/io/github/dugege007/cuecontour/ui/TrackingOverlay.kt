@@ -25,24 +25,26 @@ import java.util.Locale
 internal data class TrackingStatus(val title: String, val hint: String, val canFreeze: Boolean)
 
 internal fun TrackingPreview?.status() =
-    TrackingStatus(this?.alignment.poseLabel(),trackingMessage(),this?.canFreeze == true)
+    if (this?.local == true) TrackingStatus("局部跟随 · ${balls?.visible?.size} 颗",
+        "球缘已核对 · 位置沿用上次估算，暂按静止",false)
+    else TrackingStatus(this?.alignment.poseLabel(),trackingMessage(),this?.canFreeze == true)
 
 /** 绘制时读取同一帧的底图和投影。持续跟随时只重绘，不按相机帧率重新组合界面。 */
 @Composable
 internal fun TrackingOverlay(latest: () -> TrackingPreview?) {
     val showing = remember(latest) {
-        derivedStateOf(structuralEqualityPolicy()) { latest()?.alignment != null }
+        derivedStateOf(structuralEqualityPolicy()) { latest()?.showing == true }
     }
     if (!showing.value) return
     val path = remember { Path() }
     Canvas(Modifier.fillMaxSize().testTag("tableAlignment")) {
         val frame = latest() ?: return@Canvas
         if (!frame.visible(SystemClock.elapsedRealtimeNanos())) return@Canvas
-        val lock = frame.alignment ?: return@Canvas
+        val lock = frame.alignment
         val image = frame.bitmap?.asImageBitmap() ?: return@Canvas
         path.reset()
         var previous: ImagePoint? = null
-        for ((a,b) in lock.strokes) {
+        for ((a,b) in lock?.strokes.orEmpty()) {
             if (a != previous) path.moveTo(a.xPx.toFloat(),a.yPx.toFloat())
             path.lineTo(b.xPx.toFloat(),b.yPx.toFloat())
             previous = b

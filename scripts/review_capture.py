@@ -191,7 +191,8 @@ def analyze(dir_):
     for item in records(dir_ / "ar.jsonl"):
         number = item["sourceId"]
         require(number in known and number not in views and item["style"] == 1, "AR 编号未知、重复或样式未知")
-        require(re.fullmatch("[A-Z_]{1,48}", item["state"]), "分析状态无效")
+        if meta["options"].get("batch") or "state" in item:
+            require(re.fullmatch("[A-Z_]{1,48}", item["state"]), "分析状态无效")
         views[number] = item
     draws = {}
     for item in events:

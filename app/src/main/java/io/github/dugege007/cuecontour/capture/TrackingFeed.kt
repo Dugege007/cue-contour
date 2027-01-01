@@ -115,6 +115,7 @@ internal class TrackingFeed(context: Context) {
             if (run !== session || copy == null || SystemClock.elapsedRealtimeNanos() > deadline) return@calculate null
             val (reading,balls,numbers) = session.analyze(copy,k,patches)
             if (run !== session || SystemClock.elapsedRealtimeNanos() > deadline) return@calculate null
+            if (session.rejectsAlignment() && balls?.continuity?.local != true) return@calculate null
             val bitmap = if (reading.alignment == null && balls?.continuity?.local != true) null else
                 Bitmap.createBitmap(copy.argb,copy.info.widthPx,copy.info.heightPx,Bitmap.Config.ARGB_8888)
             // 局部观测能证明球缘，不能证明本帧三边解。整桌重检回来后再恢复库线与快门。
@@ -152,6 +153,7 @@ internal class TrackingFeed(context: Context) {
         private var tracker = LiveTableTracker(table)
         private var crop: FrameCrop? = null
         fun close() = worker.cancel()
+        fun rejectsAlignment() = follow && !balls.alignmentAccepted
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         override fun onSensorChanged(event: SensorEvent) {
             val (x,y,z) = event.values

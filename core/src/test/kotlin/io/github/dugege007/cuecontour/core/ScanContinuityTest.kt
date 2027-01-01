@@ -58,6 +58,83 @@ class ScanContinuityTest {
         return assertNotNull(view(segment=first,pixelError=4.0)).visible.map { it.track!!.key }
     }
 
+
+    private val row = listOf(
+        TablePoint(300.0,970.0),TablePoint(600.0,1070.0),TablePoint(940.0,1120.0),
+        TablePoint(360.0,1350.0),TablePoint(630.0,1410.0),TablePoint(860.0,1550.0))
+    private var frameNs = 0L
+    private fun group(
+        segment: Any?, error: Vec = Vec(.0,.0), blocked: Int? = null, blank: Boolean = false,
+        lensShift: Double = .0,
+    ): LiveBallFrame? {
+        frameNs += 40_000_000L
+        val info = FrameInfo(frameNs,640,480)
+        val lens = CameraIntrinsics(info,630.0,630.0,320.0,240.0)
+        fun pose(x: Double) = PoseCamera.known(lens,ModelPoint(630.0+x,1270.0,diameter*.5*(1+630/13.0)),
+            Vec3(1.0,.0,.0),Vec3(.0,1.0,.0))
+        val camera = pose(.0)
+        val pixels = IntArray(640*480) { felt }
+        val dots = row.mapIndexed { i,b ->
+            val p = requireNotNull(camera.project(b.atHeight(diameter*.5)))
+            val x = p.xPx.toInt()
+            val y = p.yPx.toInt()
+            for (u in x-18..x+18) for (v in y-18..y+18) {
+                if (i == blocked) {
+                    if (!blank) pixels[v*640+u] = 0xff252225.toInt()
+                } else if (hypot(u+.5-p.xPx,v+.5-p.yPx) < 13) pixels[v*640+u] = colors[i%3]
+            }
+            LiveBall(p,13.0,BallEvidence(Ball("test$i",BallKind.UNKNOWN,b+error),2,1.0,false))
+        }
+        val photo = TablePhoto(info,pixels)
+        val lock = segment?.let { TableAlignment(pose(lensShift),emptyList(),3,5,false,false,CameraMove.STILL,null,
+            emptyList(),it,ClothAssist.clothTone(felt),spec) }
+        val result = AlignmentResult(if (segment == null) AlignmentState.FIND_TABLE else AlignmentState.TRACKING,lock)
+        return if (lensShift != .0) scan.update(photo,result)
+            else scan.combine(photo,result,lock?.let { LiveBallFrame(info,dots,2,false,false,spec) })
+    }
+
+    @Test fun missingSearchWindowNeverDrawsAndCannotBridgeEmptyClothOrTimeout() {
+        group(first)
+        val key = group(first)!!.visible[2].track!!.key
+        val hidden = assertNotNull(group(null,blocked=2))
+        assertEquals(5,hidden.visible.size)
+        assertFalse(hidden.visible.any { it.track?.key == key })
+        val back = assertNotNull(group(null))
+        assertTrue(back.visible.any { it.track?.key == key })
+        for (i in 0..5) assertFalse(group(null,blocked=2)!!.visible.any { it.track?.key == key })
+        assertFalse(group(null)!!.visible.any { it.track?.key == key })
+        group(first)
+        val fresh = group(first)!!.visible[2].track!!.key
+        assertFalse(group(null,blocked=2,blank=true)!!.visible.any { it.track?.key == fresh })
+        assertFalse(group(null)!!.visible.any { it.track?.key == fresh })
+    }
+
+    @Test fun suddenShortRailJumpCannotClearAGroupStillVisibleAtItsPreviousPixels() {
+        group(first)
+        val before = group(first)!!.visible.map { it.track!!.key }
+        val current = assertNotNull(group(first,lensShift=110.0))
+        assertFalse(scan.alignmentAccepted)
+        assertTrue(current.continuity!!.local)
+        assertEquals(before.toSet(),current.visible.map { it.track!!.key }.toSet())
+    }
+
+    @Test fun smallSharedReanchorErrorMayLinkIdsButDoesNotTranslateCoordinates() {
+        group(first)
+        val before = group(first)!!.visible.map { it.track!!.key }
+        assertTrue(group(null)!!.continuity!!.local)
+        val offset = Vec(-4.0,29.0)
+        val reset = group(back,error=offset)!!
+        assertEquals(before,reset.visible.map { it.track!!.key })
+        assertEquals(row.map { it+offset },reset.visible.map { it.evidence.ball.center })
+    }
+
+    @Test fun darkColoredBallBesideBlackCannotHandOverItsIdentityToBlack() {
+        val ink = SurfaceKey(75.0,106.0,85.0,.07,.65)
+        val dark = SurfaceKey(62.0,69.0,64.0,.07,.0)
+        assertTrue(ink.difference(dark) > .55)
+        assertTrue(ink.difference(ink.copy(pigment=.52)) < .08)
+    }
+
     @Test fun closeFramesCorrectOnlyTheGroupOnReturnAndDoNotVoteTwice() {
         val ids = init()
         var peak: LiveBallFrame? = null
@@ -224,6 +301,19 @@ class ScanContinuityTest {
         begin()
         assertTrue(map.resolve(a,flipped).isEmpty())
         assertTrue(map.resolve(lock(1_160_000_000L,Any()),flipped).isEmpty())
+        begin()
+        val stableLock = lock(4_250_000_000L)
+        map.reset()
+        map.retain(lock(100_000_000L,first),landmarks)
+        map.local(400_000_000L,setOf(0L,1L))
+        map.blind(lock(500_000_000L).camera.info)
+        assertTrue(map.resolve(stableLock,flipped).isEmpty())
+        assertEquals(6,map.resolve(lock(4_290_000_000L),flipped).size)
+        map.retain(lock(100_000_000L,first),landmarks)
+        map.local(400_000_000L,setOf(0L))
+        map.blind(lock(500_000_000L).camera.info)
+        assertTrue(map.resolve(stableLock,flipped).isEmpty())
+        assertTrue(map.resolve(lock(4_290_000_000L),flipped).isEmpty())
         begin()
         val changed = flipped.mapIndexed { i,v -> if (i < 2) v.copy(at=v.at+Vec(40.0,.0)) else v }
         assertTrue(map.resolve(a,changed).isEmpty())

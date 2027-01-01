@@ -77,14 +77,15 @@ object ReplayCapture {
                 val result = tracker.observe(photo,k,motion,deg)
                 val seen = if (follow) near.update(photo,result,motion,deg) else whole.update(photo,result.alignment)
                 val local = seen?.continuity?.local == true
-                val lock = result.alignment.takeUnless { local }
+                val lock = result.alignment.takeUnless { local || follow && !near.alignmentAccepted }
                 val balls = seen?.takeIf { lock != null || local }
                 val dots = balls?.visible.orEmpty()
                 val id = if (numbers) identities(photo,dots,seen?.moved == true || result.state in setOf(
                     AlignmentState.TOO_FAST,AlignmentState.MULTIPLE,AlignmentState.INCONSISTENT)) else "[]"
                 val mark = graphics(lock,balls)
+                val effective = if (follow && !near.alignmentAccepted) AlignmentState.STABILIZING else result.state
                 val usedGyro = lock?.gyro == true || balls?.continuity?.usedTurn == true
-                output.println("""{"sample":${index++},"stamp":$stamp,"state":"${result.state}","local":$local,"edges":${lock?.edges ?: 0},"gyro":$usedGyro,"gravity":${lock?.gravity == true},"lens":${k != null},"mark":$mark,"subjects":$id}""")
+                output.println("""{"sample":${index++},"stamp":$stamp,"state":"$effective","local":$local,"edges":${lock?.edges ?: 0},"gyro":$usedGyro,"gravity":${lock?.gravity == true},"lens":${k != null},"mark":$mark,"subjects":$id}""")
                 check(!output.checkError())
                 last = stamp
             }

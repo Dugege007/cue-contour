@@ -21,7 +21,7 @@ data class BallSurface(
     }
 
     companion object {
-        const val VERSION = 1
+        const val VERSION = 2
         internal fun circular(a: Double, b: Double) = min(abs(a-b),360-abs(a-b))
 
         fun measure(photo: TablePhoto, at: ImagePoint, radiusPx: Double): BallSurface? {
@@ -96,10 +96,22 @@ data class BallSurface(
             val connected = (0 until 16).count { a ->
                 (0..2).all { pale[(a+it)%16] >= enough && pale[(a+it)%16] > colored[(a+it)%16] }
             }
+            // 单侧大片高光可能占据半个球面。白面须分处两个方向，彩带也须在相对的边缘出现。
+            fun edge(i: Int, light: Boolean): Boolean {
+                val n = i%16
+                val a = if (light) pale[n] else colored[n]
+                val b = if (light) colored[n] else pale[n]
+                return a >= enough && a > b
+            }
+            fun across(light: Boolean) = (0 until 16).any { i ->
+                edge(i,light) && edge(i+1,light) && (7..9).any { j ->
+                    edge(i+j,light) && edge(i+j+1,light)
+                }
+            }
             val band = when {
                 // 白色必须在外圈连成弧段，孤立号码底、中央高光或仅见白面都不足以判花色。
                 rimWhite >= 4 && connected >= 2 && rimColor >= 2 && whiteRatio >= .20 &&
-                    paint >= .15 -> PaintBand.STRIPE
+                    paint >= .15 && across(true) && across(false) -> PaintBand.STRIPE
                 rimColor >= 12 && paint >= .63 && rimWhite <= 2 && whiteRatio <= .224 -> PaintBand.SOLID
                 else -> PaintBand.UNCLEAR
             }

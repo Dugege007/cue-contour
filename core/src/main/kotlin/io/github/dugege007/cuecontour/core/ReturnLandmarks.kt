@@ -10,6 +10,7 @@ internal class ReturnLandmarks(private val table: TableSpec) {
     data class Item(val key: Long, val at: TablePoint, val color: SurfaceKey)
     private var saved = emptyList<Item>()
     private var support = 0L
+    private var edges = 0
     private var tone = -1
     private var optics: CameraIntrinsics? = null
     private var proposal: Map<Long,Long> = emptyMap()
@@ -23,6 +24,7 @@ internal class ReturnLandmarks(private val table: TableSpec) {
 
     fun reset() {
         saved = emptyList()
+        edges = 0
         proposal = emptyMap()
         optics = null
         waiting = false
@@ -31,6 +33,12 @@ internal class ReturnLandmarks(private val table: TableSpec) {
 
     fun retain(lock: TableAlignment, rows: List<Item>) {
         if (waiting || rows.size < 6 || lock.edges < 3) return
+        // 更近的三边解可能整体偏移。身份仍有足够交集时保留最近的完整台面参照。
+        if (edges == 4 && lock.edges == 3 && saved.count { a -> rows.any { it.key == a.key } } >= 5) {
+            support = lock.camera.info.timestampNs
+            return
+        }
+        edges = lock.edges
         saved = rows.toList()
         tone = lock.tone
         optics = lock.camera.optics
@@ -38,7 +46,12 @@ internal class ReturnLandmarks(private val table: TableSpec) {
     }
 
     fun local(time: Long, visible: Set<Long>) {
-        if (!waiting && saved.count { it.key in visible } >= 4) support = time
+        // 只有真正画到的球能延长可追溯时间。两颗不同位置的球可证明仍在连续取景，
+        // 休眠搜索窗与单球均不能续期，重定位仍需五颗分散的球通过两次核对。
+        if (waiting) return
+        val observed = saved.filter { it.key in visible }
+        if (observed.size >= 2 && observed.any { it.at.distanceTo(observed.first().at) > table.ballDiameterMm*2 })
+            support = time
     }
 
     fun blind(info: FrameInfo) {

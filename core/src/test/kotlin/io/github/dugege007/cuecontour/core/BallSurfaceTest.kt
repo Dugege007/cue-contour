@@ -40,6 +40,14 @@ class BallSurfaceTest {
         assertNull(BallDigits.read(ball { _,_ -> -1 },center,radius)?.number)
     }
 
+    @Test fun aBroadSingleReflectionDoesNotMakeAStripedBall() {
+        for (angle in listOf(.0,.6,1.57,3.5)) {
+            val glare = ball { x,y -> if (x*cos(angle)+y*sin(angle) < -.08) -1 else blue }
+            val surface = assertNotNull(BallSurface.measure(glare,center,radius))
+            assertEquals(PaintBand.UNCLEAR,surface.band)
+        }
+    }
+
     @Test fun everyFamilyExistsAndPurpleVariantsCompete() {
         val hues = listOf(55.0,225.0,356.0,278.0,28.0,144.0,354.0)
         val levels = listOf(.98,.78,.91,.59,.98,.51,.45)

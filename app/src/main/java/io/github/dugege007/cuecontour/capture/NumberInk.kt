@@ -42,7 +42,9 @@ internal data class NumberInk(
             val w = balls.info.widthPx
             val h = balls.info.heightPx
             val size = (max(w,h)/47f).coerceIn(12f,23f)
-            val nearest = balls.visible.filter { snapshot.choices[it.track?.key]?.show == true }
+            val nearest = balls.visible.filter {
+                (it.track?.quality ?: .0) >= .43 && snapshot.choices[it.track?.key]?.show == true
+            }
                 .minByOrNull { hypot(it.image.xPx-w*.5,it.image.yPx-h*.5) } ?: return null
             val result = snapshot.choices.getValue(nearest.track!!.key)
             val infer = result.state == NumberState.INFERRED

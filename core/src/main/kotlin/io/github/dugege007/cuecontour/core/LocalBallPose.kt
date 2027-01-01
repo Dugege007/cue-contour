@@ -8,22 +8,28 @@ internal class LocalBallPose(private val table: TableSpec) {
     private var base: PoseCamera? = null
     private var start: PoseCamera? = null
     private var gyro = false
+    private var measured = -1L
+    private var predicted: PoseCamera? = null
 
     fun reset(pose: PoseCamera?) {
         base = pose
+        predicted = null
+        measured = pose?.optics?.info?.timestampNs ?: -1L
         start = null
     }
 
     fun prepare(k: CameraIntrinsics, turn: Vec3?) {
-        val before = base
+        val before = base ?: predicted?.takeIf { k.info.timestampNs-measured in 1..185_000_000L }
         gyro = turn != null
         start = if (before != null && k.info.timestampNs-before.info.timestampNs in 1..250_000_000L)
             before.predict(k,turn ?: Vec3(.0,.0,.0)) else null
         base = null
+        predicted = start
     }
 
     fun advance(points: List<BallRelationMap.Observation>): PoseCamera? {
         base = fit(points)
+        base?.let { measured = it.optics.info.timestampNs }
         return base
     }
 

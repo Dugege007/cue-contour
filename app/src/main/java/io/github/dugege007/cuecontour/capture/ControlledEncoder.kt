@@ -5,6 +5,7 @@ import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.Build
 import android.os.SystemClock
 import java.io.Closeable
 import java.io.File
@@ -102,12 +103,26 @@ internal class ControlledEncoder(
 
     init {
         try {
+            if (!sound) configureAvc(format)
             codec.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE)
             codec.start()
         } catch (failure: Exception) {
             codec.release()
             throw failure
         }
+    }
+
+    private fun configureAvc(format: MediaFormat) {
+        // 部分旧 OMX 组件只接受成对的 profile 和 level。以实际选中的编码器为准。
+        val baseline = MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline
+        if (Build.VERSION.SDK_INT < 29) {
+            val level = runCatching {
+                codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                    .profileLevels.filter { it.profile == baseline && it.level > 0 }.maxOfOrNull { it.level }
+            }.getOrNull() ?: return // 让设备自行选档，输出仍需通过逐样本顺序检查。
+            format.setInteger(MediaFormat.KEY_LEVEL,level)
+        }
+        format.setInteger(MediaFormat.KEY_PROFILE,baseline)
     }
 
     private fun drain(block: Boolean = false) {
@@ -176,8 +191,6 @@ internal class ControlledEncoder(
                 setInteger(MediaFormat.KEY_BIT_RATE,(width*height*5).coerceIn(900_000,16_000_000))
                 setInteger(MediaFormat.KEY_FRAME_RATE,30)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1)
-                // 无 B 帧，短片段也可从开头解码。时间以实际曝光为准。
-                setInteger(MediaFormat.KEY_PROFILE,MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
             }
     }
 }

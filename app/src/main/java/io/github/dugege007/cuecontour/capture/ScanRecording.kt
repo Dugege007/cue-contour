@@ -22,7 +22,7 @@ internal class ScanRecording(
     @Volatile private var stopped = false
     @Volatile private var failed = false
     @Volatile private var audio: ClipAudio? = null
-    @Volatile var failure = "录像未完成，请检查存储空间或改录原画"
+    @Volatile var failure = "录像未完成，请检查相机和存储空间"
         private set
     @Volatile var quiet = false
         private set
@@ -104,7 +104,13 @@ internal class ScanRecording(
             val target = ClipMux(ticket.file,rotation,options.audio)
             mux = target
             target.use {
-                ControlledEncoder(target,ControlledEncoder.videoFormat(pixels.width,pixels.height)).use { encoder ->
+                val video = try {
+                    ControlledEncoder(target,ControlledEncoder.videoFormat(pixels.width,pixels.height))
+                } catch (_: Exception) {
+                    failure = "无法启动视频编码，请关闭其他相机应用后重试。仍可扫描和选图"
+                    return false
+                }
+                video.use { encoder ->
                     val mic = if (options.audio) ClipAudio.open(context,options.stereo,target,journal) else null
                     audio = mic
                     mic.use {

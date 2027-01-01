@@ -23,6 +23,36 @@ class VideoTimelineDeviceTest {
         assertEquals(1,bytes.position())
     }
 
+    @Test fun scanSizeClipStartsWithDeviceAvcProfileAndKeepsItsOrder() {
+        val file = File.createTempFile("scan-size",".mp4",
+            ApplicationProvider.getApplicationContext<Context>().cacheDir)
+        try {
+            val frame = Yuv420(1280,720)
+            frame.u.fill(128.toByte())
+            frame.v.fill(128.toByte())
+            val times = listOf(0L,33_000L,67_000L,115_000L,149_000L)
+            val mux = ClipMux(file,0,false)
+            mux.use {
+                ControlledEncoder(mux,ControlledEncoder.videoFormat(frame.width,frame.height)).use { encoder ->
+                    times.forEachIndexed { i, pts ->
+                        frame.y.fill((40+i*40).toByte())
+                        encoder.video(frame,pts)
+                    }
+                    encoder.finish()
+                }
+            }
+            val indexed = VideoTimeline.verify(times.mapIndexed { i,t -> VideoInput(i+1L,t) },
+                mux.videoTimes,ClipMux.timestamps(file))
+            var count = 0
+            VideoFrames.decode(file) { pixels, pts ->
+                assertEquals(indexed[count].ptsUs,pts)
+                assertEquals(40.0+40*count,(pixels.y[5].toInt() and 255).toDouble(),8.0)
+                count++
+            }
+            assertEquals(times.size,count)
+        } finally { file.delete() }
+    }
+
     @Test fun readableIdsSurviveThirtySecondsOfIrregularPtsMuxingAndDecode() {
         val file = File.createTempFile("clock-check",".mp4",
             ApplicationProvider.getApplicationContext<Context>().cacheDir)

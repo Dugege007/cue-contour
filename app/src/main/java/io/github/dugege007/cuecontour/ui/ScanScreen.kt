@@ -113,8 +113,11 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
     val adding = scan.supplementLive
     val live = image == null || adding
     val useCamera = permission && (live || armed || recording)
-    val feed = remember(useCamera, attempts, owner,fullData) {
-        if (useCamera) CameraFeed(context,fullData && ScanTrials(context).enabled(ScanTrial.DEPTH)) else null
+    val defaults = remember(context,fullData) { RecordingPreferences(context).read(fullData) }
+    val feed = remember(useCamera,attempts,owner,fullData,defaults.ar) {
+        if (useCamera) CameraFeed(
+            context,wantDepth=fullData && ScanTrials(context).enabled(ScanTrial.DEPTH),bindRecorder=!defaults.ar,
+        ) else null
     }
     val preview = remember(feed) {
         if (feed != null) PreviewView(context).apply {
@@ -138,7 +141,6 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
             feed?.tracking?.target(null)
         }
     }
-    val defaults = remember(context,fullData) { RecordingPreferences(context).read(fullData) }
     val options = remember(defaults,scan.round) {
         val batch = defaults.batch
         if (batch == null) defaults else defaults.copy(batch=batch.copy(
@@ -383,8 +385,8 @@ private fun Context.hasCameraAccess() =
     ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
 @Composable
-private fun DirectPreview(feed: CameraFeed, area: Modifier) {
-    feed.directPreview?.let { Image(it.asImageBitmap(),null,area,contentScale=ContentScale.Fit) }
+private fun DirectPreview(feed: CameraFeed, modifier: Modifier) {
+    feed.directPreview?.let { Image(it.asImageBitmap(),null,modifier,contentScale=ContentScale.Fit) }
 }
 
 @Composable

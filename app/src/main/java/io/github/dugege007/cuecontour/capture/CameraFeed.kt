@@ -29,7 +29,9 @@ import io.github.dugege007.cuecontour.core.FrameClarity
 import java.util.concurrent.Executors
 
 /** 相机、跟踪、定格与可选录像共用绑定。跟踪关闭时逐帧只统计时间。 */
-internal class CameraFeed(context: Context, private val wantDepth: Boolean = false) {
+internal class CameraFeed(
+    context: Context, private val wantDepth: Boolean, private val bindRecorder: Boolean,
+) {
     // 只标识本次预览绑定，不携带设备信息，不跨采集来源复用。
     val stream = PreviewStream()
     val tracking = TrackingFeed(context)
@@ -270,7 +272,8 @@ internal class CameraFeed(context: Context, private val wantDepth: Boolean = fal
                     }
                     process(input,request,complete)
                 }
-                val camera = try {
+                // AR 从分析帧直接编码。此时绑定闲置的 VideoCapture 会占用另一个编码器和相机输出。
+                val camera = if (!bindRecorder) source.bindToLifecycle(owner,selector,live,still) else try {
                     val quality = QualitySelector.fromOrderedList(
                         listOf(Quality.FHD, Quality.HD, Quality.SD),
                         FallbackStrategy.lowerQualityOrHigherThan(Quality.SD),

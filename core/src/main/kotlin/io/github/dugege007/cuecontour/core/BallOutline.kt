@@ -6,6 +6,7 @@ import kotlin.math.*
 internal data class SurfaceKey(
     val red: Double, val green: Double, val blue: Double, val pale: Double,
     val pigment: Double = .0, val shadow: Double = .0, val vivid: Double = .0,
+    val chroma: Vec3? = null,
 ) {
     fun difference(other: SurfaceKey): Double {
         // 亮斑和暗面混合后，黑球与紧贴的彩球均值可能相近。保留内圈有明确彩色的点数。
@@ -32,6 +33,9 @@ internal data class SurfaceKey(
             var pigment = 0
             var shadow = 0
             var vivid = 0
+            var cr = 0
+            var cg = 0
+            var cb = 0
             var n = 0
             for (y in -3..3) for (x in -3..3) {
                 if (x*x+y*y > 10) continue
@@ -45,7 +49,13 @@ internal data class SurfaceKey(
                 val spread = high-minOf(a,b,c)
                 if (spread >= max(27.0,high*.235)) pigment++
                 if (high < 100) shadow++
-                if (spread > max(60.0,high*.47)) vivid++
+                if (spread > max(60.0,high*.47)) {
+                    vivid++
+                    val weight = spread*spread
+                    cr += a*weight
+                    cg += b*weight
+                    cb += c*weight
+                }
                 red += a
                 green += b
                 blue += c
@@ -53,7 +63,12 @@ internal data class SurfaceKey(
             }
             if (n < 29) return null
             val s = 1.0/n
-            return SurfaceKey(red*s,green*s,blue*s,pale*s,pigment*s,shadow*s,vivid*s)
+            // 单独保存主体色方向。转到花球另一侧时，白带面积会改变整体亮度。
+            val hue = if (vivid < 5) null else {
+                val gray = (cr+cg+cb)/3.0
+                Vec3(cr-gray,cg-gray,cb-gray).takeIf { it.length > 1.0 }?.unit
+            }
+            return SurfaceKey(red*s,green*s,blue*s,pale*s,pigment*s,shadow*s,vivid*s,hue)
         }
     }
 }

@@ -21,7 +21,7 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
         pocket.copy(entry = id.anchor(w,h))
     })
 
-    class Result(val observation: TableObservation?, val multiple: Boolean = false)
+    class Result(val observation: TableObservation?, val multiple: Boolean = false, val extraCloth: Boolean = false)
 
     fun hint(camera: PoseCamera, tone: Int): LiveRails.Hint? {
         val points = rim.map {
@@ -119,7 +119,8 @@ internal class LiveTableLocator(private val table: TableSpec, private val band: 
         if (candidates.size > 1) return Result(null,true)
         val found = candidates.singleOrNull() ?: return Result(null)
         // 未解出的同色台面也可能是近桌的窄边，不擅自选择可解的远桌。
-        if (patches.count { abs(it.tone-found.tone) <= 5 && it.edges.size >= 2 } > 1) return Result(null,true)
+        if (patches.count { abs(it.tone-found.tone) <= 5 && it.edges.size >= 2 } > 1)
+            return Result(null,multiple=true,extraCloth=true)
         return Result(found)
     }
 

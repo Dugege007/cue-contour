@@ -39,6 +39,25 @@ internal class BallStencil private constructor(private val pixels: IntArray) {
         return score.toDouble()/pixels.size
     }
 
+    /** 当前球面和边缘应一起移动。部分圆弧合并时，用前一帧在本帧做局部复查。 */
+    fun recheck(
+        photo: TablePhoto, cloth: Cloth, k: CameraIntrinsics, candidate: BallOutline,
+        seed: ImagePoint, radius: Double, previous: SurfaceKey, original: SurfaceKey,
+    ): BallOutline? {
+        val distance = cost(photo,candidate.point,candidate.radius)
+        if (distance <= 32.0 || candidate.quality >= .65) return candidate
+        val preferred = find(photo,cloth,k,seed,radius,previous,original)
+        if (preferred != null && preferred.point.span(candidate.point) > max(1.0,radius*.16) &&
+            preferred.point.span(seed) < candidate.point.span(seed)+radius*.17 &&
+            cost(photo,preferred.point,preferred.radius) < distance*.78) {
+            // 弱匹配仅支持球缘显示，不进入相对距离与号码证据。
+            return BallOutline(preferred.point,preferred.radius,preferred.key,
+                min(.39,preferred.quality),preferred.residualPx)
+        }
+        if (distance > 67 && candidate.quality < .55 && candidate.point.span(seed) > .28*radius+1) return null
+        return candidate
+    }
+
     fun find(
         photo: TablePhoto, cloth: Cloth, k: CameraIntrinsics, seed: ImagePoint, expected: Double,
         previous: SurfaceKey, original: SurfaceKey,

@@ -8,7 +8,9 @@ import kotlin.math.*
  */
 internal object BallPlaneScale {
     fun expected(target: BallOutline, group: List<BallOutline>): Double? {
-        val peers = group.filter { it !== target && it.quality >= .36 }
+        val usable = group.filter { it !== target && it.quality >= .36 }
+        val strong = usable.filter { it.quality >= .52 }
+        val peers = if (strong.size >= 5) strong else usable
         if (peers.size < 5) return null
         val cx = peers.sumOf { it.point.xPx }/peers.size
         val cy = peers.sumOf { it.point.yPx }/peers.size
@@ -44,6 +46,8 @@ internal object BallPlaneScale {
 
     fun consistent(target: BallOutline, group: List<BallOutline>): Boolean {
         val expected = expected(target,group) ?: return true
-        return abs(target.radius-expected) < .20*expected+.8
+        val tolerance = if (target.quality < .46 && group.count { it !== target && it.quality >= .52 } >= 5)
+            .16*expected+.65 else .20*expected+.8
+        return abs(target.radius-expected) < tolerance
     }
 }

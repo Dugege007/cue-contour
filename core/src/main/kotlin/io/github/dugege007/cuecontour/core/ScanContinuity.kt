@@ -23,6 +23,7 @@ class ScanContinuity(
     private var anchorSegment: Any? = null
     private var locked = 0
     private var away = false
+    private var interrupted = false
     private var records = emptyList<Track>()
     // 只保留先前实见的数量，提示复检。不会按数量恢复坐标或编号。
     private var recentCount = 0
@@ -54,6 +55,7 @@ class ScanContinuity(
         tone = -1
         locked = 0
         away = false
+        interrupted = false
         anchorSegment = null
         relations.retain(landmarks.keys())
         anchorViews = 0
@@ -123,8 +125,13 @@ class ScanContinuity(
         landmarks.expire(info)
         val old = optics
         val sensors = motion?.read(previous,now,degrees)
+        // 仅对已经在连续近景中的球群保留一帧复核机会。两组整桌解、连续歧义或重定位一律重置。
+        val ambiguous = result.state == AlignmentState.MULTIPLE
+        val pause = ambiguous && result.extraCloth && !interrupted && away && lock == null &&
+            raw == null && records.count { !it.missed } >= 6 && dt in 1..125_000_000L
         if (raw?.moved == true || sensors?.fast == true || result.state == AlignmentState.TOO_FAST ||
-            result.state == AlignmentState.MULTIPLE || result.state == AlignmentState.INCONSISTENT) {
+            ambiguous && !pause || result.state == AlignmentState.INCONSISTENT ||
+            interrupted && (dt !in 1..125_000_000L || lock != null)) {
             clear()
             return raw?.takeIf { raw.moved }
         }
@@ -145,16 +152,17 @@ class ScanContinuity(
         }
         val lens = optics
         if (records.isEmpty() || lens == null || locked < 2) {
-            clear(info)
+            if (pause || interrupted) clear() else clear(info)
             return raw
         }
         val cloth = Grid(photo,128).felt(null)
         if (cloth == null || abs(cloth.tone-tone) > 4) {
-            clear(info)
+            if (pause || interrupted) clear() else clear(info)
             return raw
         }
         val k = lens.copy(info=info)
-        val guessed = records.filter { !it.missed || now-it.seenNs <= 450_000_000L }
+        // 短暂补点能接住遮挡。贴球合成的弱弧不能靠每帧重复采样无限续期。
+        val guessed = records.filter { now-it.measuredNs <= 450_000_000L }
             .map { predict(it,k,sensors?.turn,dt) }
         val found = BallOutline.candidates(photo,k,cloth) { p,r ->
             guessed.any { p.span(it.point) < it.limit+r && r/it.radius in .52..1.74 }
@@ -164,14 +172,40 @@ class ScanContinuity(
         val known = direct.map { it.observation() }
         val pose = search.advance(known)
         val measured = if (pose == null) direct else support(photo,cloth,pose,guessed,direct)
-        val suggestions = if (measured.size == guessed.size) measured else
+        val readings = if (measured.size == guessed.size) measured else
             complete(photo,k,cloth,guessed,measured,found)
+        val adjusted = if (dt > 125_000_000L || readings.size < 3) readings else readings.mapNotNull { link ->
+            val g = link.guess
+            val previous = g.record
+            val stencil = previous.stencil
+            if (stencil == null || previous.missed || link.hit.quality >= .65) return@mapNotNull link
+            val check = stencil.recheck(photo,cloth,k,link.hit,g.point,g.radius,previous.previous,previous.signature)
+                ?: return@mapNotNull null
+            if (check === link.hit) return@mapNotNull link
+            if (readings.any { it !== link && check.point.span(it.hit.point) < .83*(it.hit.radius+check.radius) })
+                return@mapNotNull null
+            Link(g,check,link.cost)
+        }
+        // 两个独立的局部纹理纠正也可能收敛到同一个圆。
+        val suggestions = if (adjusted === readings) readings else adjusted.filter { link ->
+            link in readings || adjusted.none { other -> other !== link &&
+                link.hit.point.span(other.hit.point) < .83*(link.hit.radius+other.hit.radius) }
+        }
         val filtered = if (suggestions.size < 3) suggestions else suggestions.filter { link ->
             // 高频取景时还要复核补点和重捕。两颗球投影相交时，单帧跨越半个半径很容易认错。
             val g = link.guess
             val r = link.hit.radius
             val fast = dt <= 65_000_000L
             val jump = link.hit.point.span(g.point) >= .48*r+1.2
+            // 轮廓合并时拟合中心会突然向两球中间移动，帧间距小也要独立复核。
+            if (fast && link.hit.quality < .50) {
+                val clear = suggestions.filter { it !== link && it.hit.quality >= .52 }
+                val check = groupMotion(clear)?.displacement(g.rotated)
+                if (check != null) {
+                    val at = ImagePoint(g.rotated.xPx+check.x,g.rotated.yPx+check.y)
+                    if (link.hit.point.span(at) > .32*r+1.2) return@filter false
+                }
+            }
             if (!jump && (fast || link.hit.quality > .42)) return@filter true
             val others = suggestions.filterNot { it === link }
             val model = if (!fast) groupMotion(others)?.displacement(g.rotated) else null
@@ -183,10 +217,21 @@ class ScanContinuity(
         val outlines = filtered.map { it.hit }
         val pairs = if (outlines.size < 6) filtered else
             filtered.filter { BallPlaneScale.consistent(it.hit,outlines) }
+        if (pause || interrupted) {
+            // 前后两帧都必须独立看见六个以上运动一致的球缘。只保留本组的搜索信息。
+            val strong = pairs.filter { !it.guess.record.missed &&
+                it.hit.key.difference(it.guess.record.previous) < .29 && it.hit.quality >= .40 }
+            val group = groupMotion(strong)
+            if (group == null || group.count < 6 || group.count*3 < records.count { !it.missed }*2) {
+                clear()
+                return null
+            }
+        }
+        interrupted = pause
         if (collapse && raw.visible.isNotEmpty() && pairs.size <= raw.visible.size)
             return anchored(photo,lock,raw)
         if (pairs.isEmpty()) {
-            clear(info)
+            if (pause || interrupted) clear() else clear(info)
             return raw
         }
         val dropped = records.count { r -> !r.missed && pairs.none { it.guess.record === r } }
@@ -227,6 +272,10 @@ class ScanContinuity(
         records = next+waiting
         away = true
         optics = k
+        if (pause) {
+            // 不显示歧义帧，不累计球距和返回观测，也不恢复丢失的号码。
+            return null
+        }
         val keys = records.map { it.key }.toSet()
         landmarks.local(now,next.map { it.key }.toSet())
         relations.retain(keys+landmarks.keys())
@@ -242,13 +291,20 @@ class ScanContinuity(
     }
 
     /** 三边再定位常有整组同向误差。只用共同位移核对身份，不能反向平移整桌或写入毫米观测。 */
-    private fun groupOffset(old: List<Track>, current: List<Pair<LiveBall,SurfaceKey?>>): Vec {
+    private fun groupOffset(old: List<Track>, current: List<Pair<LiveBall,SurfaceKey?>>, k: CameraIntrinsics): Vec {
         val zero = Vec(.0,.0)
         if (min(old.size,current.size) < 5) return zero
+        // 手机平移时刚刚追踪的小球会一起超出旧位置的半径。只允许用一帧运动估计
+        // 选取参照，偏移量仍须由足够分散、双向唯一且同向的真实观测共同支持。
+        val targets = old.associateWith {
+            val dt = k.info.timestampNs-it.seenNs
+            if (dt in 1..125_000_000L && it.quality >= .40) predict(it,k,null,dt).point else it.p
+        }
         val links = current.mapNotNull { (dot,key) ->
             if (key == null) return@mapNotNull null
             val prior = old.singleOrNull {
-                it.p.span(dot.image) <= .85*dot.radiusPx+2 && dot.radiusPx/it.radius in .77..1.30 &&
+                min(it.p.span(dot.image),targets.getValue(it).span(dot.image)) <= .85*dot.radiusPx+2 &&
+                    it.p.span(dot.image) <= 3.1*dot.radiusPx+6 && dot.radiusPx/it.radius in .77..1.30 &&
                     it.previous.difference(key) <= .32 && it.signature.difference(key) <= .46
             } ?: return@mapNotNull null
             prior to (dot.evidence.ball.center-prior.anchor.evidence.ball.center)
@@ -273,7 +329,7 @@ class ScanContinuity(
         val returning = away || anchorSegment !== lock.segment
         val old = records.filterNot { it.missed }
         val current = raw.visible.map { it to SurfaceKey.read(photo,it.image,it.radiusPx) }
-        val offset = if (returning) groupOffset(old,current) else Vec(.0,.0)
+        val offset = if (returning) groupOffset(old,current,k) else Vec(.0,.0)
         fun compatible(record: Track, ball: LiveBall, color: SurfaceKey?): Boolean {
             if (color == null || record.signature.difference(color) > .52) return false
             if ((record.anchor.evidence.ball.center+offset).distanceTo(ball.evidence.ball.center) > diameter*.40) return false

@@ -39,7 +39,11 @@ class TableAlignment internal constructor(
     }
 }
 
-class AlignmentResult internal constructor(val state: AlignmentState, val alignment: TableAlignment? = null)
+class AlignmentResult internal constructor(
+    val state: AlignmentState, val alignment: TableAlignment? = null,
+    /** 仅有一组几何解，但还看到了其他同色库段。此时同样禁止显示和使用整桌解。 */
+    internal val extraCloth: Boolean = false,
+)
 
 /** 每次取景单独持有，在分析线程串行调用。只保留相机位姿，不持有图像。 */
 class LiveTableTracker(
@@ -106,7 +110,7 @@ class LiveTableTracker(
         return locator.recheck(photo,input,f)
     }
 
-    private fun lost(state: AlignmentState): AlignmentResult {
+    private fun lost(state: AlignmentState, extraCloth: Boolean = false): AlignmentResult {
         if (state != AlignmentState.FIND_TABLE) observedLens = null
         scaleTrial = null
         focalChecks.clear()
@@ -116,7 +120,7 @@ class LiveTableTracker(
         history.clear()
         consecutive = 0
         lastTone = -1
-        return AlignmentResult(state)
+        return AlignmentResult(state,extraCloth=extraCloth)
     }
 
     /** lens 与图像在同一坐标系。时钟来源未知时 motion 必须为空。标称焦距只作完整入镜时的后备值。 */
@@ -150,7 +154,7 @@ class LiveTableTracker(
         val hint = (predicted ?: previous)?.let { locator.hint(it,lastTone) }
         val result = locator.locate(photo,k,lens?.takeIf { nominalLens },recent?.copy(info=info),hint,
             provisional,alternativeLens(k))
-        if (result.multiple) return lost(AlignmentState.MULTIPLE)
+        if (result.multiple) return lost(AlignmentState.MULTIPLE,result.extraCloth)
         var measured = result.observation ?: return lost(AlignmentState.FIND_TABLE)
         if (recent != null && stamp-recent.info.timestampNs > 1_200_000_000L &&
             measured.edges == 3 && measured.pockets < 3) return lost(AlignmentState.FIND_TABLE)

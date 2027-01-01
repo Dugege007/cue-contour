@@ -65,14 +65,15 @@ class ScanContinuityTest {
     private var frameNs = 0L
     private fun group(
         segment: Any?, error: Vec = Vec(.0,.0), blocked: Int? = null, blank: Boolean = false,
-        lensShift: Double = .0, wide: Boolean = false,
+        lensShift: Double = .0, wide: Boolean = false, extraCloth: Boolean = false,
+        competing: Boolean = false, horizontal: Double = .0,
     ): LiveBallFrame? {
         frameNs += 40_000_000L
         val info = FrameInfo(frameNs,640,480)
         val lens = CameraIntrinsics(info,630.0,630.0,320.0,240.0)
         fun pose(x: Double) = PoseCamera.known(lens,ModelPoint(630.0+x,1270.0,diameter*.5*(1+630/13.0)),
             Vec3(1.0,.0,.0),Vec3(.0,1.0,.0))
-        val camera = pose(.0)
+        val camera = pose(horizontal)
         val pixels = IntArray(640*480) { felt }
         val scene = if (wide) row+listOf(TablePoint(480.0,910.0),TablePoint(860.0,900.0)) else row
         val dots = scene.mapIndexed { i,b ->
@@ -89,7 +90,8 @@ class ScanContinuityTest {
         val photo = TablePhoto(info,pixels)
         val lock = segment?.let { TableAlignment(pose(lensShift),emptyList(),3,5,false,false,CameraMove.STILL,null,
             emptyList(),it,ClothAssist.clothTone(felt),spec) }
-        val result = AlignmentResult(if (segment == null) AlignmentState.FIND_TABLE else AlignmentState.TRACKING,lock)
+        val result = if (extraCloth || competing) AlignmentResult(AlignmentState.MULTIPLE,extraCloth=extraCloth)
+            else AlignmentResult(if (segment == null) AlignmentState.FIND_TABLE else AlignmentState.TRACKING,lock)
         return if (lensShift != .0) scan.update(photo,result)
             else scan.combine(photo,result,lock?.let { LiveBallFrame(info,dots,2,false,false,spec) })
     }
@@ -121,6 +123,36 @@ class ScanContinuityTest {
         assertFalse(group(null,wide=true)!!.visible.any { it.track?.key == key })
     }
 
+    @Test fun oneUnresolvedStripWithdrawsInkUntilTheSameMovingGroupHasBeenRechecked() {
+        group(first,wide=true)
+        group(first,wide=true)
+        val ids = group(null,wide=true)!!.visible.map { it.track!!.key }
+        assertNull(group(null,wide=true,extraCloth=true))
+        val back = assertNotNull(group(null,wide=true))
+        assertTrue(back.continuity!!.local)
+        assertEquals(ids,back.visible.map { it.track!!.key })
+        assertNull(group(null,wide=true,extraCloth=true))
+        assertNull(group(null,wide=true,extraCloth=true))
+        assertNull(group(null,wide=true))
+    }
+
+    @Test fun twoPlausibleTablesAreAHardBoundaryEvenWithEightMatches() {
+        group(first,wide=true)
+        group(first,wide=true)
+        assertEquals(8,group(null,wide=true)!!.visible.size)
+        assertNull(group(null,wide=true,competing=true))
+        assertNull(group(null,wide=true))
+    }
+
+    @Test fun afterASecondClothLosingOneOfSixReferencesCannotBridgeToTheNextGroup() {
+        group(first)
+        group(first)
+        assertEquals(6,group(null)!!.visible.size)
+        assertNull(group(null,extraCloth=true))
+        assertNull(group(null,blocked=2,blank=true))
+        assertNull(group(null))
+    }
+
     @Test fun suddenShortRailJumpCannotClearAGroupStillVisibleAtItsPreviousPixels() {
         group(first)
         val before = group(first)!!.visible.map { it.track!!.key }
@@ -136,6 +168,16 @@ class ScanContinuityTest {
         assertTrue(group(null)!!.continuity!!.local)
         val offset = Vec(-4.0,29.0)
         val reset = group(back,error=offset)!!
+        assertEquals(before,reset.visible.map { it.track!!.key })
+        assertEquals(row.map { it+offset },reset.visible.map { it.evidence.ball.center })
+    }
+
+    @Test fun twoRadiusPanUsesImageVelocityForGroupAgreementOnly() {
+        group(first)
+        val before = group(first)!!.visible.map { it.track!!.key }
+        assertEquals(before,group(null,horizontal=39.0)!!.visible.map { it.track!!.key })
+        val offset = Vec(-4.0,29.0)
+        val reset = group(back,error=offset,horizontal=81.0)!!
         assertEquals(before,reset.visible.map { it.track!!.key })
         assertEquals(row.map { it+offset },reset.visible.map { it.evidence.ball.center })
     }
@@ -322,6 +364,28 @@ class ScanContinuityTest {
         begin()
         assertTrue(map.resolve(a,flipped).isEmpty())
         assertTrue(map.resolve(lock(1_160_000_000L,Any()),flipped).isEmpty())
+        begin()
+        val red = Vec3(2.0,-1.0,-1.0).unit
+        val amber = Vec3(1.0,.0,-1.0).unit
+        val before = landmarks.map {
+            if (it.key == 0L) it.copy(color=it.color.copy(chroma=red)) else it
+        }
+        fun compare(chroma: Vec3?, shift: Double = .0, missing: Boolean = false): Int {
+            map.reset()
+            map.retain(lock(100_000_000L,first),before)
+            map.blind(lock(200_000_000L).camera.info)
+            val visible = flipped.map {
+                if (it.key == 20L) it.copy(at=it.at+Vec(shift,.0),
+                    color=SurfaceKey(245.0,116.0,127.0,.28,chroma=chroma)) else it
+            }.filterNot { missing && it.key == 22L }
+            assertTrue(map.resolve(a,visible).isEmpty())
+            return map.resolve(b,visible).size
+        }
+        assertEquals(6,compare(red))
+        assertEquals(5,compare(amber))
+        assertEquals(5,compare(null))
+        assertEquals(5,compare(red,15.0))
+        assertEquals(0,compare(red,missing=true))
         begin()
         val stableLock = lock(4_250_000_000L)
         map.reset()

@@ -14,6 +14,7 @@ internal class ReturnLandmarks(private val table: TableSpec) {
     private var tone = -1
     private var optics: CameraIntrinsics? = null
     private var proposal: Map<Long,Long> = emptyMap()
+    private var additional: Map<Long,Long> = emptyMap()
     private var proposalNs = 0L
     private var segment: Any? = null
     private var flip = false
@@ -26,6 +27,7 @@ internal class ReturnLandmarks(private val table: TableSpec) {
         saved = emptyList()
         edges = 0
         proposal = emptyMap()
+        additional = emptyMap()
         optics = null
         waiting = false
         segment = null
@@ -57,6 +59,7 @@ internal class ReturnLandmarks(private val table: TableSpec) {
     fun blind(info: FrameInfo) {
         if (saved.isNotEmpty()) waiting = true
         proposal = emptyMap()
+        additional = emptyMap()
         expire(info)
     }
 
@@ -76,12 +79,20 @@ internal class ReturnLandmarks(private val table: TableSpec) {
             return emptyMap()
         }
         val d = table.ballDiameterMm
-        fun match(reverse: Boolean): Map<Long,Long> {
+        fun match(reverse: Boolean, verifyColor: Boolean = false): Map<Long,Long> {
             val all = mutableListOf<Pair<Long,Long>>()
             for (a in saved) {
                 val p = if (reverse) TablePoint(table.widthMm-a.at.xMm,table.heightMm-a.at.yMm) else a.at
                 val b = current.singleOrNull { p.distanceTo(it.at) < d*.44 } ?: continue
-                if (a.color.difference(b.color) > .46) continue
+                val delta = a.color.difference(b.color)
+                if (delta > .46) {
+                    // 仅在整组已凭原条件通过后复查。色斑足够、位置更紧、两次均一致才允许接回。
+                    if (!verifyColor || delta > .68 || p.distanceTo(b.at) > d*.21 ||
+                        max(a.color.shadow,b.color.shadow) > .40) continue
+                    val from = a.color.chroma ?: continue
+                    val to = b.color.chroma ?: continue
+                    if (from.dot(to) < .98) continue
+                }
                 all += b.key to a.key
             }
             return all.filter { pair -> all.count { it.first == pair.first } == 1 }.toMap()
@@ -101,17 +112,21 @@ internal class ReturnLandmarks(private val table: TableSpec) {
         if (winner.size < 5 || winner.size < .60*min(saved.size,current.size) ||
             abs(direct.size-inverted.size) < 3 || !spread()) {
             proposal = emptyMap()
+            additional = emptyMap()
             return emptyMap()
         }
+        val extended = match(reverse,verifyColor=true)
         val stable = if (lock.segment === segment && flip == reverse &&
             now-proposalNs in 35_000_000L..250_000_000L)
             winner.filter { (k,v) -> proposal[k] == v } else emptyMap()
         if (stable.size >= 5) {
+            val agreed = extended.filter { (k,v) -> additional[k] == v }
             reset()
-            return stable
+            return stable + agreed
         }
         if (proposal.isEmpty() || segment !== lock.segment || flip != reverse || now-proposalNs > 250_000_000L) {
             proposal = winner
+            additional = extended
             proposalNs = now
             segment = lock.segment
             flip = reverse

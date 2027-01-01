@@ -8,7 +8,6 @@ import android.hardware.SensorEventListener
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import androidx.camera.core.ImageProxy
 import androidx.compose.runtime.*
 import io.github.dugege007.cuecontour.core.*
 import kotlinx.coroutines.*
@@ -97,18 +96,18 @@ internal class TrackingFeed(context: Context) {
     }
 
     /** 分析线程持有的都是自有像素。此函数返回后先归还相机缓冲，再执行返回的计算。 */
-    fun prepare(image: ImageProxy): (() -> TrackingPreview?)? {
+    fun prepare(image: ColorInput, cached: TrackingPixels? = null, visible: Bitmap? = null): (() -> TrackingPreview?)? {
         val session = run ?: return null
         val received = SystemClock.elapsedRealtimeNanos()
-        val time = image.imageInfo.timestamp
+        val time = image.stamp
         // 有的设备声明 REALTIME，但曝光戳在回调之后。此时只用接收时刻管撤画，停用惯性配对。
         if (time > received) session.clockConsistent = false
         val start = if (session.clockConsistent) time else received
         val deadline = start+TrackingPreview.LIFETIME_NS
         val copy = if (start in 0..received && received <= deadline) {
-            try { TrackingPixels.copy(image) } catch (_: RuntimeException) { null }
+            try { cached ?: TrackingPixels.copy(image) } catch (_: RuntimeException) { null }
         } else null
-        val k = copy?.let { session.lens.map(image.imageInfo.sensorToBufferTransformMatrix,it.crop,it.info) }
+        val k = copy?.let { image.transform?.let { m -> session.lens.map(m,copy.crop,copy.info) } }
         val patches = if (copy != null) runCatching { session.windows(image,copy) }.getOrDefault(emptyMap())
             else emptyMap()
         return calculate@{
@@ -117,7 +116,7 @@ internal class TrackingFeed(context: Context) {
             if (run !== session || SystemClock.elapsedRealtimeNanos() > deadline) return@calculate null
             if (session.rejectsAlignment() && balls?.continuity?.local != true) return@calculate null
             val bitmap = if (reading.alignment == null && balls?.continuity?.local != true) null else
-                Bitmap.createBitmap(copy.argb,copy.info.widthPx,copy.info.heightPx,Bitmap.Config.ARGB_8888)
+                visible ?: Bitmap.createBitmap(copy.argb,copy.info.widthPx,copy.info.heightPx,Bitmap.Config.ARGB_8888)
             // 局部观测能证明球缘，不能证明本帧三边解。整桌重检回来后再恢复库线与快门。
             val view = if (balls?.continuity?.local == true)
                 TrackingPreview(session,deadline,copy.crop,AlignmentState.FIND_TABLE,null,bitmap,balls,numbers)
@@ -165,7 +164,7 @@ internal class TrackingFeed(context: Context) {
             }
         }
 
-        fun windows(image: ImageProxy, frame: TrackingPixels) =
+        fun windows(image: ColorInput, frame: TrackingPixels) =
             if (frame.crop == crop) numbers.prepare(image,frame) else emptyMap()
 
         fun analyze(

@@ -1,6 +1,9 @@
 package io.github.dugege007.cuecontour.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -110,7 +113,9 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
     val adding = scan.supplementLive
     val live = image == null || adding
     val useCamera = permission && (live || armed || recording)
-    val feed = remember(useCamera, attempts, owner) { if (useCamera) CameraFeed(context) else null }
+    val feed = remember(useCamera, attempts, owner,fullData) {
+        if (useCamera) CameraFeed(context,fullData && ScanTrials(context).enabled(ScanTrial.DEPTH)) else null
+    }
     val preview = remember(feed) {
         if (feed != null) PreviewView(context).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -189,6 +194,7 @@ internal fun ScanScreen(default: TableProfiles, back: () -> Unit, scan: ScanStat
             val area = if (live) Modifier.fillMaxSize()
             else Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 4.dp).size(78.dp, 54.dp)
             CameraPreviewSurface(preview, area)
+            if (fullData) DirectPreview(feed,area)
             DisposableEffect(feed, owner) {
                 val manager = context.getSystemService(DisplayManager::class.java)
                 fun rotate() { preview.display?.let { feed.rotate(it.rotation) } }
@@ -377,6 +383,11 @@ private fun Context.hasCameraAccess() =
     ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
 @Composable
+private fun DirectPreview(feed: CameraFeed, area: Modifier) {
+    feed.directPreview?.let { Image(it.asImageBitmap(),null,area,contentScale=ContentScale.Fit) }
+}
+
+@Composable
 internal fun CameraPreviewSurface(preview: PreviewView, modifier: Modifier) {
     // 重连时需要新窗口宿主，切换小窗时沿用同一个相机表面。
     key(preview) {
@@ -436,7 +447,8 @@ private fun LiveScan(
                 ScreenHeader("补拍同一局",status,back,backLabel="返回原图")
                 return
             }
-            ScreenHeader(if (fullData) "全数据录像" else stringResource(R.string.scan), status, back) {
+            val summary = if (fullData && !feed?.depthLabel.isNullOrEmpty()) "${feed.depthLabel} · $status" else status
+            ScreenHeader(if (fullData) "全数据录像" else stringResource(R.string.scan), summary, back) {
                 TextButton(table,enabled=!record.active && !record.preparing && !record.saving) {
                     Text(when {
                         scan.reference != null -> "手选 · ${scan.table(profile).widthMm.mmText()}"

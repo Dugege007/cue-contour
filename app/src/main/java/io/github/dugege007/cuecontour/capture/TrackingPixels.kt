@@ -2,7 +2,6 @@ package io.github.dugege007.cuecontour.capture
 
 import android.graphics.ImageFormat
 import android.graphics.Bitmap
-import androidx.camera.core.ImageProxy
 import io.github.dugege007.cuecontour.core.*
 import java.nio.ByteBuffer
 import kotlin.math.*
@@ -42,21 +41,21 @@ internal class TrackingPixels(val info: FrameInfo, val crop: FrameCrop, val argb
         private val red = IntArray(1024) { -0x1000000 or (blue[it] shl 16) }
 
         private fun <T> read(
-            image: ImageProxy, block: (Long, FrameCrop, Plane, Plane, Plane) -> T,
+            image: ColorInput, block: (Long, FrameCrop, Plane, Plane, Plane) -> T,
         ): T {
             require(image.format == ImageFormat.YUV_420_888 && image.planes.size == 3)
             val rect = image.cropRect
-            val crop = FrameCrop(rect.left,rect.top,rect.width(),rect.height(),image.imageInfo.rotationDegrees)
+            val crop = FrameCrop(rect.left,rect.top,rect.width(),rect.height(),image.clockwise)
             val planes = image.planes.map { Plane(it.buffer,it.rowStride,it.pixelStride) }
-            return block(image.imageInfo.timestamp,crop,planes[0],planes[1],planes[2])
+            return block(image.stamp,crop,planes[0],planes[1],planes[2])
         }
 
-        fun copy(image: ImageProxy): TrackingPixels = read(image) { time,crop,y,u,v ->
+        fun copy(image: ColorInput): TrackingPixels = read(image) { time,crop,y,u,v ->
             convert(time,crop,y,u,v)
         }
 
         /** 仅复制本次曝光的少数小窗，read 返回后不再持有原平面。 */
-        fun windows(image: ImageProxy, regions: List<FrameCrop>): List<TrackingPixels> =
+        fun windows(image: ColorInput, regions: List<FrameCrop>): List<TrackingPixels> =
             read(image) { time,crop,y,u,v ->
                 require(regions.size <= 5)
                 regions.map {
@@ -67,7 +66,7 @@ internal class TrackingPixels(val info: FrameInfo, val crop: FrameCrop, val argb
                 }
             }
 
-        fun capture(image: ImageProxy): FrozenFrame = read(image,::capture)
+        fun capture(image: ColorInput): FrozenFrame = read(image,::capture)
 
         /** 快门只复制一帧，自有像素与相机生命周期分开。通过同帧核对后才在后台解码原尺寸。 */
         fun capture(time: Long, crop: FrameCrop, y: Plane, u: Plane, v: Plane): FrozenFrame {

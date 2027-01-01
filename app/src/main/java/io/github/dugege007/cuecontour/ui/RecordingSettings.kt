@@ -103,19 +103,23 @@ internal fun CaptureTools(back: () -> Unit, scan: () -> Unit, records: () -> Uni
     val pref = remember { RecordingPreferences(context) }
     var batch by remember { mutableStateOf(pref.batch()) }
     fun update(value: CaptureBatch) { pref.save(value); batch = value }
+    val trials = remember(context) { ScanTrials(context) }
+    var toggles by remember { mutableStateOf(ScanTrial.entries.associateWith(trials::enabled)) }
+    val depth = toggles[ScanTrial.DEPTH] == true
     var info by remember { mutableStateOf("正在核对设备能力") }
     LifecycleResumeEffect(context) {
         batch = pref.batch()
         onPauseOrDispose { }
     }
-    LaunchedEffect(context) {
+    LaunchedEffect(context,depth) {
         info = withContext(Dispatchers.IO) {
             val manager = context.getSystemService(SensorManager::class.java)
             val gyro = manager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null
             val accel = manager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null
             val mb = android.os.StatFs(context.noBackupFilesDir.path).availableBytes/(1024L*1024L)
-            val minutes = (mb-128).coerceAtLeast(0)/110
-            "可用 $mb MB，按每分钟约 110 MB 估算可录 $minutes 分钟\n" +
+            val perMinute = if (depth) 260 else 110
+            val minutes = (mb-160).coerceAtLeast(0)/perMinute
+            "可用 $mb MB，按每分钟约 $perMinute MB 估算可录 $minutes 分钟\n" +
                 "陀螺仪${if (gyro) "可用" else "缺失"} · 加速度计${if (accel) "可用" else "缺失"}\n" +
                 CameraEvidence.rearDepth(context)
         }
@@ -146,19 +150,20 @@ internal fun CaptureTools(back: () -> Unit, scan: () -> Unit, records: () -> Uni
                 label={ Text(type.label) })
         }
         RecordingSettings(full=true)
-        val trials = remember(context) { ScanTrials(context) }
-        var toggles by remember { mutableStateOf(ScanTrial.entries.associateWith(trials::enabled)) }
         Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainer) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text("扫描试验",style=MaterialTheme.typography.titleMedium)
                 for (item in ScanTrial.entries) {
-                    if (item != ScanTrial.LOCAL && toggles[ScanTrial.LOCAL] != true) continue
+                    if (item != ScanTrial.LOCAL && item != ScanTrial.DEPTH && toggles[ScanTrial.LOCAL] != true) continue
                     if ((item == ScanTrial.PALETTE || item == ScanTrial.UNIQUE) && toggles[ScanTrial.COLORS] != true) continue
                     ToggleLine(item.title,item.name,toggles.getValue(item)) {
                         trials.save(item,it)
                         toggles = toggles + (item to it)
                     }
                 }
+                if (toggles[ScanTrial.DEPTH] == true) Text(
+                    "深度最多每秒 8 帧，约 2.5 MB/s 以内。可能降低视频分辨率。无法同时采集时恢复普通后摄。",
+                    color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
                 Text("下次进入扫描时生效。球距微调需先重见四边。号码只辅助核对，推断会单独标明。换局清空配色。",
                     color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
             }

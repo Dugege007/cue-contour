@@ -63,6 +63,8 @@ internal class CaptureJournal(
 ) {
     private val options = requireNotNull(clip.options)
     val full = options.full
+    private val depth = if (full && calibration.optString("depthStatus") == "paired_session")
+        DepthChannel(dir,clip.id) else null
     val startNs = SystemClock.elapsedRealtimeNanos()
     val realtime = calibration.optString("clock") == "REALTIME"
     private val queue = ArrayBlockingQueue<() -> Unit>(2048)
@@ -78,6 +80,10 @@ internal class CaptureJournal(
     private val ar: BufferedWriter
     private val events: BufferedWriter
     private val imu: BufferedWriter?
+    private val parameters: BufferedWriter?
+    private var cameraCount = 0
+    private val repeated = mutableSetOf<Long>()
+    private val results = mutableSetOf<Long>()
     private val audio: BufferedWriter?
     private val worker: Thread
     private var previous: Any? = null
@@ -99,6 +105,7 @@ internal class CaptureJournal(
         try {
             ar = open("ar.jsonl")
             events = open("events.jsonl")
+            parameters = if (full) open("camera.jsonl") else null
             imu = if (full) open("imu.csv") else null
             imu?.write("clipId,epoch,seq,sensor,tNs,receivedNs,accuracy,x,y,z,w,biasX,biasY,biasZ\n")
             audio = if (full && options.audio) open("audio.jsonl") else null
@@ -113,6 +120,7 @@ internal class CaptureJournal(
             } catch (_: Exception) {
                 failed = true
             } finally {
+                depth?.close()
                 papers.forEach { runCatching { it.close() }.onFailure { failed = true } }
             }
         }
@@ -124,6 +132,14 @@ internal class CaptureJournal(
         if (queue.offer(job)) return true
         lost.incrementAndGet()
         return false
+    }
+
+    fun depth(image: android.media.Image) = depth(image.timestamp) { Depth16Plane.copy(image) }
+
+    internal fun depth(time: Long, copy: () -> Depth16Plane) {
+        if (accepting) depth?.receive(time,SystemClock.elapsedRealtimeNanos(),{ write ->
+            synchronized(this) { accepting && !failed && queue.remainingCapacity() > 64 && queue.offer(write) }
+        },copy)
     }
 
     fun source(e: Exposure) {
@@ -138,9 +154,14 @@ internal class CaptureJournal(
     }
 
     fun camera(stamp: Long, physical: String?, item: JSONObject) {
-        if (!full) return
+        if (!full || stamp < 0) return
+        val received = SystemClock.elapsedRealtimeNanos()
         enqueue {
             if (physical != null) item.put("physical",physicals.getOrPut(physical) { physicals.size+1 })
+            item.put("timestampNs",stamp).put("receivedNs",received).put("seq",++cameraCount)
+                .put("clipId",clip.id)
+            if (!results.add(stamp)) repeated.add(stamp)
+            parameters?.line(item)
             val e = recent[stamp]
             if (e == null) {
                 if (pending.put(stamp,item) != null) item.put("ambiguous",true)
@@ -231,6 +252,11 @@ internal class CaptureJournal(
         event("STOP")
         close()
         if (failed) return false
+        if (full) {
+            val seen = mutableSetOf<Long>()
+            entries.forEach { if (!seen.add(it.timeNs)) repeated.add(it.timeNs) }
+            for (entry in entries) if (entry.timeNs in repeated) entry.ambiguous = true
+        }
         val pts = ClipMux.timestamps(video)
         val inputs = entries.mapNotNull { e -> e.targetUs?.let { VideoInput(e.id,it) } }
         val samples = VideoTimeline.verify(inputs,codecTimes,pts)
@@ -268,7 +294,9 @@ internal class CaptureJournal(
             (channels > 0) == options.audio && (!options.audio || audioFrames > 0)
         val sizes = JSONObject()
         val hashes = JSONObject().put("original.mp4",ClipFiles.sha256(video))
-        for (name in ClipFiles.known) if (file(name).isFile) {
+        val distance = depth?.finish(entries)
+        val extra = if ((distance?.optInt("stored") ?: 0) > 0) ClipFiles.depthFiles else emptyList()
+        for (name in ClipFiles.known+extra) if (file(name).isFile) {
             sizes.put(name,file(name).length())
             hashes.put(name,ClipFiles.sha256(file(name)))
         }
@@ -278,7 +306,7 @@ internal class CaptureJournal(
             .put("audioSignalObserved",audioSignal).put("sizes",sizes).put("sha256",hashes)
         if (full) {
             result.putRound(clip.round)
-            result.put("numbers",calibration.optJSONObject("numbers"))
+            result.put("depth",distance).put("numbers",calibration.optJSONObject("numbers"))
                 .put("startNs",startNs).put("clock",calibration.optString("clock","UNKNOWN"))
                 .put("imuSync",if (realtime && entries.all { it.timeNs <= it.receivedNs })
                     "realtime_not_verified" else "unmapped")
@@ -286,7 +314,8 @@ internal class CaptureJournal(
                 .put("sensors",sensors).put("counts",JSONObject(sensorCounts)).put("maxGapNs",JSONObject(gaps))
                 .put("queueLost",lost.get()).put("audioFrames",audioFrames)
                 .put("sentCount",inputs.size).put("codecCount",codecTimes.size)
-                .put("alreadyTracking",preexisting).put("cameraMatches",entries.count { it.camera != null && !it.ambiguous })
+                .put("alreadyTracking",preexisting).put("cameraRecords",cameraCount)
+                .put("cameraMatches",entries.count { it.camera != null && !it.ambiguous })
                 .put("table",JSONObject().put("widthMm",table.widthMm).put("lengthMm",table.heightMm)
                     .put("ballDiameterMm",table.ballDiameterMm))
         }

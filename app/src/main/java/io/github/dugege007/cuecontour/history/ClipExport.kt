@@ -36,7 +36,7 @@ internal class ClipExport(private val archive: ClipArchive, private val cache: F
         val spec = requireNotNull(clip.spec)
         val rendered = if (selection.includeAr && clip.arAvailable) maxOf(spec.bytes,spec.durationMs*2000L) else 0L
         val extra = if (selection.rawOnly || selection.movie) 0L else
-            archive.data(clip.id).listFiles().orEmpty().filter { it.isFile }.sumOf { it.length() }
+            (ClipFiles.known+ClipFiles.depthFiles+"manifest.json").sumOf { File(archive.data(clip.id),it).length() }
         (if (selection.movie && rendered > 0) 0L else spec.bytes) + rendered + extra + 65536L
     }
 
@@ -128,7 +128,7 @@ internal class ClipExport(private val archive: ClipArchive, private val cache: F
                 if (video.parentFile == work) video.delete()
                 if (linked) {
                     require(info.getBoolean("complete"))
-                    for (name in ClipFiles.known) {
+                    for (name in ClipFiles.known+ClipFiles.depthFiles) {
                         if (name == "audio.jsonl" && request.mute) continue
                         if (info.getJSONObject("sizes").has(name)) part(name,File(root,name))
                     }

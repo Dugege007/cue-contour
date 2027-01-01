@@ -7,7 +7,8 @@ import java.security.MessageDigest
 
 /** 本机 UUID 决定文件归属。清单只可确认已知文件，不可指定任意读取路径。 */
 internal object ClipFiles {
-    val known = listOf("frames.jsonl","ar.jsonl","events.jsonl","calibration.json","imu.csv","audio.jsonl")
+    val known = listOf("frames.jsonl","ar.jsonl","events.jsonl","calibration.json","imu.csv","audio.jsonl","camera.jsonl")
+    val depthFiles = listOf("depth/index.jsonl","depth/D0001.bin")
     fun sha256(file: File) = file.inputStream().buffered().use { input ->
         val digest = MessageDigest.getInstance("SHA-256")
         digest.copy(input)
@@ -42,15 +43,16 @@ internal object ClipFiles {
         val required = known.take(3).toMutableSet()
         if (clip.options.full) {
             required += listOf("calibration.json","imu.csv")
+            if (meta.has("cameraRecords")) required += "camera.jsonl"
             if (clip.options.audio) required += "audio.jsonl"
+            if ((meta.optJSONObject("depth")?.optInt("stored") ?: 0) > 0) required += depthFiles
         }
         require(sizes.keys().asSequence().toSet() == required &&
             hashes.keys().asSequence().toSet() == required + "original.mp4")
         require(hashes.getString("original.mp4") == sha256(file))
-        for (name in known) {
-            if (!sizes.has(name)) continue
+        for (name in required) {
             val side = File(dir,name)
-            require(side.canonicalFile.parentFile == dir.canonicalFile && side.isFile &&
+            require(side.canonicalFile == File(dir.canonicalFile,name) && side.isFile &&
                 sizes.getLong(name) == side.length() && hashes.getString(name) == sha256(side))
         }
         return meta

@@ -24,6 +24,7 @@ CC_B01_E01.zip
       ar.jsonl
       events.jsonl
       calibration.json
+      camera.jsonl
       imu.csv
       audio.jsonl
       depth/index.jsonl
@@ -140,3 +141,12 @@ CC_B01_E01.zip
 ## 电脑验收入口
 
 计划在仓库 `scripts/` 下提供本地读取器，实际命令和依赖随 [CC-039](tasks/CC-039.md) 落地。先离线校验合成包，再按真实轨道 PTS 解码。每次分析输出独立目录，报告输入摘要、片段清单、时间缺口、同步残差、几何投影、有效覆盖、显示延迟和失效原因。原始 AR 不参与独立标注。没有可信同步时仍可检查原画和分流统计，不输出融合精度。
+
+## 预览版的后摄深度旁录
+
+全数据录像里的“采集后摄深度”初始关闭。开启后先检查后摄、方向、`DEPTH_OUTPUT` 和[并发声明](https://developer.android.com/reference/android/hardware/camera2/CameraCharacteristics#DEPTH_DEPTH_IS_EXCLUSIVE)。只在明确支持并发时尝试一个 Camera2 会话，同时请求 YUV 和 [DEPTH16](https://developer.android.com/reference/android/graphics/ImageFormat#DEPTH16)。彩色优先 1280 × 720，深度优先 320 × 240。两路都到达才显示“深度同录”。失败或 5 秒内未同时出帧就释放后切回 CameraX，记录 `depthFallback`。已在录制时先封当前片段，不跨镜头续接。关闭开关后，下次全数据扫描恢复 CameraX。普通模式始终使用原后摄入口。
+
+- 全数据包的 `camera.jsonl` 保存每条曝光结果的片内序号、原始曝光时间戳、收到时刻和可获得的相机参数。物理镜头只保留片内代号。回调不与分析排同一条队列。相机参数只在唯一且曝光戳相同时写入对应 `frames.jsonl` 行。早期缺这份文件的包仍可读。
+- `depth/D0001.bin` 按采集顺序紧密写入小端 16 位码。索引中的 `offset` 和 `length` 以字节计，保留输入步幅。距离零或置信码为 1 不计入 `usable`，非零距离且码为 0 计入 `highestConfidence`。数据来自传感器 API，未核实测距原理、光轴和深度到彩色的空间变换，固定 `registered=false`。不能把焦距、对焦屈光度和图像坐标换算成球到库边的实测距离。
+- `sameImageTimeSourceId` 只表示唯一的彩色底图时间戳与深度图相同。`sourceId` 还要求相机曝光回调一致。再查视频索引才能给出 `sample`，未编码、重号、缺回调都不找最近邻替代。时钟异常另记，不能据此宣称 IMU 对时成功。几何关系未经验证前不用于改写球位。
+- 深度每秒最多 8 帧，另限约 2.5 MB/s、单片 1 GiB 或 60,000 帧，最多积压两份副本。可用空间小于 160 MiB、尺寸改变或写入失败时停用深度写入。写失败不声明有效深度文件。清单汇总节流、拒收、存储、对应数及停止原因。深度缺失保留原片与其他可用记录。

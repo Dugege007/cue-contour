@@ -1,6 +1,5 @@
 package io.github.dugege007.cuecontour.capture
 
-import androidx.camera.core.ImageProxy
 import io.github.dugege007.cuecontour.core.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -18,7 +17,7 @@ internal class NumberSampler(private val settings: NumberOptions, private val wo
     private var pending: Pending? = null
     private val light = TableLight()
 
-    fun prepare(image: ImageProxy, frame: TrackingPixels): Map<Long,TrackingPixels> {
+    fun prepare(image: ColorInput, frame: TrackingPixels): Map<Long,TrackingPixels> {
         if (!settings.active || pending != null || frame.info.timestampNs < nextNs) return emptyMap()
         val last = previous ?: return emptyMap()
         if (last.moved || frame.info.timestampNs-last.info.timestampNs !in 1..250_000_000L ||

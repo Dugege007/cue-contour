@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
-import androidx.camera.core.ImageProxy
 import io.github.dugege007.cuecontour.core.CaptureClock
 import io.github.dugege007.cuecontour.core.VideoTimeline
 import io.github.dugege007.cuecontour.core.FrameCrop
@@ -38,14 +37,14 @@ internal class ScanRecording(
     }
 
     /** 每个提交分析的源帧都有编号。队列满时不等待，明确记下未编码的底图。 */
-    fun receive(image: ImageProxy): Exposure? {
+    fun receive(image: ColorInput): Exposure? {
         if (stopped) return null
         val c = image.cropRect
-        val crop = FrameCrop(c.left,c.top,c.width(),c.height(),image.imageInfo.rotationDegrees)
-        val matrix = if (journal.full) FloatArray(9).also {
-            image.imageInfo.sensorToBufferTransformMatrix.getValues(it)
-        }.takeIf { a -> a.all(Float::isFinite) } else null
-        return offer(image.imageInfo.timestamp,crop,matrix) { it.copyFrom(image,crop) }
+        val crop = FrameCrop(c.left,c.top,c.width(),c.height(),image.clockwise)
+        val matrix = if (journal.full) image.transform?.let { m ->
+            FloatArray(9).also(m::getValues).takeIf { a -> a.all(Float::isFinite) }
+        } else null
+        return offer(image.stamp,crop,matrix) { it.copyFrom(image,crop) }
     }
 
     internal fun offer(stamp: Long, crop: FrameCrop, matrix: FloatArray?, copy: (Yuv420) -> Unit): Exposure? {

@@ -12,11 +12,12 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from uuid import UUID
 
+import capture_depth
 from capture_format import geometry, require, sha, stats, strict_json
 from rerun_capture import Replay, run
 
 FILES = {"original.mp4", "preview-ar.mp4", "manifest.json", "frames.jsonl", "ar.jsonl", "events.jsonl",
-         "calibration.json", "imu.csv", "audio.jsonl", "depth/index.jsonl"}
+         "calibration.json", "imu.csv", "audio.jsonl", "camera.jsonl"} | capture_depth.DEPTH
 
 
 def valid_id(value):
@@ -47,7 +48,7 @@ def unpack(source, output):
         for name in names - {"checksums.sha256", "batch.json"}:
             parts = name.split("/", 2)
             require(len(parts) == 3 and parts[0] == "clips" and parts[1] in expected and
-                    (parts[2] in FILES or re.fullmatch(r"depth/D[0-9]{1,12}\.bin", parts[2])), "未知或越界路径")
+                    parts[2] in FILES, "未知或越界路径")
             require((package.getinfo(name).external_attr >> 28) != 10, "不接受符号链接")
         for name in sorted(names):
             item = package.getinfo(name)
@@ -71,6 +72,8 @@ def unpack(source, output):
             require(item["channels"] == meta["channels"] and (not meta.get("mutedCopy") or
                     (meta["channels"] == 0 and "audio.jsonl" not in members)), "静音声明不一致")
             require(meta["channels"] in (0, 1, 2) and meta["rotation"] in (0, 90, 180, 270), "声道或方向无效")
+            capture_depth.validate_members(meta, members,
+                                           not meta.get("rawOnly") and bool(meta.get("options", {}).get("batch")))
             if meta.get("rawOnly"):
                 require(members == {"original.mp4"} and not item.get("ar"), "原片包含多余的资料")
             else:
@@ -226,7 +229,9 @@ def analyze(dir_, replay=None, meta=None):
                    "encodeResidualUs": stats(residuals), "submitDelayMsUnverified": stats(delays),
                    "imu": motion(dir_,meta["clipId"])})
     if full:
-        result["depth"] = strict_json((dir_/"calibration.json").read_bytes()).get("depthStatus","not_recorded")
+        calibration = strict_json((dir_/"calibration.json").read_bytes())
+        result["camera"] = capture_depth.camera(dir_,meta,frames)
+        result["depth"] = capture_depth.measurements(dir_,meta,frames,calibration)
         if "counts" in meta:
             require(meta["counts"] == {k:v["count"] for k,v in result["imu"].items()}, "惯性流计数不符")
     # Convert device nanoseconds to relative milliseconds before embedding numbers in JavaScript.

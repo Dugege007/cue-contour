@@ -2,6 +2,10 @@ package io.github.dugege007.cuecontour
 
 import android.content.Context
 import android.hardware.Sensor
+import android.hardware.camera2.CameraCharacteristics as C
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.ZipFile
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.dugege007.cuecontour.capture.*
@@ -80,13 +84,42 @@ class RecordingOptionsTest {
         assertEquals(false,gate.consume(round,true,false))
     }
 
+    @Test fun missingOrExclusiveDepthAndFrontCamerasStayOnNormalCapture() {
+        val pass = intArrayOf(C.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT)
+        assertTrue(DepthCamera.canPair(C.LENS_FACING_BACK,270,pass,false))
+        assertFalse(DepthCamera.canPair(C.LENS_FACING_FRONT,270,pass,false))
+        assertFalse(DepthCamera.canPair(C.LENS_FACING_BACK,90,pass,true))
+        assertFalse(DepthCamera.canPair(C.LENS_FACING_BACK,0,pass,null))
+        assertFalse(DepthCamera.canPair(C.LENS_FACING_BACK,180,null,false))
+        assertFalse(DepthCamera.canPair(C.LENS_FACING_BACK,null,pass,false))
+    }
+
+    private fun depth(time: Long): Depth16Plane {
+        val memory = ByteBuffer.allocate(14).order(ByteOrder.LITTLE_ENDIAN)
+        memory.position(2)
+        for (v in listOf(0,54,65280,0x2000+255,0x4000+32)) memory.putShort(v.toShort())
+        memory.position(2)
+        return Depth16Plane.copy(time,2,2,6,2,memory)
+    }
+
+    @Test fun depthStripsPaddingAndDecodesZeroDistanceAndZeroConfidenceSeparately() {
+        val sample = depth(0)
+        assertEquals(2,sample.valid)
+        assertEquals(1,sample.high)
+        assertArrayEquals(byteArrayOf(0,0,54,0,-1,32,32,64),sample.bytes)
+        assertFails { Depth16Plane.copy(0,2,2,6,2,ByteBuffer.allocate(9)) }
+        assertFails { Depth16Plane.copy(0,2,2,6,1,ByteBuffer.allocate(12)) }
+        assertFails { Depth16Plane.copy(0,2,2,3,2,ByteBuffer.allocate(12)) }
+        assertFails { Depth16Plane.copy(-1,2,2,6,2,ByteBuffer.allocate(12)) }
+    }
+
     @Test fun analysisEncodingSealsSeparateClipsAndMissingFilesOnlyDisableTheirOwnMarks() {
         val archive = ClipArchive(TrainingLibrary(root))
         for (full in listOf(false,true)) {
             val choice = ClipOptions(false,true,if (full) CaptureBatch() else null)
             val ticket = archive.prepare(round.copy(number=if (full) 2 else 1),choice)
             val dir = archive.data(ticket.clip.id)
-            val log = CaptureJournal(dir,ticket.clip,JSONObject().put("clock","UNKNOWN"),
+            val log = CaptureJournal(dir,ticket.clip,JSONObject().put("clock","UNKNOWN").put("depthStatus","paired_session"),
                 TableProfiles.STUDY.table,"test",false)
             val recording = ScanRecording(context,ticket,log)
             val ready = CountDownLatch(1)
@@ -104,7 +137,11 @@ class RecordingOptionsTest {
                         it.v.fill((-128).toByte())
                     })
                     log.sensor(Sensor.TYPE_GYROSCOPE,time,time+2010,3,floatArrayOf(.1f,1f,2f))
-                    log.camera(time,null,JSONObject().put("frame",i))
+                    if (i != 6) log.camera(time,null,JSONObject().put("frame",i))
+                    if (i == 8) log.camera(time,"private-id",JSONObject().put("frame",99))
+                    if (i != 12) log.depth(time) { depth(time) }
+                    if (i == 0) log.depth(time) { error("duplicate") }
+                    if (i == 12) log.depth(time+1) { depth(time+1) }
                     e.publish(TrackingPreview(epoch,time+250_000_000,crop,AlignmentState.FIND_TABLE,null,null),time)
                     if (i == 0) assertTrue(ready.await(10,TimeUnit.SECONDS))
                     Thread.sleep(60)
@@ -121,6 +158,28 @@ class RecordingOptionsTest {
             assertEquals(clip.id,manifest.getString("clipId"))
             assertEquals(full,manifest.has("sensors"))
             assertEquals(full,File(dir,"imu.csv").exists())
+            assertEquals(full,File(dir,"camera.jsonl").exists())
+            assertEquals(full,File(dir,"depth/D0001.bin").exists())
+            if (full) {
+                val records = File(dir,"camera.jsonl").readLines()
+                assertEquals(14,records.size)
+                assertTrue(records.none { "private-id" in it })
+                val written = manifest.getJSONObject("depth")
+                assertEquals(7,written.getInt("stored"))
+                assertEquals(6,written.getInt("sameImageTime"))
+                assertEquals(4,written.getInt("timeMatched"))
+                assertEquals(1,written.getInt("rejected"))
+                assertFalse(written.getBoolean("registered"))
+                assertEquals(56L,File(dir,"depth/D0001.bin").length())
+                val output = File(root,"depth-test.zip")
+                output.outputStream().use { ClipExport(archive,root).write(ExportSelection(listOf(clip),true,false),it) }
+                ZipFile(output).use { zip ->
+                    val prefix = "clips/${clip.id}/"
+                    assertEquals(56L,zip.getEntry(prefix+"depth/D0001.bin").size)
+                    assertNotNull(zip.getEntry(prefix+"camera.jsonl"))
+                    assertNotNull(zip.getEntry(prefix+"depth/index.jsonl"))
+                }
+            }
             assertFalse(File(dir,"audio.jsonl").exists())
             val first = JSONObject(File(dir,"frames.jsonl").readLines().first())
             assertEquals(full,first.has("camera"))

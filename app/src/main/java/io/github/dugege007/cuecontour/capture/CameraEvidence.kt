@@ -41,13 +41,13 @@ internal class CameraEvidence : CameraCaptureSession.CaptureCallback() {
 
     companion object {
         @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
-        fun calibration(camera: CameraInfo?): JSONObject {
+        fun calibration(camera: CameraInfo?,native: C? = null): JSONObject {
             val data = JSONObject().put("lens","rear-1").put("depthStatus","unverified")
                 .put("clock","UNKNOWN").put("mirrored",false)
-            if (camera == null) return data
+            if (camera == null && native == null) return data
             runCatching {
-                val source = Camera2CameraInfo.from(camera)
-                fun <T> get(key: C.Key<T>) = source.getCameraCharacteristic(key)
+                val source = camera?.let { Camera2CameraInfo.from(it) }
+                fun <T> get(key: C.Key<T>) = native?.get(key) ?: source?.getCameraCharacteristic(key)
                 fun vector(key: C.Key<FloatArray>) = get(key)?.takeIf { a -> a.all { it.isFinite() } }
                     ?.let { JSONArray(it) }
                 data.put("orientation",get(C.SENSOR_ORIENTATION)).put("active",get(C.SENSOR_INFO_ACTIVE_ARRAY_SIZE)?.pixels())

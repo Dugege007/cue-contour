@@ -2,7 +2,6 @@ package io.github.dugege007.cuecontour.capture
 
 import android.graphics.ImageFormat
 import android.media.Image
-import androidx.camera.core.ImageProxy
 import io.github.dugege007.cuecontour.core.FrameCrop
 import java.nio.ByteBuffer
 
@@ -18,7 +17,7 @@ internal class Yuv420(val width: Int, val height: Int) {
     val bytes get() = y.size+u.size+v.size
     private val scratch = ByteArray(width*2)
 
-    fun copyFrom(image: ImageProxy, crop: FrameCrop) {
+    fun copyFrom(image: ColorInput, crop: FrameCrop) {
         require(image.format == ImageFormat.YUV_420_888 && crop.width == width && crop.height == height)
         for ((i,p) in image.planes.withIndex()) read(i,p.buffer,p.rowStride,p.pixelStride,crop.left,crop.top)
     }

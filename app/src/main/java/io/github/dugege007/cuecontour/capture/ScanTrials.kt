@@ -6,6 +6,7 @@ import io.github.dugege007.cuecontour.core.NumberOptions
 
 /** 重启取景时读取，任何开关都不会恢复老的球图。 */
 internal enum class ScanTrial(val title: String, val initial: Boolean) {
+    DEPTH("全数据录像时采集后摄深度",false),
     LOCAL("离开库边后跟随球缘",true),
     DISTANCES("用近景球距微调远景位置",false),
     DIGITS("读取球面数字",false),

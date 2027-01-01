@@ -1,6 +1,11 @@
 package io.github.dugege007.cuecontour.capture
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.hardware.camera2.CameraCharacteristics as C
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import org.json.JSONObject
 import android.util.Size
 import android.view.Surface
 import androidx.camera.core.*
@@ -24,13 +29,15 @@ import io.github.dugege007.cuecontour.core.FrameClarity
 import java.util.concurrent.Executors
 
 /** 相机、跟踪、定格与可选录像共用绑定。跟踪关闭时逐帧只统计时间。 */
-internal class CameraFeed(context: Context) {
+internal class CameraFeed(context: Context, private val wantDepth: Boolean = false) {
     // 只标识本次预览绑定，不携带设备信息，不跨采集来源复用。
     val stream = PreviewStream()
     val tracking = TrackingFeed(context)
-    private val evidence = CameraEvidence()
+    private var evidence = CameraEvidence()
     @Volatile private var recording: ScanRecording? = null
-    fun calibration() = CameraEvidence.calibration(observed?.cameraInfo)
+    fun calibration() = paired?.let { JSONObject(it.toString()) }
+        ?: CameraEvidence.calibration(observed?.cameraInfo)
+            .put("backend","cameraX").put("depthFallback",unavailable)
 
     fun start(session: ScanRecording) {
         check(!closed && recording == null && ready && problem == null)
@@ -57,7 +64,7 @@ internal class CameraFeed(context: Context) {
     private var preview: Preview? = null
     private var analysis: ImageAnalysis? = null
     @Volatile private var closed = false
-    private var rotation = Surface.ROTATION_0
+    @Volatile private var rotation = Surface.ROTATION_0
     private var previousTime = 0L
     private var frames = 0
     var video by mutableStateOf<VideoCapture<Recorder>?>(null)
@@ -93,8 +100,139 @@ internal class CameraFeed(context: Context) {
         // 录像方向由片段开始时固定，转屏时不重新绑定。
     }
 
-    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private var depthOwner: LifecycleOwner? = null
+    private var lifecycle: LifecycleEventObserver? = null
+    @Volatile private var direct: DepthCamera? = null
+    private var paired: JSONObject? = null
+    private var unavailable: String? = null
+    var depthLabel by mutableStateOf(if (wantDepth) "检查深度" else "")
+        private set
+    var directPreview by mutableStateOf<Bitmap?>(null)
+        private set
+
+    private fun releaseDirect() {
+        val session = direct ?: return
+        direct = null
+        recording?.let(::end)
+        session.close()
+        evidence = CameraEvidence()
+        ready = false
+        paired = null
+        directPreview = null
+        tracking.source(null)
+        depthLabel = "检查深度"
+    }
+
     fun bind(
+        owner: LifecycleOwner, view: PreviewView, request: () -> CaptureRequest?,
+        complete: (Long, FrozenFrame?, FrameClarity?, TrackingPreview?) -> Unit,
+    ) {
+        if (!wantDepth) return standard(owner,view,request,complete)
+        val listener = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) releaseDirect()
+            if (closed || direct != null || unavailable != null || event != Lifecycle.Event.ON_START)
+                return@LifecycleEventObserver
+            lateinit var camera: DepthCamera
+            camera = DepthCamera(view.context.applicationContext,evidence,
+                configured = { c,yuv,depth ->
+                    val info = CameraEvidence.calibration(null,c)
+                        .put("backend","camera2").put("depthStatus","paired_session")
+                        .put("colorSize",yuv.toString()).put("depthSize",depth.toString())
+                    main.execute {
+                        if (!closed && direct === camera) {
+                            tracking.source(TrackingLens(c.get(C.SENSOR_ORIENTATION),
+                                info.optString("clock") == "REALTIME",null,nominal=true))
+                            paired = info
+                            depthLabel = "深度同录"
+                        }
+                    }
+                },
+                preview = { image, orientation ->
+                    val input = ColorInput.from(image,(orientation-rotation*90+360)%360)
+                    process(input,request,complete,camera)
+                },
+                measurement = { if (!closed && direct === camera) recording?.journal?.depth(it) },
+                fallback = { failure ->
+                    main.execute {
+                        if (!closed && direct === camera) {
+                            recording?.journal?.event("DEPTH_LOST",reason=failure)
+                            releaseDirect()
+                            unavailable = failure
+                            depthLabel = "无深度"
+                            standard(owner,view,request,complete)
+                        }
+                    }
+                },
+            )
+            direct = camera
+            camera.start()
+        }
+        depthOwner = owner
+        lifecycle = listener
+        owner.lifecycle.addObserver(listener)
+    }
+
+    private fun process(
+        image: ColorInput, request: () -> CaptureRequest?,
+        complete: (Long, FrozenFrame?, FrameClarity?, TrackingPreview?) -> Unit,
+        camera: DepthCamera? = null,
+    ) {
+        fun active() = !closed && direct === camera
+        val exposure: Exposure?
+        val shot: CaptureRequest?
+        val frozen: FrozenFrame?
+        val work: (() -> TrackingPreview?)?
+        try {
+            if (!active()) return
+            val now = image.stamp
+            if (previousTime == 0L || now <= previousTime || now - previousTime > 3_000_000_000L) {
+                previousTime = now
+                frames = 0
+                main.execute { if (active()) ready = true }
+            } else if (now - previousTime >= 1_000_000_000L) {
+                val rate = ((frames + 1) * 1_000_000_000L / (now - previousTime)).toInt()
+                main.execute { if (active()) { ready = true; frameRate = rate } }
+                previousTime = now
+                frames = 0
+            } else frames++
+            shot = request()
+            val current = recording
+            exposure = try { current?.receive(image) } catch (_: RuntimeException) {
+                current?.stop()
+                null
+            }
+            if (shot != null) current?.journal?.event("SHUTTER",exposure?.id)
+            val copy = if (camera != null) TrackingPixels.copy(image) else null
+            val frame = copy?.let {
+                Bitmap.createBitmap(it.argb,it.info.widthPx,it.info.heightPx,Bitmap.Config.ARGB_8888)
+            }
+            if (frame != null) main.execute { if (active()) directPreview = frame }
+            work = runCatching { tracking.prepare(image,copy,frame) }.getOrNull()
+            if (shot == null && work == null && exposure == null) return
+            frozen = if (shot != null) runCatching {
+                image.freeze(shot.withTracking)
+            }.getOrNull() else null
+        } finally {
+            image.close()
+        }
+        // 相机缓冲先归还，随后才衡量本次拍摄的副本，不占用主线程。
+        if (!active()) return
+        val next = work?.let { runCatching(it).getOrNull() }
+        val readyNs = android.os.SystemClock.elapsedRealtimeNanos()
+        val clarity = if (shot?.choose == true && frozen != null) {
+            runCatching { FrameClarity.measure(frozen.photo()) }.getOrNull()
+        } else null
+        main.execute {
+            if (active()) {
+                val shown = if (work != null) tracking.publish(next) else null
+                exposure?.publish(shown,readyNs)
+                if (shot != null) complete(shot.ticket,frozen,clarity,shown)
+            }
+        }
+    }
+
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun standard(
         owner: LifecycleOwner,
         view: PreviewView,
         request: () -> CaptureRequest?,
@@ -126,52 +264,11 @@ internal class CameraFeed(context: Context) {
                 analysis = still
                 live.setSurfaceProvider(view.surfaceProvider)
                 still.setAnalyzer(analyzer) { image ->
-                    val exposure: Exposure?
-                    val shot: CaptureRequest?
-                    val frozen: FrozenFrame?
-                    val work: (() -> TrackingPreview?)?
-                    try {
-                        if (closed) return@setAnalyzer
-                        val now = image.imageInfo.timestamp
-                        if (previousTime == 0L || now <= previousTime || now - previousTime > 3_000_000_000L) {
-                            previousTime = now
-                            frames = 0
-                            main.execute { if (!closed) ready = true }
-                        } else if (now - previousTime >= 1_000_000_000L) {
-                            val rate = ((frames + 1) * 1_000_000_000L / (now - previousTime)).toInt()
-                            main.execute { if (!closed) { ready = true; frameRate = rate } }
-                            previousTime = now
-                            frames = 0
-                        } else frames++
-                        shot = request()
-                        val current = recording
-                        exposure = try { current?.receive(image) } catch (_: RuntimeException) {
-                            current?.stop()
-                            null
-                        }
-                        if (shot != null) current?.journal?.event("SHUTTER",exposure?.id)
-                        work = runCatching { tracking.prepare(image) }.getOrNull()
-                        if (shot == null && work == null && exposure == null) return@setAnalyzer
-                        frozen = if (shot != null) runCatching {
-                            if (shot.withTracking) TrackingPixels.capture(image) else FrozenFrame.capture(image)
-                        }.getOrNull() else null
-                    } finally {
+                    val input = try { ColorInput.from(image) } catch (_: RuntimeException) {
                         image.close()
+                        return@setAnalyzer
                     }
-                    // 相机缓冲先归还，随后才衡量本次拍摄的副本，不占用主线程。
-                    if (closed) return@setAnalyzer
-                    val next = work?.let { runCatching(it).getOrNull() }
-                    val readyNs = android.os.SystemClock.elapsedRealtimeNanos()
-                    val clarity = if (shot?.choose == true && frozen != null) {
-                        runCatching { FrameClarity.measure(frozen.photo()) }.getOrNull()
-                    } else null
-                    main.execute {
-                        if (!closed) {
-                            val shown = if (work != null) tracking.publish(next) else null
-                            exposure?.publish(shown,readyNs)
-                            if (shot != null) complete(shot.ticket,frozen,clarity,shown)
-                        }
-                    }
+                    process(input,request,complete)
                 }
                 val camera = try {
                     val quality = QualitySelector.fromOrderedList(
@@ -195,6 +292,8 @@ internal class CameraFeed(context: Context) {
 
     fun close() {
         closed = true
+        lifecycle?.let { depthOwner?.lifecycle?.removeObserver(it) }
+        releaseDirect()
         recording?.let(::end)
         tracking.target(null)
         tracking.source(null)

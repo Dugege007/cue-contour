@@ -17,6 +17,18 @@ python -B scripts/review_capture.py input.zip --out review
 - `report.json` 区分视频样本、有曝光对应的样本、提交、可重绘、无视频和无标记帧。检查采集时间异常、陀螺仪缺口和编码残差。延迟仅为未校准的应用内差值。每片 `timeline.csv` 从 0 编号，播放器从 1 计数。
 - 拒绝重复目录、未知主版本、越界路径、修改过的文件、无效图元、错误的帧顺序或超出容器量化误差的时间戳。失败时保留来源，放弃未完成的结果目录。摘要仅用于完整性检查。
 
+## 电脑上查看手机 HDR 与广色域片
+
+```sh
+python -B scripts/review_capture.py input.mp4 --movie --out color-review
+```
+
+不用重算球位即可浏览单个 MP4。输入和输出目录分开，保留原片和其中的声音，已有目标目录不会覆盖。需要 ffprobe，涉及校色时还需要带 zscale、tonemap 和 libx264 的 FFmpeg。打开新目录中的 `index.html`。从详情页可直接打开原片。如果生成了 `preview-sdr.mp4`，播放器使用该副本，原轨道的时间、尺寸、方向与声道须逐项对应。副本重新压缩，像素不保证逐点相等。处理失败不用不完整的目录。
+
+- 使用视频流声明的传递函数、原色、色彩矩阵与范围。HLG 先转线性光，在 BT.709 原色下做 Mobius 映射，当前采用固定开发参数 `npl=700`。PQ 独立沿用原有 `npl=100` 路径，缺少本批实拍对照。算法和输入要求可查 [FFmpeg 滤镜文档](https://www.ffmpeg.org/ffmpeg-filters.html#tonemap)。HLG 这个数值只标识本次回放处理，没有测量手机亮度。场景参考与显示参考的换算背景可查 [ITU-R BT.2446](https://www.itu.int/dms_pub/itu-r/opb/rep/R-REP-BT.2446-1-2021-PDF-E.pdf)。
+- Display P3 且传递函数为 sRGB 时只转换色域。普通 SDR、缺标或未识别组合不按画面猜 HDR。转换时遇到不支持的组合会报错。请保留原片以便在带色彩管理的设备上复核。
+- 电脑重算、按标注取样都从原片解码，同一转换先于旋转和分析缩小。原片携带的图元不会被重算结果替换。只核对手机 ZIP 且不重算时不另外转码。报告 `color` 记录输入标记、校色方案、时间核对和副本摘要。按旧转换冻结的标注仍可计分，重新取色需要先用相同版本的转换重算、另存并冻结。
+
 ## 用当前算法复算
 
 自行构建时运行 `./gradlew :core:replayJar`，Windows 使用 `.\gradlew.bat :core:replayJar`。使用自己构建或已核对来源的工具，不能执行待检包里的程序。另需 Java 17 或更新版本和带 ffprobe 的 FFmpeg 6 或更新版本，HDR 还需要 zscale 与 tonemap。
@@ -26,7 +38,7 @@ python -B scripts/review_capture.py input.zip --out compare --rerun core/build/l
 python -B scripts/review_capture.py original.mp4 --movie --out visual --rerun core/build/libs/cue-replay.jar --profile STUDY
 ```
 
-1. 每条原片从空会话开始解码，保留变帧率并再次核对真正送入复算器的时间。不会读取当年识别出来的球或台面姿态作初值。显式 `--movie` 会复制一份原片，不能据此恢复当时是否显示过 AR。未记录尺寸时按 STUDY 假设，另可指定 HUACAI。HLG、PQ 在此诊断流程中使用固定 Mobius 转至 BT.709，见报告的 `transfer` 和 `toSdr`，需与手机实际色调映射分别计分。
+1. 每条原片从空会话开始解码，保留变帧率并再次核对真正送入复算器的时间。不会读取当年识别出来的球或台面姿态作初值。显式 `--movie` 会复制一份原片，不能据此恢复当时是否显示过 AR。未记录尺寸时按 STUDY 假设，另可指定 HUACAI。校色沿用上面的输入规则，见报告中的 `transfer` 与 `toSdr`，需与手机实际色调映射分别计分。
 2. 重算默认只用视觉和可映射的原始内参。加 `--imu` 时，只有未发现错时的同源后摄、已知方向及时间有交集才尝试陀螺仪与重力。时序有问题整片回到纯视觉，有缺口的区间不积分。核对 `motion`、`gyroFrames`、`gravityFrames` 与 `lensFrames`。即使实际用到数据，仍需独立硬件同步测试。
 3. 可关掉局部跟随用 `--whole-only` 生成对照，或单独用 `--refine` 试验近景球距。加 `--numbers` 对当前有可信轨迹的球做 [A 至 D 四组](BALL_NUMBER_RECOGNITION.md) 顺序计算，诊断值在 `rerun.jsonl`，不会把新的球号叠在当时提交的图上。电脑同步检查全部窗口，原片已压缩，开录前历史、手机任务调度与丢帧无法完整复现。
 4. 在同一解码帧切换原画、现场与重算，可左右并排。若 `rawOnly` 为真，左侧为原片，现场覆盖未知。差异表 `difference.csv` 按样本计数，仅对双方球心互为唯一并在较小半径以内的点报告原分析像素差，未配对数量单列。未匹配、漏检和误检必须单独核对，数字相同不能证明准确。

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import capture_format as lib
+from capture_color import conversion, hdr
 
 
 def check(test, message):
@@ -148,20 +149,17 @@ def validate_decoded(lines, times):
     check(index==len(times), "缺少实际解码时间记录")
 
 
-def hdr(meta):
-    return meta.get("transfer") in ("arib-std-b67","smpte2084")
-
-
 def decode(path, meta, args, audit, times, indices=None):
-    flip = {0: "null",90:"transpose=clock",180:"hflip,vflip",270:"transpose=cclock"}[meta["rotation"]]
+    graph = []
     if indices is not None:
         check(0<len(indices)<=1024 and all(type(i) is int and 0<=i<=10**9 for i in indices) and
               indices==sorted(set(indices)) and len(indices)==len(times), "标注帧筛选无效")
-        flip = "select="+"+".join(f"eq(n\\,{i})" for i in indices)+","+flip
-    if hdr(meta):
-        # Fixed diagnostic display transform, not a measured scene calibration.
-        flip += (",zscale=transfer=linear:npl=100,format=gbrpf32le,zscale=primaries=bt709,"
-                 "tonemap=tonemap=mobius:desat=1.5,zscale=transfer=bt709:matrix=bt709:range=tv,format=yuv444p")
+        graph.append("select="+"+".join(f"eq(n\\,{i})" for i in indices))
+    colour = conversion(meta)
+    if colour.filters:
+        graph.append(colour.filters)
+    graph.append({0:"null",90:"transpose=clock",180:"hflip,vflip",270:"transpose=cclock"}[meta["rotation"]])
+    flip = ",".join(graph)
     command = ["ffmpeg","-nostdin","-hide_banner","-nostats","-v","info","-xerror","-copyts","-noautorotate","-protocol_whitelist","file",
                "-f","mov","-enable_drefs","0","-i",str(path),"-map","0:v:0","-an","-sn","-dn","-vf",
                flip+",settb=expr=1/1000000,showinfo=checksum=0","-enc_time_base:v","1:1000000",
@@ -215,7 +213,7 @@ def run(options, folder, meta, times, frames, ink):
     deltas = []
     summary = {"toolSha256":lib.sha(jar),"profile":profile,"assumedTable":"table" not in meta,
                "refine":options.refine,"follow":options.follow,"numbers":options.numbers,
-               "transfer":meta.get("transfer","unknown"),"toSdr":"mobius_bt709" if hdr(meta) else "none",
+               "transfer":meta.get("transfer","unknown"),"toSdr":conversion(meta).name,
                "visualSize":[sw,sh],"aligned":0,"local":0,"gyroFrames":0,"gravityFrames":0,"lensFrames":0,
                "both":0,"newOnly":0,"recordedOnly":0,"neither":0}
     with tempfile.TemporaryDirectory() as work:

@@ -106,7 +106,7 @@ def score(snapshot,split,expected,fit=None):
             if reference is None:
                 reference = times
                 if fit:
-                    for manual,readings in manual_patches(folder,take,times,fit):
+                    for manual,readings in manual_patches(folder,take,times,fit,meta["rerun"]):
                         training(take,manual,readings,colors)
                         features.append({"take":key,"sample":manual["sample"],"readings":readings})
                 phone = submissions(folder,take,times)

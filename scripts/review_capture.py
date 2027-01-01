@@ -7,11 +7,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 from uuid import UUID
 
+import capture_color
 import capture_depth
 from capture_format import geometry, require, sha, stats, strict_json
 from rerun_capture import Replay, run
@@ -102,7 +104,7 @@ def stream_info(file):
     return {"width":v["width"],"height":v["height"],"rotation":int(-angle)%360,
             "channels":audio[0]["channels"] if audio else 0,
             "sampleRate":int(audio[0]["sample_rate"]) if audio else 0,
-            "transfer":v.get("color_transfer","unknown")}
+            **capture_color.metadata(v)}
 
 
 def probe(file, meta):
@@ -110,7 +112,7 @@ def probe(file, meta):
     require(all(received[key]==meta[key] for key in ("width","height","rotation","channels")), "音轨、尺寸或旋转不符")
     if received["channels"]:
         require(received["sampleRate"] == meta["sampleRate"], "声音声明不符")
-    meta["transfer"] = received["transfer"]
+    meta.update({k:received[k] for k in capture_color.COLOR_FIELDS})
     command = ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0",
                "-show_frames", "-show_entries", "frame=best_effort_timestamp_time:frame_side_data=:side_data=", "-of", "json", str(file)]
     command[-1:-1] = ["-f", "mov", "-enable_drefs", "0"]
@@ -141,17 +143,33 @@ def motion(dir_, clip_id):
                            "intervalMs": stats(gaps)}
     return result
 
-def analyze(dir_, replay=None, meta=None):
+def analyze(dir_, replay=None, meta=None, display=False):
     if meta is None:
         meta = strict_json((dir_ / "manifest.json").read_bytes())
     times = probe(dir_ / "original.mp4", meta)
     if (dir_ / "preview-ar.mp4").exists():
-        preview = probe(dir_ / "preview-ar.mp4", meta)
+        preview = probe(dir_ / "preview-ar.mp4", dict(meta))
         require(len(times) == len(preview) and all(abs(a-b) <= 12 for a,b in zip(times,preview)),
                 "AR 视频与原片时基不同")
     result = {"clipId": meta["clipId"], "samples": len(times), "channels": meta["channels"],
               "imuSync": meta.get("imuSync", "none"), "depth": "none",
               "frameIntervalMs": stats([(b-a)/1000 for a, b in zip(times, times[1:])])}
+    result["color"] = {k:meta.get(k,"unknown") for k in capture_color.COLOR_FIELDS}
+    plan = capture_color.conversion(meta)
+    if (display or replay) and plan.filters:
+        proxy = dir_/"preview-sdr.mp4"
+        require(16<=min(meta["width"],meta["height"]) and max(meta["width"],meta["height"])<=4096 and
+                meta["width"]*meta["height"]<=4096*2160,"超出校色尺寸限制")
+        require(not proxy.exists(),"已有校色副本，改用新目录")
+        with tempfile.TemporaryDirectory(dir=dir_) as staging:
+            candidate = Path(staging)/"playback.mp4"
+            capture_color.render(dir_/"original.mp4",candidate,plan)
+            received = stream_info(candidate)
+            checked = probe(candidate,received)
+            capture_color.verify_proxy(meta,received,times,checked,plan)
+            candidate.rename(proxy)
+        result["color"].update(proxy=plan.name,proxySha256=sha(proxy),
+                               maxPtsErrorUs=max(abs(a-b) for a,b in zip(times,checked)))
     if meta.get("rawOnly"):
         result["rawOnly"] = True
         inspect_frames(dir_,result,meta,[],[[t,"",None] for t in times],[],replay)
@@ -251,6 +269,10 @@ def inspect_frames(dir_, result, meta, stamped, ink, submissions, replay):
         result["rerun"] = summary
         payload["motion"] = summary["motion"]
     template = Path(__file__).with_name("review_capture.html").read_text(encoding="utf-8")
+    if "proxy" in result.get("color",{}):
+        template = template.replace('src="original.mp4"', 'src="preview-sdr.mp4"')
+        template = template.replace('<!--SDR-->', '<a href="preview-sdr.mp4">SDR 校色副本</a>')
+        template = template.replace("画面按视频采样时间显示","此处显示校色副本，重算直接解码原片。画面按视频采样时间显示")
     encoded = json.dumps(payload,ensure_ascii=True,separators=(",",":")).replace("<",r"\u003c")
     (dir_ / "review.html").write_text(template.replace("/*FRAME_DATA*/",encoded),encoding="utf-8")
 
@@ -265,6 +287,8 @@ def catalog(destination, report):
         path = "clips/"+identifier+"/"
         page = "review.html" if (destination/path/"review.html").is_file() else "original.mp4"
         source = "仅原片" if clip.get("rawOnly") else f'{clip["authorized"]} 帧叠加'
+        if "proxy" in clip.get("color",{}):
+            source += " · 校色回放"
         data = clip.get("rerun")
         outcome = f'{data["aligned"]} 整桌 · {data["local"]} 局部' if data else "未重算"
         audio = {0:"无声",1:"单声道",2:"双声道"}.get(clip["channels"],"多声道")
@@ -286,7 +310,7 @@ a{color:#90ecdf}a:hover{color:#ffdb83}div{overflow:auto}h1{font-size:26px}
 
 
 def review(source, destination, replay=None, movie=False):
-    require(not movie or replay, "单原片需要 --rerun 指定本机复算工具")
+    require(not movie or source.is_file(), "请提供本机 MP4 文件")
     if replay:
         require(replay.jar.is_file() and destination.resolve() not in replay.jar.resolve().parents,
                 "复算工具应预先构建，不得来自正在解压的包")
@@ -301,7 +325,7 @@ def review(source, destination, replay=None, movie=False):
         shutil.copyfile(source,copy)
         require(sha(copy)==digest,"原片复制不完整")
         info = dict(stream_info(copy),clipId=clip_id,rawOnly=True)
-        report = {"originalSha256":digest,"clips":[analyze(folder,replay,info)]}
+        report = {"originalSha256":digest,"clips":[analyze(folder,replay,info,display=True)]}
     else:
         index = unpack(source, destination)
         report = {"packageSha256": sha(source), "clips": []}
@@ -317,7 +341,7 @@ def main():
     parser.add_argument("zip", type=Path)
     parser.add_argument("--out", required=True, type=Path, help="新的结果目录，已经存在时拒绝覆盖")
     parser.add_argument("--rerun", type=Path, metavar="JAR", help="用本地构建的 cue-replay.jar 独立重算，需要 ffmpeg 和 Java 17+")
-    parser.add_argument("--movie", action="store_true", help="输入为一段 MP4 原片，复制到新目录，仅重算")
+    parser.add_argument("--movie", action="store_true", help="单个 MP4，复制到新目录，按色彩标记生成校色回放，可另加 --rerun 重算")
     parser.add_argument("--profile", choices=("STUDY","HUACAI"), default="STUDY",help="缺台面尺寸时假设的台型")
     parser.add_argument("--imu", action="store_true", help="仅当时基和方向足够时，试用同步惯性数据")
     parser.add_argument("--numbers", action="store_true", help="从原片同步计算 A 到 D 四组候选，写入 rerun.jsonl")
@@ -326,7 +350,7 @@ def main():
     args = parser.parse_args()
     if args.whole_only and (args.numbers or args.refine):
         parser.error("号码和球组约束需要局部跟随")
-    if not args.rerun and (args.imu or args.movie or args.refine or args.numbers or args.whole_only):
+    if not args.rerun and (args.imu or args.refine or args.numbers or args.whole_only):
         parser.error("以上重算选项需要 --rerun")
     try:
         replay = Replay(args.rerun,args.imu,args.numbers,args.refine,not args.whole_only,args.profile) if args.rerun else None
@@ -334,6 +358,8 @@ def main():
         for clip in report["clips"]:
             print(clip["clipId"], "视频帧",clip["samples"], "有绘制",clip.get("authorized",0),
                   "声道",clip["channels"], "IMU",clip["imuSync"])
+            if "proxy" in clip.get("color",{}):
+                print("  校色副本",clip["color"]["proxy"],"最大时间差 μs",clip["color"]["maxPtsErrorUs"])
             if "rerun" in clip:
                 data = clip["rerun"]
                 print("  重算定位",data["aligned"],"近景跟随",data["local"],"惯性",data["motion"])

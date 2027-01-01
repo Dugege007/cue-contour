@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 from contextlib import closing
 
+from capture_color import conversion
 from capture_format import require, strict_json
 from rerun_capture import decode, dimensions
 from review_capture import stream_info
@@ -134,12 +135,14 @@ def submissions(folder,take,times):
 
 
 
-def manual_patches(folder, take, times, jar):
+def manual_patches(folder, take, times, jar, settings):
     """A second, isolated pass at the manually labelled times; no tracker, inferred labels or donors."""
     jar = jar.resolve(strict=True)
     require(jar.is_file() and folder.resolve() not in jar.parents,"必须使用本机自建的测量工具")
     video = folder/"original.mp4"
     meta = stream_info(video)
+    require(settings.get("transfer") == meta.get("transfer") and
+            settings.get("toSdr") == conversion(meta).name, "取色与冻结时使用的转换不同，请用同一转换重新生成开发组")
     w,h,sw,sh = dimensions(meta)
     require([sw,sh]==take["size"],"原片与标注画幅不同")
     points = [p for p in take["points"] if p["balls"]]

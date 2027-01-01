@@ -140,12 +140,15 @@ class TrackingPreviewTest {
         return bmp
     }
 
-    @Test fun fullRecordingAuthorizesOnlyDrawnMarksOnTheirExactSource() {
+    @Test fun fullRecordingAuthorizesOnlyDrawnMarksOnTheirExactSource() = renderFixture(false)
+    @Test fun stereoAudioSurvivesArExportAndCanBeRemovedOnBothCopies() = renderFixture(true)
+
+    private fun renderFixture(sound: Boolean) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val tmp = File(context.cacheDir,newId())
         try {
             val archive = ClipArchive(TrainingLibrary(tmp))
-            val ticket = archive.prepare(ScanRound(newId(),1),ClipOptions(false,true,CaptureBatch()))
+            val ticket = archive.prepare(ScanRound(newId(),1),ClipOptions(sound,true,CaptureBatch(),stereo=sound))
             val dir = archive.data(ticket.clip.id)
             val journal = CaptureJournal(dir,ticket.clip,JSONObject(),profile.table,"test",true)
             val (shot,lock) = scene()
@@ -156,8 +159,22 @@ class TrackingPreviewTest {
             for ((i,pixel) in pixels.withIndex()) buffer.y[i] = Color.green(pixel).toByte()
             buffer.u.fill(128.toByte())
             buffer.v.fill(128.toByte())
-            val mux = ClipMux(ticket.file,0,false)
+            val mux = ClipMux(ticket.file,0,sound)
             mux.use {
+                if (sound) {
+                    val format = android.media.MediaFormat.createAudioFormat("audio/mp4a-latm",48000,2)
+                    format.setInteger(android.media.MediaFormat.KEY_AAC_PROFILE,2)
+                    format.setInteger(android.media.MediaFormat.KEY_BIT_RATE,128000)
+                    ControlledEncoder(mux,format,sound=true).use { enc ->
+                        val silence = ByteArray(4096)
+                        repeat(28) { i ->
+                            enc.pcm(silence,silence.size,i*1024_000_000L/48000)
+                            journal.sound(JSONObject().put("frames",1024).put("rate",48000).put("channels",2),
+                                1024,false)
+                        }
+                        enc.finish()
+                    }
+                }
                 ControlledEncoder(mux,ControlledEncoder.videoFormat(800,600)).use { enc ->
                     for (i in 1L..6L) {
                         val e = Exposure(i,i*100_000_000L,SystemClock.elapsedRealtimeNanos(),requireNotNull(shot.crop),
@@ -177,7 +194,7 @@ class TrackingPreviewTest {
                     enc.finish()
                 }
             }
-            assertTrue(journal.finish(ticket.file,mux.videoTimes,0,0,false))
+            assertTrue(journal.finish(ticket.file,mux.videoTimes,0,if (sound) 2 else 0,false))
             val clip = requireNotNull(archive.finish(ticket.clip.id,false))
             assertEquals(1,clip.summary?.marks)
             assertTrue(clip.arAvailable)
@@ -187,6 +204,51 @@ class TrackingPreviewTest {
             val records = File(dir,"ar.jsonl").readLines().map(::JSONObject)
             assertTrue(records[2].getJSONArray("rails16").length() > 0)
             assertFalse(records[3].has("rails16"))
+            val copy = File(tmp,"review.mp4")
+            ClipRender.render(archive,clip,copy,false)
+            assertEquals(if (sound) 2 else 0,ClipArchive.inspect(copy,sound).channels)
+            val painted = mutableListOf<Int>()
+            // 青色线的 Cr 约 73，距离灰度原画 128 比 Cb 的差异更明显。另查墨迹是否靠近实投线。
+            var onLine = 0
+            VideoFrames.decode(copy) { frame,_ ->
+                if (painted.size == 2) for ((a,_) in lock.strokes) {
+                    val x = (a.xPx/2).toInt()
+                    val y = (a.yPx/2).toInt()
+                    if ((-1..1).any { dy -> (-1..1).any { dx ->
+                            val p = (y+dy)*400+x+dx
+                            p in frame.v.indices && (frame.v[p].toInt() and 255) < 110
+                        } }) onLine++
+                }
+                painted += frame.v.count { (it.toInt() and 255) < 110 }
+            }
+            assertEquals(6,painted.size)
+            assertTrue("per frame $painted, on line $onLine",painted[2] > 150 && onLine > lock.strokes.size/2)
+            assertTrue("per frame $painted",painted.filterIndexed { i,_ -> i != 2 }.all { it < 12 })
+            assertEquals(mux.videoTimes,ClipMux.timestamps(copy))
+            val zip = File(tmp,"sidecar.zip")
+            val request = ExportSelection(listOf(clip),mute=true,includeAr=true)
+            zip.outputStream().use { ClipExport(archive,tmp).write(request,it) }
+            java.util.zip.ZipFile(zip).use {
+                assertNotNull(it.getEntry("clips/${clip.id}/preview-ar.mp4"))
+                assertNotNull(it.getEntry("clips/${clip.id}/ar.jsonl"))
+                assertNull(it.getEntry("clips/${clip.id}/audio.jsonl"))
+                if (sound) for (name in listOf("original.mp4","preview-ar.mp4")) {
+                    val muted = File(tmp,"silent-$name")
+                    it.getInputStream(it.getEntry("clips/${clip.id}/$name")).use { input ->
+                        muted.outputStream().use { out -> input.copyTo(out) }
+                    }
+                    assertEquals(0,ClipArchive.inspect(muted,false).channels)
+                    assertEquals(mux.videoTimes,ClipMux.timestamps(muted))
+                }
+            }
+            // 仅显式指定参数的仪器运行才保留合成包，供跨端逐样本复核。
+            if (androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("keepSynthetic") == "1")
+                zip.copyTo(File(context.cacheDir,"synthetic-${request.exportId}.zip"))
+            val original = File(dir,"ar.jsonl")
+            original.writeText(original.readText().replaceFirst("rails16","rauls16"))
+            val rejected = File(tmp,"rejected.mp4")
+            assertTrue(runCatching { ClipRender.render(archive,clip,rejected,false) }.isFailure)
+            assertFalse(rejected.exists())
         } finally { tmp.deleteRecursively() }
     }
 

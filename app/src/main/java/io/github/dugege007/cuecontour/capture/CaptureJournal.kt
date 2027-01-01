@@ -266,11 +266,15 @@ internal class CaptureJournal(
         val complete = healthy && !interrupted && summary.paired == summary.samples &&
             (channels > 0) == options.audio && (!options.audio || audioFrames > 0)
         val sizes = JSONObject()
-        for (item in requireNotNull(dir.listFiles())) if (item.isFile) sizes.put(item.name,item.length())
+        val hashes = JSONObject().put("original.mp4",ClipFiles.sha256(video))
+        for (name in ClipFiles.known) if (file(name).isFile) {
+            sizes.put(name,file(name).length())
+            hashes.put(name,ClipFiles.sha256(file(name)))
+        }
         val result = JSONObject().put("schemaMajor",1).put("clipId",clip.id).put("options",options.json())
             .put("appVersion",appVersion).put("style",1).put("complete",complete).put("summary",summary.json())
             .put("rotation",rotation).put("bytes",video.length()).put("channels",channels)
-            .put("audioSignalObserved",audioSignal).put("sizes",sizes)
+            .put("audioSignalObserved",audioSignal).put("sizes",sizes).put("sha256",hashes)
         if (full) {
             result.putRound(clip.round)
             result.put("startNs",startNs).put("clock",calibration.optString("clock","UNKNOWN"))

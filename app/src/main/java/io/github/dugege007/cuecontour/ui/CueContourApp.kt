@@ -69,8 +69,9 @@ internal fun CueContourApp(
             }
             composable("capture-tools") {
                 CaptureTools({ controller.popBackStack() },{ controller.navigate("capture-scan") },
-                    { controller.navigate(HISTORY) })
+                    { controller.navigate("capture-records") })
             }
+            composable("capture-records") { ExportScreen({ controller.popBackStack() },developer=true) }
             composable("capture-scan") {
                 ScanScreen(currentProfile,{ controller.popBackStack() },fullData=true)
             }

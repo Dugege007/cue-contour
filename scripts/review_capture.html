@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src 'self' file:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>扫描录像 · 同帧检查</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.55 system-ui,"Microsoft Yahei";background:#091418;color:#e8f2f4}
+main{max-width:1350px;margin:auto;padding:1.7vw}h1{font-size:clamp(19px,2.2vw,31px);margin:.4em 0}
+section,header,nav{display:flex;align-items:center;gap:.65em;flex-wrap:wrap}header{justify-content:space-between}
+button,select{font:inherit;border:1px solid #38585e;background:#10292e;border-radius:8px;padding:.42em .95em;color:inherit;cursor:pointer}
+button:hover,select:hover,button:focus-visible{border-color:#8df2e7}button.primary{background:#90ecdf;color:#06272a}
+button:disabled{opacity:.5;cursor:default}a{color:#90ecdf}video{display:none}canvas{background:#020606;display:block;width:100%;max-height:67vh;object-fit:contain;margin:12px 0}
+input{width:100%;accent-color:#76eee1}p,output{color:#b0c5ca}#label{margin-inline-start:auto;color:#f7d480;font-variant-numeric:tabular-nums}
+</style>
+<main>
+<header><h1>扫描录像 · 同帧检查</h1><nav><a href="original.mp4">原片</a><a href="timeline.csv">时间对照表</a>
+<select id="mode" aria-label="查看模式"><option value="ar">按源帧看 AR</option><option value="raw">仅看原画</option><option value="events">逐条显示事件</option></select></nav></header>
+<video src="original.mp4" muted playsinline preload="auto"></video>
+<canvas aria-label="已核对源帧的录像"></canvas>
+<input id="slider" aria-label="时间轴" type="range" min="0" value="0">
+<section><button id="play" class="primary">播放</button><button id="prev">上一帧</button><button id="next">下一帧</button><output id="label">正在读取</output></section>
+<p id="hint">画面按视频采样时间显示，仅有提交记录的帧会叠加 AR。显示事件记录应用的绘制与撤画，未测屏幕发光时刻。原片链接保留所选声音。</p>
+</main>
+<script>
+const data=/*FRAME_DATA*/;
+const frames=data.frames, events=data.events, v=document.querySelector("video"), c=document.querySelector("canvas"),
+ ctx=c.getContext("2d"), $=id=>document.getElementById(id), mode=$("mode"), slider=$("slider"), play=$("play");
+let selected=0, eventIndex=0, presented=-1;
+const count=()=>mode.value==="events"?events.length:frames.length;
+slider.max=frames.length-1;
+if(!events.length)mode.options[2].disabled=true;
+function find(t){
+ let a=0,b=frames.length;
+ while(a<b){const m=(a+b)>>1;if(frames[m][0]<t)a=m+1;else b=m}
+ if(a>0&&(a===frames.length||t-frames[a-1][0]<frames[a][0]-t))a--;
+ return a<frames.length&&Math.abs(t-frames[a][0])<=15?a:-1;
+}
+function rotate(deg){
+ if(deg===90)ctx.translate(data.height,0);
+ if(deg===180)ctx.translate(data.width,data.height);
+ if(deg===270)ctx.translate(0,data.width);
+ ctx.rotate(deg*Math.PI/180);
+}
+function overlay(rec){
+ const [line,r]=rec;
+ ctx.save();rotate(data.rotation);
+ if(r.rotation===90)ctx.translate(0,data.height);
+ if(r.rotation===180)ctx.translate(data.width,data.height);
+ if(r.rotation===270)ctx.translate(data.width,0);
+ ctx.rotate(-r.rotation*Math.PI/180);
+ const swap=r.rotation%180;
+ ctx.scale((swap?data.height:data.width)/r.width,(swap?data.width:data.height)/r.height);
+ ctx.lineCap="round";ctx.lineJoin="round";
+ const pair=(color,ratio,wide)=>{for(const [ink,scale] of [["#0009",wide],[color,ratio]]){ctx.strokeStyle=ink;ctx.lineWidth=scale*line;ctx.stroke()}};
+ ctx.beginPath();
+ for(const p of r.rails16){ctx.moveTo(p[0]/16,p[1]/16);for(let j=2;j<p.length;j+=2)ctx.lineTo(p[j]/16,p[j+1]/16)}
+ pair("#77f7f0",1,2);
+ for(let i=0;i<r.rack16.length;i+=2){ctx.beginPath();ctx.arc(r.rack16[i]/16,r.rack16[i+1]/16,line*1.36,0,2*Math.PI);pair("white",.67,1.35)}
+ for(const [x,y,a,repeated] of r.circles16){
+  for(const start of [20,200]){ctx.beginPath();ctx.arc(x/16,y/16,a/16+line,start*Math.PI/180,(start+(repeated?100:55))*Math.PI/180);
+   pair(repeated?"#ffd675":"#ffffffdd",.67,1.35)}
+ }
+ ctx.restore();
+}
+function clear(txt){ctx.clearRect(0,0,c.width,c.height);$("label").textContent=txt}
+function draw(i){
+ if(mode.value==="events"&&events[eventIndex][1]!==i)return;
+ if(i<0){clear("未核对到样本");return}
+ if(v.paused&&i!==selected)return;
+ // Frame metadata can precede seeked. Never draw a still-seeking picture.
+ if(v.seeking||v.readyState<2)return;
+ selected=i;
+ const [t,state,mark]=frames[i], event=mode.value==="events";
+ slider.value=event?eventIndex:i;
+ ctx.drawImage(v,0,0,c.width,c.height);
+ if(mark&&mode.value!=="raw")overlay(mark);
+ $("label").textContent=(event?"提交 +"+events[eventIndex][0]+" ms · ":"")+
+ "第 "+(i+1)+" / "+frames.length+" 帧 · "+(t/1e6).toFixed(3)+" s · "+(state||"原画")+(mark?" · 已提交":" · 无标记");
+}
+function select(k){
+ v.pause();k=Math.max(0,Math.min(count()-1,k));slider.value=k;
+ if(mode.value==="events"){
+  eventIndex=k;k=events[k][1];
+  if(k===null){selected=-1;clear("事件 +"+events[eventIndex][0]+" ms · 撤画或无对应样本");return}
+ }
+ selected=k;
+ if(k===presented&&!v.seeking&&v.readyState>=2){draw(k);return}
+ clear("正在定位第 "+(k+1)+" 帧");
+ v.currentTime=frames[k][0]/1e6+.00001;
+}
+function tick(_,m){
+ presented=find(Math.round(m.mediaTime*1e6));draw(presented);v.requestVideoFrameCallback(tick)
+}
+function ready(){if(presented>=0&&presented===selected)draw(presented)}
+v.onseeked=ready;v.onloadeddata=ready;
+if("requestVideoFrameCallback" in v)v.requestVideoFrameCallback(tick);
+else $("hint").textContent="浏览器缺少逐帧接口，请使用支持 requestVideoFrameCallback 的浏览器。";
+v.onloadedmetadata=()=>{
+ c.width=data.rotation%180?data.height:data.width;c.height=data.rotation%180?data.width:data.height;
+ if(v.videoWidth!==c.width||v.videoHeight!==c.height){mode.value="raw";mode.disabled=true;$("hint").textContent="轨道方向不符，已停用叠加。"}
+};
+v.onerror=()=>clear("无法解码，请在电脑上打开完整文件夹");
+v.onplay=()=>play.textContent="暂停";v.onpause=()=>play.textContent="播放";
+play.onclick=()=>v.paused?v.play():v.pause();
+slider.oninput=()=>select(+slider.value);
+$("prev").onclick=()=>select(+slider.value-1);$("next").onclick=()=>select(+slider.value+1);
+mode.onchange=()=>{play.disabled=mode.value==="events";slider.max=count()-1;
+ select(mode.value==="events"?0:Math.max(0,selected))};
+</script></html>

@@ -116,6 +116,7 @@ internal fun HistoryScreen(back: () -> Unit) {
     var revision by remember { mutableIntStateOf(0) }
     val archive = remember(store) { ClipArchive(store) }
     var current by rememberSaveable { mutableStateOf<String?>(null) }
+    var export by remember { mutableStateOf<String?>(null) }
     var clipId by rememberSaveable { mutableStateOf<String?>(null) }
     var filter by rememberSaveable { mutableStateOf("全部") }
     var focus by rememberSaveable { mutableStateOf<String?>(null) }
@@ -137,9 +138,13 @@ internal fun HistoryScreen(back: () -> Unit) {
     val data = index
     val game = data?.games?.find { it.id == current }
     val movie = data?.clips?.find { it.id == clipId }
+    export?.let { selected ->
+        ExportScreen({ export=null },developer=false,initial=selected.takeIf { it.isNotEmpty() })
+        return
+    }
     if (movie != null) {
         key(movie.id) {
-            ClipPlayer(movie, archive, close = { clipId = null }, removed = {
+            ClipPlayer(movie, archive, close = { clipId = null }, export={ export=movie.id }, removed = {
                 clipId = null
                 revision++
             })
@@ -210,6 +215,9 @@ internal fun HistoryScreen(back: () -> Unit) {
                             TextButton({ focus = null }) { Text("返回所有记录") }
                             Text("同局 · ${visible.size} 条", Modifier.align(Alignment.CenterVertically))
                         } else {
+                            if (data.clips.any { it.spec != null }) {
+                                TextButton({ export="" }) { Text("批量导出") }
+                            }
                             for (choice in listOf("全部", "球局", "录像")) {
                                 FilterChip(filter == choice, {
                                     filter = choice

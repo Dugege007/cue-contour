@@ -25,6 +25,9 @@ class ScanContinuity(
     private var away = false
     private var interrupted = false
     private var records = emptyList<Track>()
+    // 仅用于同一整桌段内短暂漏检后的身份核对。遮挡期间不进入绘制、运动预测或球号采样。
+    private var covered = emptyList<Track>()
+    private var partialAt = -1L
     // 只保留先前实见的数量，提示复检。不会按数量恢复坐标或编号。
     private var recentCount = 0
     private var countAt = -1L
@@ -50,6 +53,8 @@ class ScanContinuity(
     private fun clear(blind: FrameInfo? = null) {
         if (blind == null) landmarks.reset() else landmarks.blind(blind)
         records = emptyList()
+        covered = emptyList()
+        partialAt = -1L
         search.reset(null)
         optics = null
         tone = -1
@@ -140,8 +145,14 @@ class ScanContinuity(
                 abs(old.fxPx/lock.camera.optics.fxPx-1) > .08) ||
             lock != null && tone >= 0 && abs(lock.tone-tone) > 4) clear()
         // 三边解仍存在也可能沿纵深偏移。出现整组突降时先在本帧独立复核球缘。
+        val count = records.count { !it.missed }
+        if (!away || lock == null || lock.edges != 3) partialAt = -1L
+        else if (partialAt < 0 && raw != null && raw.visible.isNotEmpty()) partialAt = now
+        // 三边刚恢复而整桌识球尚少一两颗时，最多再比较一个整桌检测周期。
+        // 仅当本帧独立找到更多球缘时才沿用局部显示，任何完整四边解都优先按原条件处理。
+        val early = partialAt >= 0 && now-partialAt <= LiveBallTracker.READ_INTERVAL_NS && count >= 6
         val collapse = lock != null && raw != null && locked >= 2 && records.size >= 4 &&
-            (if (away && lock.edges < 4) 1.26 else 2.0)*raw.visible.size < records.count { !it.missed }
+            (if (early) 1.0 else if (away && lock.edges < 4) 1.26 else 2.0)*raw.visible.size < count
         if (!collapse && lock != null && raw != null && raw.visible.isNotEmpty()) {
             return anchored(photo,lock,raw)
         }
@@ -327,11 +338,16 @@ class ScanContinuity(
         val time = photo.info.timestampNs
         val k = lock.camera.optics
         val returning = away || anchorSegment !== lock.segment
-        val old = records.filterNot { it.missed }
+        val visible = records.filterNot { it.missed }
+        val hidden = if (returning) emptyList() else covered.filter { time-it.anchorNs in 1..180_000_000L }
+        val old = visible + hidden
         val current = raw.visible.map { it to SurfaceKey.read(photo,it.image,it.radiusPx) }
         val offset = if (returning) groupOffset(old,current,k) else Vec(.0,.0)
         fun compatible(record: Track, ball: LiveBall, color: SurfaceKey?): Boolean {
             if (color == null || record.signature.difference(color) > .52) return false
+            if (record in hidden && (record.signature.difference(color) > .32 ||
+                    record.anchor.evidence.ball.center.distanceTo(ball.evidence.ball.center) > diameter*.25))
+                return false
             if ((record.anchor.evidence.ball.center+offset).distanceTo(ball.evidence.ball.center) > diameter*.40) return false
             if (returning && (record.p.span(ball.image) > 3.1*ball.radiusPx+6 ||
                     ball.radiusPx/record.radius !in .64..1.52)) return false
@@ -379,6 +395,13 @@ class ScanContinuity(
             }
         }
         for (record in tracked) record.stencil = BallStencil.read(photo,record.p,record.radius)
+        // 同一段内的融合器不会复用已删除的球 ID。只留未观测的身份，拒绝在同名异色后续接。
+        covered = if (returning || tracked.size < 3 || restored.isNotEmpty()) emptyList() else old.filter { track ->
+            time-track.anchorNs <= 180_000_000L && raw.visible.none {
+                it.evidence.ball.id == track.anchor.evidence.ball.id ||
+                    it.evidence.ball.center.distanceTo(track.anchor.evidence.ball.center) < diameter*.60
+            }
+        }.take(16)
         records = tracked
         anchorSegment = lock.segment
         search.reset(lock.camera)
@@ -389,7 +412,7 @@ class ScanContinuity(
         away = false
         if (locked >= 2) landmarks.retain(lock,snapshots())
         val active = tracked.map { it.key }.toSet()
-        relations.retain(active+landmarks.keys())
+        relations.retain(active+landmarks.keys()+covered.map { it.key })
         val constraints = relations.evidence().filter { it.first in active && it.second in active }
         val anchors = tracked.associate { it.key to it.anchor.evidence.ball.center }
         val changes = if (keepRelations && applyRelations && lock.edges == 4) relations.correct(anchors,constraints) else emptyMap()
@@ -412,7 +435,7 @@ class ScanContinuity(
         // 组内一端没通过复核时整版撤回，不让半次修正平移组心。
         val accepted = applied == changes.size
         return LiveBallFrame(raw.info,if (accepted) output else marks,raw.views,raw.sampled,raw.moved,table,
-            raw.rackHints,FrameContinuity(false,lock.gyro,relations.version,old.count { unique[it.key] != 1 },
+            raw.rackHints,FrameContinuity(false,lock.gyro,relations.version,visible.count { unique[it.key] != 1 },
                 constraints,if (accepted) applied else 0,when {
                     restored.isNotEmpty() -> "RELOCALIZED"
                     recover -> "REANCHORED"

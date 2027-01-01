@@ -63,6 +63,8 @@ class LiveTableTracker(
     private var nominal = false
     private var scaleTrial: ScaleTrial? = null
     private var provisional = false
+    private var verifiedPartial: PoseCamera? = null
+    private var partialTone = -1
     private val focalChecks = ArrayDeque<Pair<Long,Double>>()
 
     /** 只为无标定输入保留四边实测的备用值。不要逐帧改变能通过验证的原焦距。 */
@@ -86,14 +88,17 @@ class LiveTableTracker(
         private val center = edge.foot(edge.hits[edge.hits.size/2])
         private val tip = edge.foot(edge.hits.maxBy { (it-center).length })
         private var shifted = false
+        private var lastSeen = first.info.timestampNs
 
         fun agrees(next: PoseCamera, color: Int): Boolean =
             next.info.timestampNs-first.info.timestampNs in 1..800_000_000L &&
+                next.info.timestampNs-lastSeen in 1..250_000_000L &&
                 next.info.widthPx == first.info.widthPx && next.info.heightPx == first.info.heightPx &&
                 abs(tone-color) <= 5 && abs(next.optics.fxPx/first.optics.fxPx-1) < .045 &&
                 next.orientationError(first) < .19 && (next.eye-first.eye).length < 430
 
         fun add(camera: PoseCamera, edge: LiveRails.Edge): Double? {
+            lastSeen = camera.info.timestampNs
             focal += camera.optics.fxPx
             if (focal.size > 7) focal.removeFirst()
             if (max(abs(edge.distance(center)),abs(edge.distance(tip))) >= 1.2) shifted = true
@@ -110,8 +115,24 @@ class LiveTableTracker(
         return locator.recheck(photo,input,f)
     }
 
+    /** 三边移动取景短时缺少袋口证据。仅用先前机位复核尺度，不沿用投影或段号。 */
+    private fun noMeasurement(): AlignmentResult {
+        val trial = scaleTrial
+        val prev = verifiedPartial
+        val tone = partialTone
+        val result = lost(AlignmentState.FIND_TABLE)
+        scaleTrial = trial
+        if (prev != null && lastTime-prev.info.timestampNs in 1..250_000_000L) {
+            verifiedPartial = prev
+            partialTone = tone
+        }
+        return result
+    }
+
     private fun lost(state: AlignmentState, extraCloth: Boolean = false): AlignmentResult {
         if (state != AlignmentState.FIND_TABLE) observedLens = null
+        verifiedPartial = null
+        partialTone = -1
         scaleTrial = null
         focalChecks.clear()
         provisional = false
@@ -132,7 +153,7 @@ class LiveTableTracker(
         val info = photo.info
         val stamp = info.timestampNs
         if (stamp <= lastTime || lens != null && lens.info != info) return lost(AlignmentState.INCONSISTENT)
-        val old = history.lastOrNull()?.info ?: observedLens?.info
+        val old = history.lastOrNull()?.info ?: observedLens?.info ?: verifiedPartial?.info ?: scaleTrial?.first?.info
         if (stamp-lastTime > 250_000_000L || nominal != nominalLens ||
             old != null && (info.widthPx != old.widthPx || info.heightPx != old.heightPx) ||
             suppliedLens?.copy(info=info) != lens) {
@@ -155,7 +176,7 @@ class LiveTableTracker(
         val result = locator.locate(photo,k,lens?.takeIf { nominalLens },recent?.copy(info=info),hint,
             provisional,alternativeLens(k))
         if (result.multiple) return lost(AlignmentState.MULTIPLE,result.extraCloth)
-        var measured = result.observation ?: return lost(AlignmentState.FIND_TABLE)
+        var measured = result.observation ?: return noMeasurement()
         if (recent != null && stamp-recent.info.timestampNs > 1_200_000_000L &&
             measured.edges == 3 && measured.pockets < 3) return lost(AlignmentState.FIND_TABLE)
         val up = sensors?.up
@@ -167,10 +188,20 @@ class LiveTableTracker(
             predicted = null
         }
         if (k == null && recent == null && measured.edges == 3) {
-            measured = checkScale(photo,measured) ?: return AlignmentResult(AlignmentState.FIND_TABLE)
+            // 重新独立量到的焦距、位姿和台布都一致才可借用前一段已验证的三边尺度。
+            // 丢失的图像不参与估计。仍需当前三袋复核及后续多帧稳定，不能触发定格。
+            val valid = verifiedPartial?.takeIf {
+                stamp-it.info.timestampNs in 1..250_000_000L && abs(measured.tone-partialTone) <= 3 &&
+                    abs(it.optics.fxPx/measured.camera.optics.fxPx-1) < .025 &&
+                    measured.camera.orientationError(it) < .13 && (measured.camera.eye-it.eye).length < 300
+            }
+            verifiedPartial = null
+            measured = valid?.let { locator.recheck(photo,measured,it.optics.fxPx) }
+                ?: checkScale(photo,measured) ?: return AlignmentResult(AlignmentState.FIND_TABLE)
             provisional = true
         }
         scaleTrial = null
+        verifiedPartial = null
         val raw = measured.camera
         val reference = predicted ?: previous
         val reverse = if (reference == null) raw.eye.y < table.heightMm/2
@@ -200,6 +231,10 @@ class LiveTableTracker(
         if (observation.edges != 4) fullSince = -1L else if (fullSince < 0) fullSince = stamp
         if (consecutive < 3) consecutive++
         if (consecutive < 3) return AlignmentResult(AlignmentState.STABILIZING)
+        if (provisional && observation.edges == 3 && observation.pockets >= 3) {
+            verifiedPartial = observation.camera
+            partialTone = observation.tone
+        }
         if (fullSince >= 0) {
             observedLens = camera.optics
             // 同一镜头连续看清四边至少半秒，绕到桌对面时才可延长尺度复核窗口。

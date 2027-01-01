@@ -66,7 +66,7 @@ class ScanContinuityTest {
     private fun group(
         segment: Any?, error: Vec = Vec(.0,.0), blocked: Int? = null, blank: Boolean = false,
         lensShift: Double = .0, wide: Boolean = false, extraCloth: Boolean = false,
-        competing: Boolean = false, horizontal: Double = .0,
+        competing: Boolean = false, horizontal: Double = .0, omitted: Int? = null,
     ): LiveBallFrame? {
         frameNs += 40_000_000L
         val info = FrameInfo(frameNs,640,480)
@@ -93,7 +93,37 @@ class ScanContinuityTest {
         val result = if (extraCloth || competing) AlignmentResult(AlignmentState.MULTIPLE,extraCloth=extraCloth)
             else AlignmentResult(if (segment == null) AlignmentState.FIND_TABLE else AlignmentState.TRACKING,lock)
         return if (lensShift != .0) scan.update(photo,result)
-            else scan.combine(photo,result,lock?.let { LiveBallFrame(info,dots,2,false,false,spec) })
+            else scan.combine(photo,result,lock?.let {
+                LiveBallFrame(info,dots.filterIndexed { i,_ -> i != omitted },2,false,false,spec)
+            })
+    }
+
+    @Test fun aHiddenWholeTableIdCannotDrawOrSurviveExpiryOrColorConflict() {
+        group(first)
+        val before = group(first)!!.visible[3].track!!.key
+        fun miss() = group(first,blocked=3,omitted=3)!!
+        assertFalse(miss().visible.any { it.track?.key == before })
+        assertEquals(before,group(first)!!.visible[3].track!!.key)
+        repeat(4) { assertFalse(miss().visible.any { it.track?.key == before }) }
+        val later = group(first)!!.visible[3].track!!.key
+        assertNotEquals(before,later)
+        miss()
+        assertNotEquals(later,group(first,blocked=3)!!.visible[3].track?.key)
+        assertNotEquals(later,group(first)!!.visible[3].track?.key)
+    }
+
+    @Test fun threeEdgeReentryShowsTheMoreCompleteCurrentGroupForABoundedTime() {
+        group(first)
+        group(first)
+        group(null)
+        for (i in 0..5) {
+            val frame = group(back,omitted=1)!!
+            assertTrue(frame.continuity!!.local)
+            assertEquals(6,frame.visible.size)
+        }
+        val reset = group(back,omitted=1)!!
+        assertFalse(reset.continuity!!.local)
+        assertEquals(5,reset.visible.size)
     }
 
     @Test fun missingSearchWindowNeverDrawsAndCannotBridgeEmptyClothOrTimeout() {

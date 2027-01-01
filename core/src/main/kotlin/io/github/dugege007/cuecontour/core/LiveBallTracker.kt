@@ -108,8 +108,10 @@ class LiveBallTracker(private val table: TableSpec) {
 
     /** 刚从稳定球群回来却只读到一部分。原视角最多追加一个短窗口，只补新位置。 */
     internal fun recheckMissing(expected: Int, now: Long) {
+        val missing = expected-known.size
         if (segment == null || now != time || settling != null || pending != null ||
-            expected !in 5..16 || known.isEmpty() || expected-known.size < 2 || followUpUntil >= 0) return
+            expected !in 5..16 || known.isEmpty() || missing <= 0 ||
+            missing == 1 && known.size < 8 || followUpUntil >= 0) return
         followUpUntil = now+460_000_000L
     }
 
@@ -238,9 +240,9 @@ class LiveBallTracker(private val table: TableSpec) {
         return LiveBallFrame(photo.info,dots,views,sample,moving,table,hints)
     }
 
-    private companion object {
+    internal companion object {
         const val READ_INTERVAL_NS = 200_000_000L
-        const val MAX_READ_NS = 650_000_000L
-        const val FOLLOW_UP_NS = 1_200_000_000L
+        private const val MAX_READ_NS = 650_000_000L
+        private const val FOLLOW_UP_NS = 1_200_000_000L
     }
 }

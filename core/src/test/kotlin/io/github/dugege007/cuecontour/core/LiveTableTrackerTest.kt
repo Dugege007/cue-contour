@@ -351,6 +351,38 @@ class LiveTableTrackerTest {
     }
 
     @Test
+    fun shortPartialInterruptionOnlyKeepsScaleAndNeedsNewEvidence() {
+        fun frame(i: Int, empty: Boolean = false, distance: Double = 3700.0-i*12.0): AlignmentResult {
+            val scene = Scene(i,x=520.0+i*18,y=distance,height=340)
+            return tracker.observe(TablePhoto(scene.info,if (empty) IntArray(800*340) { green } else scene.pixels()))
+        }
+        for (i in 0..6) assertNull(frame(i,empty=i==3).alignment)
+        val a = assertNotNull(frame(7).alignment)
+        assertEquals(3,a.edges)
+        assertNull(frame(8,empty=true).alignment)
+        assertEquals(AlignmentState.STABILIZING,frame(9).state)
+        assertNull(frame(10).alignment)
+        val b = assertNotNull(frame(11).alignment)
+        assertNotSame(a.segment,b.segment)
+        assertTrue(b.bedCorners.isEmpty())
+        for (i in 12..14) assertNull(frame(i,empty=true).alignment)
+        assertNull(frame(15).alignment)
+        assertNull(frame(16).alignment)
+        assertNull(frame(17).alignment)
+    }
+
+    @Test
+    fun incompleteThreeRailScaleCannotBridgeAProlongedBlindInterval() {
+        // 一共收到了六组焦距，前三组和后三组间的空白超出允许间隔。
+        for (i in 0..7) {
+            val scene = Scene(i,x=520.0+i*18,y=3700.0-i*12,height=340)
+            val pixels = if (i in 3..4) IntArray(800*340) { green } else scene.pixels()
+            val result = tracker.observe(TablePhoto(scene.info,pixels))
+            assertEquals(AlignmentState.FIND_TABLE,result.state)
+        }
+    }
+
+    @Test
     fun anExpiredScaleCannotStartThreeEdgeTrackingAfterAnInterruption() {
         for (i in 0..2) {
             val scene = Scene(i,x=675.0)

@@ -24,6 +24,9 @@ class ScanContinuity(
     private var locked = 0
     private var away = false
     private var records = emptyList<Track>()
+    // 只保留先前实见的数量，提示复检。不会按数量恢复坐标或编号。
+    private var recentCount = 0
+    private var countAt = -1L
 
     private class Track(
         val key: Long, val anchor: LiveBall, val anchorNs: Long, val signature: SurfaceKey,
@@ -89,6 +92,16 @@ class ScanContinuity(
         alignmentAccepted = result.alignment?.let { supported(photo,it) } != false
         val current = if (alignmentAccepted) result else AlignmentResult(AlignmentState.STABILIZING)
         val raw = whole.update(photo,current.alignment,launch)
+        val now = photo.info.timestampNs
+        if (countAt < 0 || now-countAt !in 1..2_500_000_000L || raw?.moved == true ||
+            current.state in setOf(AlignmentState.TOO_FAST,AlignmentState.MULTIPLE,AlignmentState.INCONSISTENT))
+            recentCount = 0
+        if (raw != null && !raw.moved && current.alignment != null && raw.visible.isNotEmpty()) {
+            if (raw.visible.size >= recentCount) {
+                recentCount = raw.visible.size
+                countAt = now
+            } else if (current.alignment.edges >= 3) whole.recheckMissing(recentCount,now)
+        }
         return combine(photo,current,raw,motion,degrees)
     }
 
@@ -141,7 +154,7 @@ class ScanContinuity(
             return raw
         }
         val k = lens.copy(info=info)
-        val guessed = records.filter { !it.missed || now-it.seenNs <= 185_000_000L }
+        val guessed = records.filter { !it.missed || now-it.seenNs <= 450_000_000L }
             .map { predict(it,k,sensors?.turn,dt) }
         val found = BallOutline.candidates(photo,k,cloth) { p,r ->
             guessed.any { p.span(it.point) < it.limit+r && r/it.radius in .52..1.74 }
@@ -153,16 +166,23 @@ class ScanContinuity(
         val measured = if (pose == null) direct else support(photo,cloth,pose,guessed,direct)
         val suggestions = if (measured.size == guessed.size) measured else
             complete(photo,k,cloth,guessed,measured,found)
-        val pairs = if (dt > 65_000_000L || suggestions.size < 3) suggestions else suggestions.filter { link ->
+        val filtered = if (suggestions.size < 3) suggestions else suggestions.filter { link ->
             // 高频取景时还要复核补点和重捕。两颗球投影相交时，单帧跨越半个半径很容易认错。
             val g = link.guess
             val r = link.hit.radius
-            if (link.hit.point.span(g.point) < .48*r+1.2) true else {
-                val flow = estimate(g,suggestions.filterNot { it === link })
-                val offset = ImagePoint(g.rotated.xPx+flow.x,g.rotated.yPx+flow.y)
-                link.hit.point.span(offset) <= r*.44+1.2
-            }
+            val fast = dt <= 65_000_000L
+            val jump = link.hit.point.span(g.point) >= .48*r+1.2
+            if (!jump && (fast || link.hit.quality > .42)) return@filter true
+            val others = suggestions.filterNot { it === link }
+            val model = if (!fast) groupMotion(others)?.displacement(g.rotated) else null
+            if (!fast && model == null) return@filter true
+            val flow = if (model == null) estimate(g,others) else Offset(model.x,model.y,1.0)
+            val offset = ImagePoint(g.rotated.xPx+flow.x,g.rotated.yPx+flow.y)
+            link.hit.point.span(offset) <= r*.44+1.2
         }
+        val outlines = filtered.map { it.hit }
+        val pairs = if (outlines.size < 6) filtered else
+            filtered.filter { BallPlaneScale.consistent(it.hit,outlines) }
         if (collapse && raw.visible.isNotEmpty() && pairs.size <= raw.visible.size)
             return anchored(photo,lock,raw)
         if (pairs.isEmpty()) {
@@ -402,15 +422,26 @@ class ScanContinuity(
         return Offset(dx,dy,scale)
     }
 
+    private fun groupMotion(pairs: List<Link>): GroupMotion? {
+        if (pairs.size < 5) return null
+        return GroupMotion.fit(pairs.filterNot { it.guess.record.missed }.map { link ->
+            GroupMotion.Match(link.guess.rotated,link.hit.point,link.hit.radius,link.hit.radius/link.guess.record.radius)
+        })
+    }
+
     private fun predictMissing(
         photo: TablePhoto,cloth: Cloth,guessed: List<Guess>,pairs: List<Link>,dt: Long,
     ): List<Track> {
         if (pairs.size < 2 || pairs.size == guessed.size) return emptyList()
         val waiting = mutableListOf<Track>()
+        val group = groupMotion(pairs)
         for (g in guessed) {
             val record = g.record
-            if (pairs.any { it.guess === g } || photo.info.timestampNs-record.seenNs > 185_000_000L) continue
-            val flow = estimate(g,pairs)
+            if (pairs.any { it.guess === g }) continue
+            val projected = group?.displacement(g.rotated)
+            val limit = if (projected != null && group.count >= 6) 450_000_000L else 185_000_000L
+            if (photo.info.timestampNs-record.seenNs > limit) continue
+            val flow = if (projected != null) Offset(projected.x,projected.y,group.gain) else estimate(g,pairs)
             val x = g.rotated.xPx+flow.x
             val y = g.rotated.yPx+flow.y
             val r = record.radius*flow.gain
@@ -435,22 +466,32 @@ class ScanContinuity(
         photo: TablePhoto, k: CameraIntrinsics, cloth: Cloth, predicted: List<Guess>, direct: List<Link>,
         found: List<BallOutline>,
     ): List<Link> {
+        val group = groupMotion(direct)
         val pending = predicted.filter { g -> direct.none { it.guess === g } &&
-            photo.info.timestampNs-g.record.measuredNs in 1..185_000_000L &&
+            (photo.info.timestampNs-g.record.measuredNs in 1..185_000_000L ||
+                group != null && group.count >= 6 && group.displacement(g.rotated) != null &&
+                    photo.info.timestampNs-g.record.seenNs in 1..450_000_000L) &&
             (!g.record.missed || direct.size >= 2) }
         val extras = mutableListOf<Link>()
         for (g in pending) {
             val rec = g.record
-            val flow = estimate(g,direct)
-            val mix = if (rec.missed) 1.0 else .5
+            val projected = group?.displacement(g.rotated)
+            val flow = if (projected != null) Offset(projected.x,projected.y,group.gain) else estimate(g,direct)
+            val mix = if (rec.missed || projected != null) 1.0 else .5
             val seed = ImagePoint(g.point.xPx*(1-mix)+(g.rotated.xPx+flow.x)*mix,
                 g.point.yPx*(1-mix)+(g.rotated.yPx+flow.y)*mix)
             val radius = .5*(g.radius+rec.radius*flow.gain)
-            val hit = if (rec.missed) found.singleOrNull {
+            val linked = if (rec.missed) found.singleOrNull {
                 it.quality >= .46 && it.point.span(seed) < .55*radius && it.radius/radius in .81..1.19 &&
                     it.key.difference(rec.previous) < .25 && it.key.difference(rec.signature) < .43
-            } else rec.stencil?.find(photo,cloth,k,seed,radius,rec.previous,rec.signature)
-            if (hit == null) continue
+            } else null
+            val fit = if (linked != null || rec.missed && projected == null) null else
+                rec.stencil?.find(photo,cloth,k,seed,radius,rec.previous,rec.signature)
+            val hit = linked ?: fit ?: continue
+            if (rec.missed && fit != null && (hit.point.span(seed) > .46*radius ||
+                    hit.key.difference(rec.previous) > .22 || hit.key.difference(rec.signature) > .35)) continue
+            if (rec.missed && photo.info.timestampNs-rec.seenNs > 185_000_000L &&
+                (hit.quality < .50 || hit.point.span(seed) > .35*radius || hit.key.difference(rec.previous) > .19)) continue
             if (direct.any { it.hit.point.span(hit.point) < .83*(hit.radius+it.hit.radius) }) continue
             if (pending.any { other -> other !== g && other.point.span(hit.point) < 1.2*hit.radius &&
                     other.record.previous.difference(hit.key) < .36 }) continue

@@ -5,11 +5,16 @@ import kotlin.math.*
 /** 独立于号码和类别的颜色、亮度轮廓。只用于短时匹配，不能投票给球号。 */
 internal data class SurfaceKey(
     val red: Double, val green: Double, val blue: Double, val pale: Double,
-    val pigment: Double = .0,
+    val pigment: Double = .0, val shadow: Double = .0, val vivid: Double = .0,
 ) {
     fun difference(other: SurfaceKey): Double {
         // 亮斑和暗面混合后，黑球与紧贴的彩球均值可能相近。保留内圈有明确彩色的点数。
         if (max(pigment,other.pigment) > .41 && min(pigment,other.pigment) < .11) return 1.0
+        // 台布倒影让黑球也带色，两颗贴球转到前后遮挡时平均值会接近。
+        // 深色主体消失且出现成片高饱和表面时宁可断开，不能把邻球的号码接走。
+        fun lostDark(a: SurfaceKey,b: SurfaceKey) = a.shadow >= .53 && a.vivid <= .22 &&
+            b.shadow < .42 && b.vivid >= .30
+        if (lostDark(this,other) || lostDark(other,this)) return 1.0
         val dr = red-other.red
         val dg = green-other.green
         val db = blue-other.blue
@@ -25,6 +30,8 @@ internal data class SurfaceKey(
             var blue = 0
             var pale = 0
             var pigment = 0
+            var shadow = 0
+            var vivid = 0
             var n = 0
             for (y in -3..3) for (x in -3..3) {
                 if (x*x+y*y > 10) continue
@@ -35,7 +42,10 @@ internal data class SurfaceKey(
                 val c = rgb and 255
                 if (minOf(a,b,c) > 160 && maxOf(a,b,c)-minOf(a,b,c) < 48) pale++
                 val high = maxOf(a,b,c)
-                if (high-minOf(a,b,c) >= max(27.0,high*.235)) pigment++
+                val spread = high-minOf(a,b,c)
+                if (spread >= max(27.0,high*.235)) pigment++
+                if (high < 100) shadow++
+                if (spread > max(60.0,high*.47)) vivid++
                 red += a
                 green += b
                 blue += c
@@ -43,7 +53,7 @@ internal data class SurfaceKey(
             }
             if (n < 29) return null
             val s = 1.0/n
-            return SurfaceKey(red*s,green*s,blue*s,pale*s,pigment*s)
+            return SurfaceKey(red*s,green*s,blue*s,pale*s,pigment*s,shadow*s,vivid*s)
         }
     }
 }

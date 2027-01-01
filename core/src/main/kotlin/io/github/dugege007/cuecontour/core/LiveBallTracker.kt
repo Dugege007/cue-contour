@@ -106,6 +106,13 @@ class LiveBallTracker(private val table: TableSpec) {
         lastMove = -1L
     }
 
+    /** 刚从稳定球群回来却只读到一部分。原视角最多追加一个短窗口，只补新位置。 */
+    internal fun recheckMissing(expected: Int, now: Long) {
+        if (segment == null || now != time || settling != null || pending != null ||
+            expected !in 5..16 || known.isEmpty() || expected-known.size < 2 || followUpUntil >= 0) return
+        followUpUntil = now+460_000_000L
+    }
+
     private fun movement(stamp: Long) {
         lastMove = stamp
         followUpUntil = stamp+FOLLOW_UP_NS

@@ -65,7 +65,7 @@ class ScanContinuityTest {
     private var frameNs = 0L
     private fun group(
         segment: Any?, error: Vec = Vec(.0,.0), blocked: Int? = null, blank: Boolean = false,
-        lensShift: Double = .0,
+        lensShift: Double = .0, wide: Boolean = false,
     ): LiveBallFrame? {
         frameNs += 40_000_000L
         val info = FrameInfo(frameNs,640,480)
@@ -74,7 +74,8 @@ class ScanContinuityTest {
             Vec3(1.0,.0,.0),Vec3(.0,1.0,.0))
         val camera = pose(.0)
         val pixels = IntArray(640*480) { felt }
-        val dots = row.mapIndexed { i,b ->
+        val scene = if (wide) row+listOf(TablePoint(480.0,910.0),TablePoint(860.0,900.0)) else row
+        val dots = scene.mapIndexed { i,b ->
             val p = requireNotNull(camera.project(b.atHeight(diameter*.5)))
             val x = p.xPx.toInt()
             val y = p.yPx.toInt()
@@ -109,6 +110,17 @@ class ScanContinuityTest {
         assertFalse(group(null)!!.visible.any { it.track?.key == fresh })
     }
 
+    @Test fun sixSeparatedReferencesCanSearchLongerButNeverDrawTheCoveredBall() {
+        group(first,wide=true)
+        val key = group(first,wide=true)!!.visible[2].track!!.key
+        repeat(7) {
+            assertFalse(group(null,blocked=2,wide=true)!!.visible.any { it.track?.key == key })
+        }
+        assertTrue(group(null,wide=true)!!.visible.any { it.track?.key == key })
+        repeat(12) { assertFalse(group(null,blocked=2,wide=true)!!.visible.any { it.track?.key == key }) }
+        assertFalse(group(null,wide=true)!!.visible.any { it.track?.key == key })
+    }
+
     @Test fun suddenShortRailJumpCannotClearAGroupStillVisibleAtItsPreviousPixels() {
         group(first)
         val before = group(first)!!.visible.map { it.track!!.key }
@@ -126,6 +138,15 @@ class ScanContinuityTest {
         val reset = group(back,error=offset)!!
         assertEquals(before,reset.visible.map { it.track!!.key })
         assertEquals(row.map { it+offset },reset.visible.map { it.evidence.ball.center })
+    }
+
+    @Test fun clothReflectionDoesNotMakeACoveredDarkBallInterchangeableWithPigment() {
+        val reflected = SurfaceKey(74.0,114.0,97.0,.04,.65,.62,.16)
+        val next = SurfaceKey(67.0,103.0,90.0,.08,.57,.78,.12)
+        val behind = SurfaceKey(105.0,165.0,144.0,.14,.57,.22,.38)
+        assertTrue(reflected.difference(next) < .25)
+        assertTrue(reflected.difference(behind) > .7)
+        assertTrue(behind.difference(reflected) > .7)
     }
 
     @Test fun darkColoredBallBesideBlackCannotHandOverItsIdentityToBlack() {

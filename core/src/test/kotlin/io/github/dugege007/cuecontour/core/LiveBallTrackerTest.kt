@@ -64,6 +64,25 @@ class LiveBallTrackerTest {
     }
 
     @Test
+    fun aRecentLargerGroupPermitsBoundedMissingSlotSearchWithoutRepeatVotes() {
+        val first = layout.take(2)
+        assertTrue(read(1,points=first).sampled)
+        assertEquals(2,read(2,points=first).visible.size)
+        map.recheckMissing(5,200_000_000L)
+        assertTrue(read(3).sampled)
+        val recovered = read(4)
+        assertEquals(4,recovered.visible.size)
+        assertEquals(1,recovered.views)
+        assertEquals(0,recovered.repeated)
+        for (i in 5..14) {
+            val item = read(i)
+            map.recheckMissing(8,item.info.timestampNs)
+            if (i>=8) assertFalse(item.sampled)
+            assertEquals(1,item.views)
+        }
+    }
+
+    @Test
     fun rotationDoesNotVoteOrTriggerMoreGlobalSearchesAndReturningToAnAngleIsFree() {
         val frame = twoAngles()
         val points = frame.visible.associate { it.evidence.ball.id to it.evidence.ball.center }

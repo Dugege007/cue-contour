@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -17,7 +18,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.dugege007.cuecontour.capture.ClipRecorder
 import io.github.dugege007.cuecontour.history.*
@@ -59,8 +63,15 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
     val visible = clips.filter { batch == null || it.options?.batch?.id == batch }
     val chosen = clips.filter { it.id in selected }
     val broken = chosen.any { it.interrupted }
-    val hasAr = !broken && chosen.any { it.arAvailable }
+    val hasAr = chosen.any { !it.interrupted && it.arAvailable }
     val locked = busy || choosing != null
+    val cache = remember(context) { context.cacheDir }
+    val estimate by produceState<Long?>(null,chosen,ar,hasAr,broken,archive) {
+        value = null
+        if (chosen.isNotEmpty()) value = withContext(Dispatchers.IO) {
+            ClipExport(archive,cache).estimate(ExportSelection(chosen,false,ar && hasAr,recoverInterrupted=broken))
+        }
+    }
 
     fun save(selection: ExportSelection, uri: Uri?) {
         if (busy) return
@@ -108,7 +119,7 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
         }
     }
     fun confirm(movie: Boolean) {
-        val selection = ExportSelection(chosen,mute,hasAr && ar,movie,broken)
+        val selection = ExportSelection(chosen,mute,hasAr && ar,movie,recoverInterrupted=broken)
         ask = selection
     }
     BackHandler { if (!locked) back() }
@@ -142,15 +153,21 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
                             Row(Modifier.fillMaxWidth().clickable(enabled=!locked) {
                                 selected = if (checked) selected-clip.id else selected+clip.id
                             }.padding(10.dp),verticalAlignment=Alignment.CenterVertically) {
-                                Checkbox(checked,null)
-                                Spacer(Modifier.width(10.dp))
-                                Column {
+                                Checkbox(checked,null,enabled=!locked)
+                                val picture = clipPicture(archive,clip)
+                                Box(Modifier.padding(horizontal=8.dp).width(70.dp).height(64.dp)
+                                        .clip(MaterialTheme.shapes.small),contentAlignment=Alignment.Center) {
+                                    if (picture != null) Image(picture,null,Modifier.matchParentSize()
+                                        .testTag("cover-${clip.id}"),contentScale=ContentScale.Crop)
+                                    else Text("录像",style=MaterialTheme.typography.bodySmall)
+                                }
+                                Column(Modifier.weight(1f)) {
                                     Text(clip.created.localTime()+" · "+timeLabel(requireNotNull(clip.spec).durationMs))
                                     Text(clip.recordingLabel,style=MaterialTheme.typography.bodySmall)
                                     clip.options?.batch?.let {
                                         Text(it.label,style=MaterialTheme.typography.bodySmall)
                                     }
-                                    if (clip.interrupted) Text("资料不完整 · 只可导出原画",color=MaterialTheme.colorScheme.error)
+                                    ClipInfo(archive,clip)
                                 }
                             }
                         }
@@ -167,11 +184,16 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
                         TextButton({ runCatching { saved.share(context) }.onFailure { error="无法打开分享面板" } },
                             enabled=!locked) { Text("分享已导出的文件") }
                     }
+                    estimate?.let { amount ->
+                        val sound = !mute && chosen.any { (it.spec?.channels ?: 0) > 0 }
+                        Text("所选 ZIP 约 ${mb(amount)} MB · "+(if (sound) "含声音" else "无声")+
+                            (if (mute) "（按原片估算）" else ""),style=MaterialTheme.typography.bodySmall)
+                    }
                     if (chosen.any { (it.spec?.channels ?: 0) > 0 }) {
                         Check("去掉声音",mute,!locked) { mute=it }
                     }
                     if (hasAr) Check("包含带 AR 的成片",ar,!locked) { ar=it }
-                    if (broken) Text("选中残缺片段，本次只导出原画。取消选中后可导出完整资料。",
+                    if (broken) Text("残缺片段仅导出原画，其他片段保留已有资料。",
                         style=MaterialTheme.typography.bodySmall)
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                         Button({ confirm(false) },Modifier.weight(1f),enabled=!locked && chosen.isNotEmpty()) {
@@ -194,19 +216,24 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
         }
     }
     ask?.let { selection ->
-        val estimated = remember(selection) { ClipExport(archive,context.cacheDir).estimate(selection) }
+        val estimated by produceState<Long?>(null,selection) {
+            value = withContext(Dispatchers.IO) { ClipExport(archive,cache).estimate(selection) }
+        }
         AlertDialog(onDismissRequest={ ask=null },title={ Text("确认导出 ${selection.clips.size} 段") },
             text={
                 val what = when {
                     selection.movie -> if (selection.includeAr) "带 AR 的 MP4" else "原画 MP4"
-                    selection.rawOnly -> "仅原画"
-                    selection.clips.any { it.options?.full == true } -> "原片、AR、传感器和相机资料"
+                    selection.clips.all { it.interrupted || it.options?.ar != true } -> "仅原画"
+                    selection.clips.any { !it.interrupted && it.options?.full == true } -> "原片、已有 AR、传感器和相机资料"
                     else -> "原片及已有回放资料"
                 }
                 Text(what+(if (!selection.movie && selection.includeAr) "，附 AR 视频" else "")+
                     (if (selection.sound) "，含声音" else "，无声")+
-                    "。预计 ${(estimated/1048576L).coerceAtLeast(1)} MB。\n\n"+
-                    "文件可由其他应用或电脑读取。默认目录为 Download/CueContour/Exports。")
+                    (estimated?.let { "。预计 ${mb(it)} MB" } ?: "")+
+                    (if (!selection.movie && selection.recoverInterrupted)
+                        "。其中 ${selection.clips.count { it.interrupted }} 段资料残缺，仅导出原画" else "")+"。\n\n"+
+                    "文件可由其他应用或电脑读取。"+if (Build.VERSION.SDK_INT >= 29)
+                    "默认目录为 Download/CueContour/Exports。" else "请在系统中选择保存位置。")
             },
             confirmButton={
                 if (Build.VERSION.SDK_INT >= 29) TextButton({ save(selection,null) }) { Text("导出到下载目录") }
@@ -218,6 +245,8 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
             })
     }
 }
+
+private fun mb(bytes: Long) = ((bytes+1048575L)/1048576L).coerceAtLeast(1)
 
 @Composable
 private fun Check(label: String, value: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {

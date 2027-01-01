@@ -155,6 +155,19 @@ class RecordingOptionsTest {
             assertTrue(requireNotNull(clip.summary).paired > 6)
             assertFalse(clip.arAvailable)
             val manifest = JSONObject(File(dir,"manifest.json").readText())
+            val info = requireNotNull(ClipHealth.read(archive,clip))
+            assertTrue(info.coverage.endsWith("AR 0 帧"))
+            assertEquals(0,manifest.getInt("markRuns"))
+            assertEquals(0,manifest.getJSONArray("markRangesUs").length())
+            if (full) {
+                val details = requireNotNull(info.sensors)
+                assertTrue("陀螺仪 14" in details && "惯性数据缺项" in details && "深度 7 帧" in details)
+                val matched = File(dir,"frames.jsonl").readLines().map(::JSONObject).count {
+                    it.optBoolean("paired") && it.has("camera")
+                }
+                assertEquals(matched,manifest.getInt("cameraSamples"))
+                assertTrue("相机匹配 $matched/" in details)
+            } else assertNull(info.sensors)
             assertEquals(clip.id,manifest.getString("clipId"))
             assertEquals(full,manifest.has("sensors"))
             assertEquals(full,File(dir,"imu.csv").exists())
@@ -193,11 +206,34 @@ class RecordingOptionsTest {
         val prior = archive.load().clips
         assertEquals(2,prior.size)
         val full = prior.single { it.options?.full == true }
+        val side = File(archive.data(full.id),"depth/D0001.bin")
+        val bytes = side.readBytes()
+        side.appendBytes(byteArrayOf(42))
+        assertTrue(archive.load().clips.single { it.id == full.id }.interrupted)
+        side.writeBytes(bytes)
+        assertFalse(archive.load().clips.single { it.id == full.id }.interrupted)
         File(archive.data(full.id),"frames.jsonl").appendText("broken")
         val bad = archive.load().clips.single { it.id == full.id }
         assertNull(bad.summary)
         assertNotNull(bad.spec)
         assertTrue(bad.interrupted)
+        val good = prior.single { it.id != bad.id }
+        val mixed = listOf(good,bad)
+        assertFails { ExportSelection(mixed,false,false) }
+        val selection = ExportSelection(mixed,false,false,recoverInterrupted=true)
+        val output = File(root,"mixed-check.zip")
+        output.outputStream().use { ClipExport(archive,root).write(selection,it) }
+        ZipFile(output).use { zip ->
+            fun entry(clip: Clip, name: String) = zip.getEntry("clips/${clip.id}/$name")
+            for (item in mixed) {
+                assertNotNull(entry(item,"original.mp4"))
+                val meta = zip.getInputStream(entry(item,"manifest.json")).bufferedReader().use { it.readText() }
+                assertEquals(item.interrupted,JSONObject(meta).optBoolean("rawOnly"))
+            }
+            assertNotNull(entry(good,"frames.jsonl"))
+            assertNull(entry(bad,"frames.jsonl"))
+            assertNull(entry(bad,"imu.csv"))
+        }
         archive.remove(full.id)
         assertFalse(archive.data(full.id).exists())
         assertFalse(archive.load().clips.single().interrupted)

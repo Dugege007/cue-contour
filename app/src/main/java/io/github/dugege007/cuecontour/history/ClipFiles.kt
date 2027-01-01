@@ -27,6 +27,17 @@ internal object ClipFiles {
 
     fun MessageDigest.hex(): String = digest().joinToString("") { (it.toInt() and 255).toString(16).padStart(2,'0') }
 
+    fun required(meta: JSONObject, options: ClipOptions): Set<String> {
+        val files = known.take(3).toMutableSet()
+        if (options.full) {
+            files += listOf("calibration.json","imu.csv")
+            if (meta.has("cameraRecords")) files += "camera.jsonl"
+            if (options.audio) files += "audio.jsonl"
+            if ((meta.optJSONObject("depth")?.optInt("stored") ?: 0) > 0) files += depthFiles
+        }
+        return files
+    }
+
     fun verified(archive: ClipArchive, clip: Clip): JSONObject {
         require(clip.spec != null && clip.options?.ar == true && clip.summary != null)
         val dir = archive.data(clip.id)
@@ -40,13 +51,7 @@ internal object ClipFiles {
             ClipSummary.read(meta.getJSONObject("summary")) == clip.summary)
         val sizes = meta.getJSONObject("sizes")
         val hashes = meta.getJSONObject("sha256")
-        val required = known.take(3).toMutableSet()
-        if (clip.options.full) {
-            required += listOf("calibration.json","imu.csv")
-            if (meta.has("cameraRecords")) required += "camera.jsonl"
-            if (clip.options.audio) required += "audio.jsonl"
-            if ((meta.optJSONObject("depth")?.optInt("stored") ?: 0) > 0) required += depthFiles
-        }
+        val required = required(meta,clip.options)
         require(sizes.keys().asSequence().toSet() == required &&
             hashes.keys().asSequence().toSet() == required + "original.mp4")
         require(hashes.getString("original.mp4") == sha256(file))

@@ -117,8 +117,8 @@ internal class ClipArchive(private val store: TrainingLibrary) {
             require(manifest.getInt("schemaMajor") == 1 && manifest.getString("clipId") == clip.id)
             require(ClipOptions.read(manifest.getJSONObject("options")) == options)
             val files = manifest.getJSONObject("sizes")
-            val required = listOf("frames.jsonl","ar.jsonl","events.jsonl") +
-                if (options.full) listOf("imu.csv","calibration.json") else emptyList()
+            val required = ClipFiles.required(manifest,options)
+            require(files.keys().asSequence().toSet() == required)
             for (name in required) {
                 val file = File(root,name)
                 require(file.isFile && file.length() == files.getLong(name))

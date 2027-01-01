@@ -26,10 +26,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -343,19 +340,11 @@ private data class HistoryItem(val game: SavedGame? = null, val movie: Clip? = n
     val group = (game?.round ?: movie?.round)?.let { "${it.session}:${it.number}" }
 }
 
-private val previews = Semaphore(1)
-
 @Composable
 private fun ClipCard(clip: Clip, archive: ClipArchive, open: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val spec = clip.spec
-    val picture by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, clip.id, spec) {
-        if (spec != null) {
-            value = withContext(Dispatchers.IO) {
-                previews.withPermit { archive.thumbnail(clip.id)?.asImageBitmap() }
-            }
-        }
-    }
+    val picture = clipPicture(archive,clip)
     Surface(
         onClick = open, shape = RoundedCornerShape(20.dp), color = colors.surfaceContainer,
         modifier = Modifier.fillMaxWidth().testTag("clip-${clip.id}"),
@@ -391,6 +380,7 @@ private fun ClipCard(clip: Clip, archive: ClipArchive, open: () -> Unit) {
                     else String.format(Locale.ROOT, "%.1f MB", spec.bytes / 1048576.0)
                     Text(clip.recordingLabel,color=colors.primary,fontSize=13.sp)
                     clip.options?.batch?.let { Text(it.label,fontSize=12.sp) }
+                    ClipInfo(archive,clip)
                     Text("${spec.displayWidth} × ${spec.displayHeight}  ·  $size",
                         color = colors.onSurfaceVariant, fontSize = 13.sp)
                 }

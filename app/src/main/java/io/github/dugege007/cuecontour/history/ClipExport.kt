@@ -12,13 +12,13 @@ import java.util.zip.ZipOutputStream
 
 internal data class ExportSelection(
     val clips: List<Clip>, val mute: Boolean, val includeAr: Boolean, val movie: Boolean = false,
-    val rawOnly: Boolean = false,
+    val recoverInterrupted: Boolean = false,
 ) {
     init {
         require(clips.isNotEmpty() && clips.map { it.id }.distinct().size == clips.size)
         require(!movie || clips.size == 1)
-        require(!rawOnly || !includeAr)
-        require(clips.all { it.spec != null && (rawOnly || !it.interrupted) })
+        require(!movie || !includeAr || clips.single().let { it.arAvailable && !it.interrupted })
+        require(clips.all { it.spec != null && (recoverInterrupted || !it.interrupted) })
     }
 
     val exportId = newId()
@@ -34,8 +34,8 @@ internal data class ExportSelection(
 internal class ClipExport(private val archive: ClipArchive, private val cache: File) {
     fun estimate(selection: ExportSelection): Long = selection.clips.sumOf { clip ->
         val spec = requireNotNull(clip.spec)
-        val rendered = if (selection.includeAr && clip.arAvailable) maxOf(spec.bytes,spec.durationMs*2000L) else 0L
-        val extra = if (selection.rawOnly || selection.movie) 0L else
+        val rendered = if (selection.includeAr && !clip.interrupted && clip.arAvailable) maxOf(spec.bytes,spec.durationMs*2000L) else 0L
+        val extra = if (clip.interrupted || selection.movie) 0L else
             (ClipFiles.known+ClipFiles.depthFiles+"manifest.json").sumOf { File(archive.data(clip.id),it).length() }
         (if (selection.movie && rendered > 0) 0L else spec.bytes) + rendered + extra + 65536L
     }
@@ -106,7 +106,7 @@ internal class ClipExport(private val archive: ClipArchive, private val cache: F
                 val spec = requireNotNull(clip.spec)
                 val options = clip.options
                 val path = "clips/${clip.id}/"
-                val linked = !request.rawOnly && options?.ar == true
+                val linked = !clip.interrupted && options?.ar == true
                 val root = archive.data(clip.id)
                 val info = if (linked) ClipFiles.verified(archive,clip) else
                     JSONObject().put("schemaMajor",1).put("clipId",clip.id).put("rotation",spec.rotation)

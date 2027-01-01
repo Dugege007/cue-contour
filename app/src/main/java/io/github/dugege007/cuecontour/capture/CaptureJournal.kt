@@ -262,17 +262,23 @@ internal class CaptureJournal(
         val samples = VideoTimeline.verify(inputs,codecTimes,pts)
         val mapped = samples.mapNotNull { s -> s.input?.let { it.source to s } }.toMap()
         var marks = 0
+        var cameraSamples = 0
+        val marked = BooleanArray(samples.size)
         file("frames.jsonl").bufferedWriter().use { index ->
             for (e in entries) {
                 val sample = mapped[e.id]
                 val show = sample != null && e.marked && e.submitted
-                if (show) marks++
+                if (show) {
+                    marked[sample.index] = true
+                    marks++
+                }
                 if (!full && sample == null) continue
                 val row = JSONObject().put("sourceId",e.id).put("paired",sample?.exact == true)
                     .put("sample",sample?.index).put("ptsUs",sample?.ptsUs).put("draw",show)
                 if (full) {
                     val c = e.crop
                     val metadata = e.camera?.takeIf { !e.ambiguous && !it.optBoolean("ambiguous") }
+                    if (metadata != null && sample != null) cameraSamples++
                     row.put("captureNs",e.timeNs).put("receivedNs",e.receivedNs)
                         .put("relativeUs",e.relativeUs).put("inputUs",e.targetUs).put("sentNs",e.sentNs).put("codecUs",sample?.codecUs)
                         .put("crop",JSONArray(listOf(c.left,c.top,c.width,c.height,c.clockwise)))
@@ -300,7 +306,20 @@ internal class CaptureJournal(
             sizes.put(name,file(name).length())
             hashes.put(name,ClipFiles.sha256(file(name)))
         }
-        val result = JSONObject().put("schemaMajor",1).put("clipId",clip.id).put("options",options.json())
+        // 以封装后实际可绘制的帧为准。摘要只列最早三段，完整记录保留在逐帧索引中。
+        val windows = JSONArray()
+        var blocks = 0
+        var start = -1
+        for (i in marked.indices) {
+            if (!marked[i]) continue
+            if (start < 0) start = i
+            if (i == marked.lastIndex || !marked[i+1]) {
+                blocks++
+                if (blocks <= 3) windows.put(JSONArray(listOf(samples[start].ptsUs,samples[i].ptsUs)))
+                start = -1
+            }
+        }
+        val result = JSONObject().put("schemaMajor",1).put("markRuns",blocks).put("markRangesUs",windows).put("clipId",clip.id).put("options",options.json())
             .put("appVersion",appVersion).put("style",1).put("complete",complete).put("summary",summary.json())
             .put("rotation",rotation).put("bytes",video.length()).put("channels",channels)
             .put("audioSignalObserved",audioSignal).put("sizes",sizes).put("sha256",hashes)
@@ -314,6 +333,7 @@ internal class CaptureJournal(
                 .put("sensors",sensors).put("counts",JSONObject(sensorCounts)).put("maxGapNs",JSONObject(gaps))
                 .put("queueLost",lost.get()).put("audioFrames",audioFrames)
                 .put("sentCount",inputs.size).put("codecCount",codecTimes.size)
+                .put("cameraSamples",cameraSamples)
                 .put("alreadyTracking",preexisting).put("cameraRecords",cameraCount)
                 .put("cameraMatches",entries.count { it.camera != null && !it.ambiguous })
                 .put("table",JSONObject().put("widthMm",table.widthMm).put("lengthMm",table.heightMm)

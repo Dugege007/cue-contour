@@ -1,6 +1,6 @@
 # 采集包与媒体分享模块设计
 
-**设计提案**　[实施计划](SHARING_PLAN.md) · [CC-050 任务卡](tasks/CC-050.md) · [导出数据契约](RECORDING_DATA.md)
+**模块契约**　[实施计划](SHARING_PLAN.md) · [CC-050 任务卡](tasks/CC-050.md) · [导出数据契约](RECORDING_DATA.md)
 
 ## 1. 目标
 
@@ -12,7 +12,7 @@
 
 0.5.0 的 [ExportScreen](../app/src/main/java/io/github/dugege007/cuecontour/ui/ExportScreen.kt) 支持跨批多选录像。[ExportPlan](../app/src/main/java/io/github/dugege007/cuecontour/history/ExportPlan.kt) 按完整片段分包，约 1,800 MiB 是每包估算目标，单段过大可超出。[独立 MP4](../app/src/main/java/io/github/dugege007/cuecontour/history/ClipExport.kt) 每次导出一段。
 
-[ExportDestination](../app/src/main/java/io/github/dugege007/cuecontour/history/ExportDestination.kt) 写后读回校验，通过后返回 `SavedExport`。目前每条结果单独调用系统分享。结果仅留在当前页，新一轮导出会清空。旧包和截图需要另一条选取路径。
+[ExportDestination](../app/src/main/java/io/github/dugege007/cuecontour/history/ExportDestination.kt) 写后读回校验，通过后返回 `SavedExport`。0.5.0 只能逐件分享当前结果。新一轮导出会清空结果，旧包和截图需要另一条选取路径。
 
 | 选项 | 多件与旧文件 | 对原流程和存储的影响 | 取舍 |
 | --- | --- | --- | --- |
@@ -22,16 +22,16 @@
 
 ## 3. 模块与接口
 
-建议先放在 `:app` 的 `sharing` 包内。[依赖方向](ARCHITECTURE.md)保持 `:app → :core`。分享模块不依赖录像库、开发者开关或目标应用 SDK，Android URI 和权限处理留在应用层。以下名称为拟定接口。
+代码在 `:app` 的 [sharing 包](../app/src/main/java/io/github/dugege007/cuecontour/sharing)内。[依赖方向](ARCHITECTURE.md)保持 `:app → :core`。分享模块不依赖录像库、开发者开关或目标应用 SDK，Android URI 和权限处理留在应用层。
 
 | 职责 | 输入和输出 | 约束 |
 | --- | --- | --- |
-| 导出结果适配 | 每次成功的 `SavedExport` 配对当时的 `ExportSelection`，生成附件和界面提示 | 原计划总件数、组号、包号、去音及 AR 选项来自导出计划。实际文件名来自存储提供方。避免依赖重名后的文件名推断包序 |
+| 导出结果适配 | `SavedExport` 保存导出时的分包和内容信息，[ExportSharing](../app/src/main/java/io/github/dugege007/cuecontour/ui/ExportSharing.kt) 生成附件和界面提示 | 原计划总件数、组号、包号、去音及 AR 选项来自导出计划。实际文件名来自存储提供方。避免依赖重名后的文件名推断包序 |
 | 已有文件适配 | [OpenMultipleDocuments](https://developer.android.com/reference/androidx/activity/result/contract/ActivityResultContracts.OpenMultipleDocuments) 返回用户点选的 URI，后台读取名称、MIME 和可得字节数 | [系统选择器](https://developer.android.com/training/data-storage/shared/documents-files)按 ZIP、视频和图片过滤。可重复「添加文件」，取消保留原清单。无需扫描目录、长期持有授权或读取通讯录 |
-| 确认页 | `ShareAttachment` 含 `uri`、`displayName`、`mimeType`、可空 `sizeBytes`。按 URI 保留首次出现顺序，确认后冻结成非空 `ShareRequest` | 包号、导出状态及来源提示只供页面展示。通用请求不含录像对象、文件路径、接收应用、用户身份或联系人 |
-| 系统分享 | `SystemShare.open(activity, request)` 只接受已确认的请求。返回已发起、文件不可用或启动失败 | 打开面板后无法据此判断目标应用是否收齐、好友是否收到。页面不显示「发送成功」 |
+| 确认页 | `ShareAttachment` 含 `uri`、`displayName`、`mimeType`、可空 `sizeBytes` 和异常原因 `problem`。按 URI 保留首次出现顺序，确认后冻结成非空 `ShareRequest` | 包号、导出状态及来源提示只供页面展示。通用请求不含录像对象、文件路径、接收应用、用户身份或联系人 |
+| 系统分享 | [ShareDialog](../app/src/main/java/io/github/dugege007/cuecontour/sharing/ShareDialog.kt) 调用 `ShareReview.verify`，核对通过后用 [SystemShare.chooser(request)](../app/src/main/java/io/github/dugege007/cuecontour/sharing/SystemShare.kt) 构造选择器并发起系统交接 | 打开面板后无法据此判断目标应用是否收齐、好友是否收到。页面不显示「发送成功」 |
 
-导出适配层应在 [ExportScreen](../app/src/main/java/io/github/dugege007/cuecontour/ui/ExportScreen.kt) 每次追加成功结果时保留对应的 `part` 和本轮总件数。由 `SavedExport` 提供实际文件名、类型和 URI，分享模块接手原 `SavedExport.share` 的职责。已有文件入口接在 [HistoryScreen](../app/src/main/java/io/github/dugege007/cuecontour/ui/HistoryScreen.kt) 的列表内容之外，避免受「已有录像才显示批量导出」的条件限制。
+导出适配层在 [ExportScreen](../app/src/main/java/io/github/dugege007/cuecontour/ui/ExportScreen.kt) 每次追加成功结果时保留对应的 `part` 和本轮总件数。`SavedExport` 提供实际文件名、类型、经读回校验的字节数和 URI。[已有文件入口](../app/src/main/java/io/github/dugege007/cuecontour/sharing/ShareFilesButton.kt)接在导出页与 [HistoryScreen](../app/src/main/java/io/github/dugege007/cuecontour/ui/HistoryScreen.kt) 的列表内容之外，避免受「已有录像才显示批量导出」的条件限制。
 
 未来训练回放页、截图或球局卡片生成器可先提供可读的媒体 URI 和预览，再复用确认页及系统分享。各自负责内容生成、脱敏、授权来源和可读期限。本接口不提供自动截屏、站内发送或上传。
 
@@ -40,7 +40,7 @@
 ### 分享本次导出
 
 1. 「采集记录」与历史的「批量导出」复用导出页。写入、校验或系统另存位置选择期间禁用分享。完成、停止或失败后，仅已返回成功回执的文件可勾选。导出结束不会自行打开面板。
-2. 多件时提供「全选已完成」和逐项选择，单件沿用原入口。分享清单与录像勾选相互独立。保留最初计划件数，即使「结束本次导出」清空了剩余队列，也应能识别缺包。重试中新增的文件不能自动加入已确认请求。
+2. 单件和多件都可点「分享本次导出」。多件时提供「仅分享这一包」「全选已完成」和逐项选择。分享清单与录像勾选相互独立。保留最初计划件数，即使「结束本次导出」清空了剩余队列，也应能识别缺包。重试中新增的文件不能自动加入已确认请求。
 3. 每个成功包可单独读取。部分完成或只选部分时提示缺少哪些包，允许主动分享所选子集。按包号判断分包是否齐全，根据导出记录另行提示哪些片段只保留了原画。
 
 **示例**　计划导出 3 包，第 3 包写入失败，用户仅勾选第 2 包。确认页应给出足够的信息判断是否继续。
@@ -57,17 +57,17 @@
 
 ### 选择已有文件
 
-「历史记录」和「采集记录」均提供「选择文件分享」，空列表也能使用。独立进入时清单为空，不带入当前导出结果或上次选择。可从 `Download/CueContour/Exports`、另存位置或截图目录选择。系统提供方只支持单选时可分次添加。提供方把 ZIP 标成通用类型而导致列表漏显时，可主动改用「显示所有文件」，返回后仍按支持的类型逐项检查。
+「历史记录」和「采集记录」均提供「选择文件分享」，窄屏时简写为「分享」，空列表也能使用。独立进入时清单为空，不带入当前导出结果或上次选择。可从 `Download/CueContour/Exports`、另存位置或截图目录选择。系统提供方只支持单选时可分次添加。提供方把 ZIP 标成通用类型而导致列表漏显时，可主动改用「显示所有文件」，返回后仍按支持的类型逐项检查。
 
 - 显示每件文件的类型、文件名、大小及选中状态。同名不同 URI 分行保留，增加来源或序号区分。未知大小明确显示「大小未知」，汇总为「已知共 86 MiB，另有 1 件大小未知」。
-- 「只选图片」「只选视频」「只选 ZIP」只保留当前勾选中的对应类型，不恢复之前取消的文件。确认页逐件列出将交出的文件，不带隐藏勾选。移除只改变清单，清单为空时不能提交。混选时提示部分应用可能无法接收，可改选同类、单件，或明确继续混选。
+- 「只选图片」「只选视频」「只选 ZIP」只保留当前勾选中的对应类型，不恢复之前取消的文件。「查看已选」只列出将交出的文件，「显示全部」返回完整清单。移除只改变清单，清单为空时不能提交。混选时提示部分应用可能无法接收，可改选同类、单件，或点「继续混选并分享」。
 - 重选旧包只能确认当前可读。尤其是系统另存失败后可能留有残件，应标明「包内容未核验」，不推断整组齐全。必要时按[电脑核包步骤](CAPTURE_REVIEW.md#打开整包)复核。已有文件按原样分享，提示视频可能含声音、图片可能含个人信息。需要去音时返回录像导出流程。
 
 ## 5. 系统交接、失败与恢复
 
 **核对**　仅接受可读的 `content://` 文件。按提供方声明核对具体 MIME，规范化常见 ZIP 别名。已返回的文件缺少类型或只有通用类型时，可从显示名尝试识别，再由用户核对。无法识别、类型冲突、空文件、授权失效或读取失败时标出对应行，阻止提交，允许移除或重新选择。检查在后台进行，不解压、不转码、不复制大包。
 
-**确认**　点击「打开系统分享」后冻结清单并再次检查可读性。文件名、已知大小或类型发生变化时返回清单重新确认。相同 URI 下内容被替换、这些信息均未变化时无法据此发现，导出时的校验只对当时有效。检查时锁定提交，取消、改选或离页使旧请求失效，迟到结果不得拉起面板。进程重建后重新选取，禁止自动恢复外发。
+**确认**　点击「打开系统分享」或「继续混选并分享」后冻结清单并再次检查可读性。文件名、已知大小或类型发生变化时返回清单重新确认。相同 URI 下内容被替换、这些信息均未变化时无法据此发现，导出时的校验只对当时有效。检查时锁定提交，取消、改选或离页使旧请求失效，迟到结果不得拉起面板。进程重建后重新选取，禁止自动恢复外发。
 
 **构造请求**　按 [Android 系统分享规则](https://developer.android.com/develop/ui/compose/sharing/send)选用最具体的类型，单件使用 `ACTION_SEND`，多件使用 `ACTION_SEND_MULTIPLE`。
 

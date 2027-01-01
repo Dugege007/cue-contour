@@ -8,7 +8,7 @@
 
 **录像与分析**　[录制和导出](docs/TRAINING_PREVIEW.md#录一段再回看) · [电脑逐帧对照与 HDR 处理](docs/CAPTURE_REVIEW.md) · [颜色与花纹推断球号](docs/BALL_NUMBER_RECOGNITION.md) · [实拍分组核验](docs/FIELD_CHECKS.md) · [任务索引](docs/tasks/CC-036.md)
 
-**批量分享提案**　[采集包、视频和截图分享计划](docs/SHARING_PLAN.md) · [通用分享模块设计](docs/SHARING_DESIGN.md) · [CC-050](docs/tasks/CC-050.md)
+**批量分享**　[操作步骤](docs/TRAINING_PREVIEW.md#分享采集包视频或截图) · [实施计划](docs/SHARING_PLAN.md) · [通用分享模块设计](docs/SHARING_DESIGN.md) · [验证与兼容性](docs/tasks/CC-050.md)
 
 **球生欲 · 随机练习可选**　[16 球角色](docs/figures/ball-cast.svg) · [对话与烟迹分镜](docs/figures/ball-cast-beats.svg) · [动静表演设计](docs/BALL_CAST.md) · [任务索引](docs/tasks/CC-024.md)
 
@@ -31,6 +31,8 @@
 在取景页主动点「录像」。普通设置中「录制音频」「录制 AR 效果」默认都开，可分别关闭。原画独立保存，历史中可切换查看当时的 AR。有声录制需麦克风授权。重扫前先停录，切到后台会结束录制。
 
 想复查跟踪，进「设置 → 开发者选项 → 全数据录像」，再点「录像」。可另选双声道与兼容后摄的深度。进「采集记录」整批或多选导出 ZIP，Android 10 起默认位置为 `Download/CueContour/Exports`。电脑复算请保留整包，详见[同步数据与批量导出](docs/RECORDING_DATA.md)。
+
+点「分享本次导出」可勾选多个完成的包。也可从「历史记录」或「采集记录」右上角重新选择 ZIP、视频和截图。确认后在系统分享面板选择接收应用和好友。QQ、微信可接收的类型和件数以设备实测为准。
 
 近景球距微调、球面读号、颜色推断和本局配色学习是可选试验，默认关闭。近景仍需要可跟随的球缘，无法靠惯性长时间推算。现场精度与真机延迟待测。
 

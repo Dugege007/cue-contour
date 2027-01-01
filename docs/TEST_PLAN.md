@@ -34,6 +34,12 @@ adb -s SERIAL shell am start -W -n io.github.dugege007.cuecontour/.MainActivity
 
 JVM 测试报告位于 `core/build/reports/tests/test/index.html`，Lint 报告位于 `app/build/reports/lint-results-debug.html`。CI 运行静态检查、单元测试和两种 APK 构建，设备测试单列。提交时保留可公开的结果摘要，不提交带主机名与原始路径的报告。
 
+## 分享采集包与媒体
+
+按[分享用例 A–H](SHARING_DESIGN.md#6-验证用例)检查。`SystemShareTest` 核对选取、类型、文件变化、两份 URI 清单和授权。`ShareFlowTest` 默认截获系统请求，在空历史、取消、重复点击、切后台、启动失败和第二包重试后检查界面。下载目录用例从 API 29 起执行，API 26 另用系统另存为核对单件。同步回归 `ExportPlanTest`、`ClipExportTest`、`ClipPlayerTest`、`HistoryTest` 和 `NavigationTest`。
+
+在隔离模拟器和无存储权限的独立接收端使用合成文件，核对数量、顺序、字节摘要、能读不能写和未选项无授权。真实系统面板仅在隔离环境显式给三包测试传入 `-e manualShare 1` 时打开，需在两分钟内选本地测试接收端并返回。另在系统文件应用重选旧包、视频和图片。QQ、微信按版本和附件组合分列实测结果，未获发送许可时不进入真实会话发送。见 [CC-050](tasks/CC-050.md)。
+
 ## 训练预览的交付检查
 
 - 对照[试用说明](TRAINING_PREVIEW.md)，两种桌型分别按每组 3 颗生成 8 个示例，重新求解方向、厚度或各球不可行原因，换到花色组。取消应保留原局面，改局号或改球数后按新输入计算。

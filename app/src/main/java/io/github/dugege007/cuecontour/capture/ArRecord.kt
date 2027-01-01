@@ -9,6 +9,7 @@ import kotlin.math.roundToInt
 internal class ArRecord(
     private val state: AlignmentState?, private val alignment: TableAlignment?,
     private val balls: LiveBallFrame?, private val readyNs: Long, private val publishedNs: Long,
+    private val numbers: NumberSnapshot? = null, private val label: NumberInk? = null,
 ) {
     private val info = alignment?.camera?.info ?: balls?.info
     val marked get() = info != null && (!alignment?.strokes.isNullOrEmpty() ||
@@ -58,6 +59,10 @@ internal class ArRecord(
                 .put("xMm",evidence.ball.center.xMm).put("yMm",evidence.ball.center.yMm))
         }
         result.put("circles16",circles)
+        if (numbers != null && numbers.timeNs == size.timestampNs) {
+            label?.let { result.put("label",it.json()) }
+            if (full) result.put("identities",numbers.diagnostics())
+        }
         if (full) {
             result.put("balls",detail).put("moved",balls?.moved).put("sampled",balls?.sampled)
                 .put("views",balls?.views)
@@ -82,4 +87,39 @@ internal class ArRecord(
         }
         return result
     }
+}
+
+/** 普通回放不保存这部分数值诊断。来源时刻早于开录只代表沿用，不能补造早先画面。 */
+internal fun NumberOptions.manifest() = JSONObject().put("digits",digits).put("colors",colors)
+    .put("adapt",adapt).put("allocate",allocate)
+    .put("glyphVersion",BallDigits.VERSION).put("surfaceVersion",BallSurface.VERSION)
+    .put("policyVersion",1)
+
+internal fun NumberSnapshot.diagnostics(): JSONObject {
+    val rows = JSONArray()
+    for ((key,item) in choices) {
+        val ranks = JSONArray()
+        for ((n,score) in item.candidates) ranks.put(JSONArray().put(n).put(score))
+        val sources = JSONArray()
+        for (value in readings[key].orEmpty()) {
+            val sample = JSONObject().put("timeNs",value.stamp).put("radiusPx",value.radiusPx)
+                .put("association",value.association)
+            value.glyph?.let { g ->
+                sample.put("read",g.number).put("reason",g.reason).put("score",g.score)
+                    .put("margin",g.margin).put("angle",g.rotation).put("heightPx",g.heightPx)
+            }
+            value.paint?.let { p ->
+                sample.put("paint",JSONArray().put(p.hue).put(p.saturation).put(p.brightness))
+                    .put("band",p.band.name).put("colorFraction",p.colorFraction)
+                    .put("whiteFraction",p.whiteFraction).put("quality",p.quality)
+            }
+            sources.put(sample)
+        }
+        rows.put(JSONObject().put("track",key).put("state",item.state.name).put("number",item.number)
+            .put("source",item.source.name).put("reason",item.reason).put("candidates",ranks)
+            .put("supportNs",JSONArray(item.evidenceNs)).put("donors",JSONArray(item.learnedFrom))
+            .put("observations",sources))
+    }
+    return JSONObject().put("revision",revision).put("references",references)
+        .put("config",options.manifest()).put("rows",rows)
 }

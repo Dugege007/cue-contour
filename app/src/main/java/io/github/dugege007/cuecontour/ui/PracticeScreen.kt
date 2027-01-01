@@ -231,6 +231,14 @@ internal fun TrainingBoard(
                 PhotoReviewPanel(review, comparing, { viewing = !comparing }, addPhoto, reviewRecording)
             }
             if (editing) {
+                val reviewNumbers = session.numberReview
+                if (ball != null && ball.kind != BallKind.CUE && !adding && reviewNumbers != null) {
+                    reviewNumbers.choice(ball.id)?.let { current ->
+                        NumberCheck(ball.id,current,reviewNumbers.snapshot.timeNs) { n ->
+                            onChange(session.copy(numberReview=reviewNumbers.correct(ball.id,n)))
+                        }
+                    }
+                }
                 EditControls(
                     draft, ball, adding, scene != null && !showTable,
                     add = { adding = !adding; selected = null },
@@ -378,4 +386,31 @@ private fun EditControls(
         enabled = issue == null && !adding,
         modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
     ) { Text("确认球位") }
+}
+
+@Composable
+internal fun NumberCheck(id: String, choice: NumberChoice, stamp: Long, update: (Int?) -> Unit) {
+    var expanded by remember(id) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+        Text(choice.description(stamp),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+        TextButton({ expanded = true }) { Text("校正球号") }
+    }
+    if (expanded) AlertDialog(
+        onDismissRequest={ expanded = false },
+        title={ Text("核对球面号码") },
+        text={
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("仅供本次核对。球组与球局确认仍由你决定。",style=MaterialTheme.typography.bodyMedium)
+                for (row in 0..2) Row(Modifier.fillMaxWidth()) {
+                    for (col in 1..5) {
+                        val n = 5*row+col
+                        TextButton({ expanded=false; update(n) },Modifier.weight(1f).heightIn(min=48.dp),
+                            contentPadding=PaddingValues(0.dp)) { Text("$n") }
+                    }
+                }
+            }
+        },
+        confirmButton={ TextButton({ expanded=false }) { Text("关闭") } },
+        dismissButton={ TextButton({ expanded=false; update(null) }) { Text("撤下号码") } },
+    )
 }

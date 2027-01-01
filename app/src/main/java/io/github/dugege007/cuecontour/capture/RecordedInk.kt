@@ -69,6 +69,7 @@ internal class RecordedInk(private val width: Int, private val height: Int) : Cl
                     drawArc(x-r,y-r,x+r,y+r,20f+180*j,if (repeat) 100f else 55f,false,pen)
                 }
             }
+            record.optJSONObject("label")?.let { NumberInk.read(it).draw(this) }
         }
         blend(frame)
     }

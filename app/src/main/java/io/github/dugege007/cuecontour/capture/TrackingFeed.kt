@@ -15,13 +15,14 @@ import kotlinx.coroutines.*
 
 internal class TrackedShot(
     val corners: List<ImagePoint>, val alignment: TableAlignment, val balls: LiveBallFrame?,
+    val numbers: NumberSnapshot? = null,
 )
 
 /** 只有确认同源、同帧、同裁剪的结果才能随本次快门进入球位核对。 */
 internal class TrackingPreview(
     val epoch: Any, val deadlineNs: Long, val crop: FrameCrop,
     val state: AlignmentState, val alignment: TableAlignment?, val bitmap: Bitmap?,
-    balls: LiveBallFrame? = null,
+    balls: LiveBallFrame? = null, numbers: NumberSnapshot? = null,
 ) {
     internal var exposure: Exposure? = null
     internal var series: Any = epoch
@@ -31,6 +32,8 @@ internal class TrackingPreview(
             it.info.widthPx == bitmap.width && it.info.heightPx == bitmap.height &&
             state in setOf(AlignmentState.FIND_TABLE,AlignmentState.STABILIZING)
     }
+    val numbers = numbers?.takeIf { it.timeNs == this.balls?.info?.timestampNs }
+    val label = this.numbers?.let { NumberInk.choose(this.balls,it) }
     val local get() = balls?.continuity?.local == true
     val showing get() = alignment != null || local
     fun visible(now: Long) = now in deadlineNs-LIFETIME_NS..deadlineNs
@@ -44,7 +47,7 @@ internal class TrackingPreview(
         val corners = lock.bedCorners.map {
             ImagePoint(it.xPx*frame.info.widthPx/info.widthPx,it.yPx*frame.info.heightPx/info.heightPx)
         }
-        return TrackedShot(corners,lock,balls)
+        return TrackedShot(corners,lock,balls,numbers)
     }
 
     companion object { const val LIFETIME_NS = 250_000_000L }
@@ -106,16 +109,18 @@ internal class TrackingFeed(context: Context) {
             try { TrackingPixels.copy(image) } catch (_: RuntimeException) { null }
         } else null
         val k = copy?.let { session.lens.map(image.imageInfo.sensorToBufferTransformMatrix,it.crop,it.info) }
+        val patches = if (copy != null) runCatching { session.windows(image,copy) }.getOrDefault(emptyMap())
+            else emptyMap()
         return calculate@{
             if (run !== session || copy == null || SystemClock.elapsedRealtimeNanos() > deadline) return@calculate null
-            val (reading,balls) = session.analyze(copy,k)
+            val (reading,balls,numbers) = session.analyze(copy,k,patches)
             if (run !== session || SystemClock.elapsedRealtimeNanos() > deadline) return@calculate null
             val bitmap = if (reading.alignment == null && balls?.continuity?.local != true) null else
                 Bitmap.createBitmap(copy.argb,copy.info.widthPx,copy.info.heightPx,Bitmap.Config.ARGB_8888)
             // 局部观测能证明球缘，不能证明本帧三边解。整桌重检回来后再恢复库线与快门。
             val view = if (balls?.continuity?.local == true)
-                TrackingPreview(session,deadline,copy.crop,AlignmentState.FIND_TABLE,null,bitmap,balls)
-            else TrackingPreview(session,deadline,copy.crop,reading.state,reading.alignment,bitmap,balls)
+                TrackingPreview(session,deadline,copy.crop,AlignmentState.FIND_TABLE,null,bitmap,balls,numbers)
+            else TrackingPreview(session,deadline,copy.crop,reading.state,reading.alignment,bitmap,balls,numbers)
             view.also { it.series = session.series }
         }
     }
@@ -136,6 +141,8 @@ internal class TrackingFeed(context: Context) {
         var clockConsistent = lens.realtime
         private val motion = CameraMotion()
         private val worker = CoroutineScope(SupervisorJob()+Dispatchers.Default)
+        private val options = settings.numbers()
+        private var numbers = NumberSampler(options,worker)
         private val follow = settings.enabled(ScanTrial.LOCAL)
         private val refine = settings.enabled(ScanTrial.DISTANCES)
         private var balls = ScanContinuity(table,applyRelations=refine)
@@ -156,11 +163,17 @@ internal class TrackingFeed(context: Context) {
             }
         }
 
-        fun analyze(frame: TrackingPixels, k: CameraIntrinsics?): Pair<AlignmentResult,LiveBallFrame?> {
+        fun windows(image: ImageProxy, frame: TrackingPixels) =
+            if (frame.crop == crop) numbers.prepare(image,frame) else emptyMap()
+
+        fun analyze(
+            frame: TrackingPixels, k: CameraIntrinsics?, patches: Map<Long,TrackingPixels>,
+        ): Triple<AlignmentResult,LiveBallFrame?,NumberSnapshot?> {
             if (frame.crop != crop) {
                 tracker = LiveTableTracker(table)
                 balls = ScanContinuity(table,applyRelations=refine)
                 baseline = LiveBallTracker(table)
+                numbers = NumberSampler(options,worker)
                 series = Any()
                 crop = frame.crop
             }
@@ -172,7 +185,8 @@ internal class TrackingFeed(context: Context) {
             val updated = if (follow) balls.update(frame.photo,result,
                 motion.takeIf { clockConsistent && rotation != null },rotation ?: 0,submit)
             else baseline.update(frame.photo,result.alignment,submit)
-            return result to updated
+            val snapshot = runCatching { numbers.observe(frame,updated,result.state,patches) }.getOrNull()
+            return Triple(result,updated,snapshot)
         }
     }
 }

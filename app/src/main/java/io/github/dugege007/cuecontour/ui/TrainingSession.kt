@@ -19,6 +19,8 @@ internal data class TrainingSession(
     val initialCandidates: Int? = null,
     val editCount: Int = 0,
     val groupChosen: Boolean = false,
+    /** 仅本次未确认的现场核对，可选参考不进入历史球局和恢复数据。 */
+    val numberReview: NumberReview? = null,
 ) {
     init {
         require((seed != null) == (origin == Origin.PRACTICE))
@@ -28,6 +30,7 @@ internal data class TrainingSession(
 
     fun withEdit(next: LayoutDraft) = copy(
         draft = next, confirmed = false, clearConfirmed = false, planIndex = 0,
+        numberReview = numberReview?.takeIf { draft.table == next.table }?.retain(next.balls),
         editCount = editCount + if (next.balls == draft.balls) 0 else 1,
     )
 

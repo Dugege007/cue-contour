@@ -59,6 +59,12 @@ function overlay(rec){
   for(const start of [20,200]){ctx.beginPath();ctx.arc(x/16,y/16,a/16+line,start*Math.PI/180,(start+(repeated?100:55))*Math.PI/180);
    pair(repeated?"#ffd675":"#ffffffdd",.67,1.35)}
  }
+ if(r.label){
+   const tag=r.label,h=tag.size;
+   ctx.fillStyle="#07181deb";ctx.beginPath();ctx.roundRect(tag.x-h*3.1,tag.y-h*.82,h*6.2,h*1.64,h*.44);ctx.fill();
+   ctx.fillStyle=tag.inferred?"#ffdb83":"#a8fff4";ctx.font="bold "+h+"px system-ui";
+   ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(tag.text,tag.x,tag.y);
+ }
  ctx.restore();
 }
 function clear(txt){ctx.clearRect(0,0,c.width,c.height);$("label").textContent=txt}

@@ -197,7 +197,7 @@ class TrackingPreviewTest {
             val dir = archive.data(ticket.clip.id)
             val journal = CaptureJournal(dir,ticket.clip,JSONObject(),profile.table,"test",true)
             val (shot,lock) = scene()
-            val view = preview(shot,lock)
+            val view = if (sound) numberedPreview(shot,lock) else preview(shot,lock)
             val buffer = Yuv420(800,600)
             val pixels = IntArray(800*600)
             shot.bitmap.getPixels(pixels,0,800,0,0,800,600)
@@ -249,6 +249,11 @@ class TrackingPreviewTest {
             val records = File(dir,"ar.jsonl").readLines().map(::JSONObject)
             assertTrue(records[2].getJSONArray("rails16").length() > 0)
             assertFalse(records[3].has("rails16"))
+            assertFalse(records[3].has("label"))
+            if (sound) {
+                assertTrue(records[2].has("identities"))
+                assertTrue(records[2].getJSONObject("label").getBoolean("inferred"))
+            }
             val copy = File(tmp,"review.mp4")
             ClipRender.render(archive,clip,copy,false)
             assertEquals(if (sound) 2 else 0,ClipArchive.inspect(copy,sound).channels)
@@ -295,6 +300,64 @@ class TrackingPreviewTest {
             assertTrue(runCatching { ClipRender.render(archive,clip,rejected,false) }.isFailure)
             assertFalse(rejected.exists())
         } finally { tmp.deleteRecursively() }
+    }
+
+    private fun numberedPreview(shot: FrozenFrame, lock: TableAlignment): TrackingPreview {
+        val image = shot.bitmap
+        val tracker = LiveTableTracker(profile.table)
+        val scan = ScanContinuity(profile.table)
+        val pixels = IntArray(800*600)
+        image.getPixels(pixels,0,800,0,0,800,600)
+        var current: LiveBallFrame? = null
+        for (t in listOf(10L,55L,120L,210L,300L)) {
+            val info = FrameInfo(t*1_000_000L,800,600)
+            val photo = TablePhoto(info,pixels)
+            val result = tracker.observe(photo,CameraIntrinsics(info,640.0,640.0,400.0,300.0))
+            current = scan.update(photo,result)
+        }
+        val balls = requireNotNull(current)
+        val dot = balls.visible.maxBy { it.image.xPx }
+        val key = requireNotNull(dot.track).key
+        // 绘制链路夹具输入两个方向的颜色。字形和实际识别覆盖在另一组测试。
+        val book = NumberBook(NumberOptions())
+        var numbers: NumberSnapshot? = null
+        for (i in listOf(1,3)) {
+            val time = i*100_000_000L
+            val color = BallSurface(.0,.8,.90,PaintBand.SOLID,.91,.74,.18)
+            val direction = Vec3(cos(i*.25),sin(i*.25),.0)
+            numbers = book.update(time,mapOf(key to BallKind.SOLID),listOf(
+                NumberEvidence(key,time,28.0,direction,color,null,.94)))
+        }
+        val view = TrackingPreview(Any(),SystemClock.elapsedRealtimeNanos()+TrackingPreview.LIFETIME_NS,
+            requireNotNull(shot.crop),AlignmentState.TRACKING,lock,image,balls,numbers)
+        assertNotNull(view.label)
+        val ordinary = ArRecord(view.state,view.alignment,balls,1L,2L,numbers,view.label).encode(1,false,view.crop)
+        assertTrue(ordinary.has("label"))
+        assertFalse(ordinary.has("identities"))
+        assertFalse(ordinary.has("balls"))
+        val draft = Ball("found-1",BallKind.SOLID,dot.evidence.ball.center)
+        val review = requireNotNull(numbers?.review(listOf(draft),balls,profile.table.ballDiameterMm))
+        assertEquals(3,review.choice(draft.id)?.number)
+        assertEquals(5,review.correct(draft.id,5).choice(draft.id)?.number)
+        assertEquals(3,review.choice(draft.id)?.number)
+        assertNull(numbers.review(listOf(draft,draft.copy(id="duplicate")),balls,profile.table.ballDiameterMm))
+        for (deg in listOf(0,90,180,270)) {
+            val rotated = deg%180 != 0
+            val crop = FrameCrop(5,9,if (rotated) 1200 else 1600,if (rotated) 1600 else 1200,deg)
+            val frame = TrackingPixels(balls.info,crop,pixels)
+            val window = requireNotNull(NumberSampler.window(frame,dot))
+            val stamp = balls.info.timestampNs
+            val local = FrameInfo(stamp,window.uprightWidth,window.uprightHeight)
+            val red = IntArray(local.widthPx*local.heightPx) { Color.RED }
+            val patch = TrackingPixels(local,window,red)
+            val read = requireNotNull(NumberSampler.sample(frame,dot,patch,NumberOptions()))
+            assertEquals(key,read.key)
+            assertEquals(dot.radiusPx*2,read.radiusPx,.1)
+            assertEquals(PaintBand.SOLID,read.paint?.band)
+            val stale = TrackingPixels(local.copy(timestampNs=stamp-1),window,red)
+            assertNull(NumberSampler.sample(frame,dot,stale,NumberOptions()))
+        }
+        return view
     }
 
     private fun scene(): Pair<FrozenFrame,TableAlignment> {

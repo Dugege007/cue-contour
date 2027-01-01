@@ -151,7 +151,10 @@ class ScanContinuity(
             next += record
             if (record.clean >= 2 && keepRelations) matches += BallRelationMap.Observation(
                 record.key,hit,record.anchor.evidence.ball.center,record.anchor.radiusPx)
-            dots += LiveBall(record.p,r,record.anchor.evidence,record.mark(now))
+            val direction = pose?.let {
+                (it.eye-record.anchor.evidence.ball.center.atHeight(diameter*.5)).unit
+            }
+            dots += LiveBall(record.p,r,record.anchor.evidence,record.mark(now).copy(direction=direction))
         }
         records = next
         away = true
@@ -206,7 +209,8 @@ class ScanContinuity(
                 track.scale = (dot.radiusPx/prior.radius).coerceIn(.91,1.12)
             }
             tracked += track
-            marks += LiveBall(dot.image,dot.radiusPx,evidence,track.mark(time))
+            val direction = (lock.camera.eye-evidence.ball.center.atHeight(diameter*.5)).unit
+            marks += LiveBall(dot.image,dot.radiusPx,evidence,track.mark(time).copy(direction=direction))
         }
         fun snapshots() = tracked.map {
             ReturnLandmarks.Item(it.key,it.anchor.evidence.ball.center,it.signature)
@@ -219,7 +223,7 @@ class ScanContinuity(
                 val replacement = Track(previous,next.anchor,time,next.signature,next.clearance,true)
                 val j = marks.indexOfFirst { it.track?.key == next.key }
                 val dot = marks[j]
-                marks[j] = LiveBall(dot.image,dot.radiusPx,dot.evidence,replacement.mark(time))
+                marks[j] = LiveBall(dot.image,dot.radiusPx,dot.evidence,replacement.mark(time).copy(direction=dot.track?.direction))
                 tracked[i] = replacement
             }
         }

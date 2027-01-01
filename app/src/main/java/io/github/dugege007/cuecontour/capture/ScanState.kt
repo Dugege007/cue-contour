@@ -522,7 +522,8 @@ internal class ScanState : ViewModel() {
             camera = calibration
             review = initial
             session = TrainingSession(LayoutDraft(spec, balls), null, confirmed = false,
-                origin = shot.origin, initialCandidates = balls.size)
+                origin = shot.origin, initialCandidates = balls.size,
+                numberReview = tracked?.balls?.let { tracked.numbers?.review(balls,it,spec.ballDiameterMm) })
         } catch (e: AmbiguousCrop) {
             if (serial == ticket) problem = if (tracked != null) "台面有干扰，请只拍最近一张桌后重试" else e.message
         } catch (e: CancellationException) {

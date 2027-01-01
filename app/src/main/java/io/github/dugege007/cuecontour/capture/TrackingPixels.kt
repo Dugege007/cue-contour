@@ -55,6 +55,18 @@ internal class TrackingPixels(val info: FrameInfo, val crop: FrameCrop, val argb
             convert(time,crop,y,u,v)
         }
 
+        /** 仅复制本次曝光的少数小窗，read 返回后不再持有原平面。 */
+        fun windows(image: ImageProxy, regions: List<FrameCrop>): List<TrackingPixels> =
+            read(image) { time,crop,y,u,v ->
+                require(regions.size <= 5)
+                regions.map {
+                    require(it.clockwise == crop.clockwise && it.left >= crop.left && it.top >= crop.top &&
+                        it.width <= 224 && it.height <= 224 &&
+                        it.left+it.width <= crop.left+crop.width && it.top+it.height <= crop.top+crop.height)
+                    convert(time,it,y,u,v,original=true)
+                }
+            }
+
         fun capture(image: ImageProxy): FrozenFrame = read(image,::capture)
 
         /** 快门只复制一帧，自有像素与相机生命周期分开。通过同帧核对后才在后台解码原尺寸。 */

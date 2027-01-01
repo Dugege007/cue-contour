@@ -152,13 +152,14 @@ internal fun CaptureTools(back: () -> Unit, scan: () -> Unit, records: () -> Uni
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text("扫描试验",style=MaterialTheme.typography.titleMedium)
                 for (item in ScanTrial.entries) {
-                    if (item == ScanTrial.DISTANCES && toggles[ScanTrial.LOCAL] != true) continue
+                    if (item != ScanTrial.LOCAL && toggles[ScanTrial.LOCAL] != true) continue
+                    if ((item == ScanTrial.PALETTE || item == ScanTrial.UNIQUE) && toggles[ScanTrial.COLORS] != true) continue
                     ToggleLine(item.title,item.name,toggles.getValue(item)) {
                         trials.save(item,it)
                         toggles = toggles + (item to it)
                     }
                 }
-                Text("下次进入扫描时生效。近景球距仅在重见四边并核对后参与微调，实桌精度待验证。",
+                Text("下次进入扫描时生效。球距微调需先重见四边。号码只辅助核对，推断会单独标明。换局清空配色。",
                     color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
             }
         }

@@ -57,7 +57,7 @@ internal object BallAssociation {
     }
 
     /** 矩形最小费用分配，行数不大于列数。 */
-    private inline fun minimum(rows: Int, columns: Int, cost: (Int, Int) -> Double): IntArray {
+    internal inline fun minimum(rows: Int, columns: Int, cost: (Int, Int) -> Double): IntArray {
         val u = DoubleArray(rows + 1)
         val v = DoubleArray(columns + 1)
         val owner = IntArray(columns + 1)

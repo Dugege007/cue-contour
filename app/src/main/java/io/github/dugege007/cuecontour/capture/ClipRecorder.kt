@@ -54,7 +54,12 @@ internal object ClipRecorder {
         message = null
         mode = ""
         val video = feed.video
-        val calibration = if (options.full) feed.calibration() else org.json.JSONObject()
+        val calibration = if (options.full) {
+            val trials = ScanTrials(app)
+            feed.calibration().put("numbers",trials.numbers().manifest())
+                .put("localFollow",trials.enabled(ScanTrial.LOCAL))
+                .put("refineGroup",trials.enabled(ScanTrial.LOCAL) && trials.enabled(ScanTrial.DISTANCES))
+        } else org.json.JSONObject()
         val preexisting = feed.tracking.preview?.showing == true
         scope.launch {
             try {

@@ -34,7 +34,8 @@ internal class Exposure(
         val linked = view?.takeIf {
             it.crop == crop && (it.alignment?.camera?.info?.timestampNs ?: it.balls?.info?.timestampNs ?: timeNs) == timeNs
         }
-        val record = ArRecord(linked?.state,linked?.alignment,linked?.balls,readyNs,SystemClock.elapsedRealtimeNanos())
+        val record = ArRecord(linked?.state,linked?.alignment,linked?.balls,readyNs,SystemClock.elapsedRealtimeNanos(),
+            linked?.numbers,linked?.label)
         if (record.marked) linked?.exposure = this
         if (journal.full) journal.analysis(this,record,linked?.series)
         else if (record.marked) displayed = record
@@ -277,7 +278,8 @@ internal class CaptureJournal(
             .put("audioSignalObserved",audioSignal).put("sizes",sizes).put("sha256",hashes)
         if (full) {
             result.putRound(clip.round)
-            result.put("startNs",startNs).put("clock",calibration.optString("clock","UNKNOWN"))
+            result.put("numbers",calibration.optJSONObject("numbers"))
+                .put("startNs",startNs).put("clock",calibration.optString("clock","UNKNOWN"))
                 .put("imuSync",if (realtime && entries.all { it.timeNs <= it.receivedNs })
                     "realtime_not_verified" else "unmapped")
                 .put("futureExposures",entries.count { it.timeNs > it.receivedNs })

@@ -7,7 +7,7 @@ data class RailClearance(val side: Int, val gapMm: Double, val allowanceMm: Doub
 
 data class BallTrack(
     val key: Long, val quality: Double, val observedNs: Long, val anchorNs: Long,
-    val clearance: RailClearance?, val recovered: Boolean,
+    val clearance: RailClearance?, val recovered: Boolean, val direction: Vec3? = null,
 )
 
 data class FrameContinuity(

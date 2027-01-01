@@ -2,17 +2,17 @@
 
 [CC-033](tasks/CC-033.md) 先处理彩色球上的白面比例。现场只需拍原片，抽帧、标注、拟合、复验都可以在开发机上完成。当前应用仍带原有 23% 分界值。实拍候选参数需通过按局隔离的对照才能替换。
 
-[拟议的当局配色校准](BALL_NUMBER_RECOGNITION.md#4-在本局临时学习)使用另一套按轨迹隔离的临时样本。此处的白面阈值不代表号码、色系或推断可信度。临时学习不导入、不覆盖本页参数。
+[开发者可选的当局配色校准](BALL_NUMBER_RECOGNITION.md#4-在本局临时学习)使用另一套按轨迹隔离的临时样本。此处的白面阈值不代表号码、色系或推断可信度。临时学习不导入、不覆盖本页参数。
 
 ## 采集与分组
 
 1. 取得拍摄及使用许可，尽量只拍台面。保留原片。静止球局拍完整四角，多拍一组白边朝向不同、同色全色与花色相邻、贴库和反光的球。换一局再拍，留给独立复核。击球过程、球面特写与袋肩近照另存，本工具只评估能标定全桌的静止画面。
 2. 在仓库外建立 `source/train/a01/`、`source/holdout/b01/` 等目录，按匿名场景编号放置素材。编号只用英文字母、数字、下划线及短横线。同一静止球局的所有角度、同源视频、裁切或转码副本必须在同一组。要判断新球桌或新球房表现时，按整桌或整间球房隔离。没有独立组时先留存，别把相邻帧拆成训练与验收数据。
-3. 支持 JPG、PNG、WebP 与本机 OpenCV 能解码的 MP4、MOV、AVI、MKV、M4V、WebM。使用新目录保留每次结果。原片、帧、标注、报告和设备信息留在本机。仅重复源文件或完全一致的跨组抽帧能自动查重，仍需人工核对近似帧及同源关系。
+3. 支持 JPG、PNG、WebP、HEIC、HEIF 与本机 FFmpeg 能解码的 MP4、MOV、AVI、MKV、M4V、WebM。使用新目录保留每次结果。原片、帧、标注、报告和设备信息留在本机。仅重复源文件或完全一致的跨组抽帧能自动查重，仍需人工核对近似帧及同源关系。
 
 ## 从原片到候选参数
 
-离线工具用 Python 3.9+、NumPy、带视频解码的 OpenCV、JDK 和项目现有 Kotlin 测试类。Android 运行时不需要 Python 或 OpenCV。按 [测试计划](TEST_PLAN.md) 配好构建环境。以下示例在仓库根目录运行，源目录与输出目录在仓外。其他系统将类路径分隔符替换为相应平台的值。
+离线工具用 Python 3.10+、NumPy、OpenCV、Pillow、JDK 和项目现有 Kotlin 测试类。HEIC 与 HEIF 照片另装 pillow-heif。视频需要 FFmpeg 和 ffprobe，广色域转换需要 zscale，HDR 另用 tonemap。Android 运行时不需要 Python 或 OpenCV。按 [测试计划](TEST_PLAN.md) 配好构建环境。以下示例在仓库根目录运行，源目录与输出目录在仓外。其他系统将类路径分隔符替换为相应平台的值。
 
 ```powershell
 .\gradlew.bat :core:testClasses
@@ -22,7 +22,9 @@ python -B scripts/calibrate_stripes.py sample ../source ../run01 --step 30
 python -B scripts/calibrate_stripes.py prepare ../run01 --cp $cp --profile STUDY
 ```
 
-- `sample` 从第 0 帧开始每 30 个解码帧取一张，照片逐张读取。长边超过 2560 时按二倍逐步缩小。输出 PNG 和 `frames.json`，记录匿名组、源文件摘要、帧序号及图片摘要。序号不代表真实时间，视频解码和旋转结果需核对原片。不得据此测速度或丢帧率。
+- `sample` 从第 0 帧开始每 30 个解码帧取一张，照片逐张读取。长边超过 2560 时按二倍逐步缩小。输出 PNG 和 `frames.json`，记录匿名组、源文件摘要、帧序号、图片摘要和解码方式。序号不代表真实时间，视频解码和旋转结果需核对原片。不得据此测速度或丢帧率。
+- 新抽帧直接读原片。照片使用 EXIF 方向，内嵌 ICC 时转到 sRGB 并保存配置摘要，无标签仅标记为未校色。视频与[离线复算](CAPTURE_REVIEW.md#电脑上查看手机-hdr-与广色域片)共用方向与色彩转换。发现损坏时中止，不生成可供拟合的清单。抽样数与容器声明不符时另数实际输出帧，报错或仍不匹配就停下复查。
+- 复核历史结果可给 `sample` 加 `--legacy-decode` 复用 OpenCV 旧路径。该模式不处理 HDR、广色域或 HEIF。不同版本的结果使用各自目录，重新标注和划分对照，不混用候选值。
 - `prepare` 调用 [StripeStudy](../core/src/test/kotlin/io/github/dugege007/cuecontour/core/StripeStudy.kt)，按选定桌型使用现有检测器。可选 `STUDY` 或 `HUACAI`，一次只用一种桌型。自动四角失败时，可在新一轮 `sample` 后、`prepare` 前为对应帧补 `"corners": [x1,y1,x2,y2,x3,y3,x4,y4]`，在输出 PNG 上从短边开始顺时针量四个内沿交点，单位为像素。保留自动和手标两轮结果。
 - 查看 `review/` 带编号的图及原片，给 `labels.csv` 末列填写 `SOLID`、`STRIPE` 或 `IGNORE`。不要改行序、帧号前导零或候选序号。误检、遮挡或无法确认时标为 `IGNORE`，另记原因。锁定标注前不要用 `predictions.json` 的预测反推真值。该文件还列出各帧的标定状态和检测总数，`corners` 表示无法自动确定或拟合四角，`multiple` 表示选区有歧义。
 

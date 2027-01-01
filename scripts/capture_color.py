@@ -43,6 +43,14 @@ def conversion(meta):
     return Conversion("none")
 
 
+def pixel_filters(meta):
+    """Map the source to the upright RGB input, before any crop or resize."""
+    plan = conversion(meta)
+    turns = {0:"null",90:"transpose=clock",180:"hflip,vflip",270:"transpose=cclock"}
+    require(type(meta.get("rotation")) is int and meta["rotation"] in turns, "轨道方向不受支持")
+    return ([plan.filters] if plan.filters else []) + [turns[meta["rotation"]]]
+
+
 def verify_proxy(meta, decoded, times, actual, plan):
     require(plan.filters and plan.name == conversion(meta).name, "校色方案不一致")
     for key in ("width","height","rotation","channels","sampleRate"):

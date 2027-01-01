@@ -12,6 +12,8 @@ import subprocess
 import cv2
 import numpy as np
 
+import calibration_media as media
+
 
 def digest(path):
     checksum = hashlib.sha256()
@@ -26,7 +28,23 @@ def save_json(path, obj):
         json.dump(obj, f, indent=2, ensure_ascii=False)
 
 
-def frames(path, step):
+def frames(path, step, details=None, legacy_decode=False):
+    if step < 1:
+        raise ValueError("Use a positive step")
+    details = {} if details is None else details
+    if not legacy_decode:
+        if path.suffix.lower() in media.PHOTOS:
+            yield 0, media.still(path,details)
+        elif path.suffix.lower() in media.DEMUX:
+            yield from media.video(path,step,details)
+        else:
+            raise ValueError(f"Unsupported input: {path.name}")
+        return
+    details["transform"] = "opencv_legacy"
+    yield from legacy_frames(path,step)
+
+
+def legacy_frames(path, step):
     if path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
         image = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
         if image is None:
@@ -51,7 +69,7 @@ def frames(path, step):
         video.release()
 
 
-def sample(source, dest, step):
+def sample(source, dest, step, legacy_decode=False):
     if step < 1 or source.resolve() in (dest.resolve(), *dest.resolve().parents):
         raise ValueError("Use a positive step and a new directory outside the input tree")
     dest.mkdir(parents=True, exist_ok=False)
@@ -70,7 +88,8 @@ def sample(source, dest, step):
                 if sha in sources:
                     raise ValueError("Duplicate source file")
                 sources.add(sha)
-                for index, image in frames(path, step):
+                decode = {}
+                for index, image in frames(path, step, decode, legacy_decode):
                     # Keep full frame geometry. Match the importer's power-of-two downsampling limit.
                     while max(image.shape[:2]) > 2560:
                         image = cv2.resize(image, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
@@ -87,7 +106,7 @@ def sample(source, dest, step):
                     with (dest / f"{name}.png").open("xb") as f:
                         f.write(data)
                     records.append(dict(frame=name, split=split, scene=key, source=sha,
-                                        index=index, sha256=fingerprint))
+                                        index=index, sha256=fingerprint, decode=decode))
     if {item["split"] for item in records} != {"train", "holdout"}:
         raise ValueError("Both training and held-out frames are required")
     save_json(dest / "frames.json", records)
@@ -236,6 +255,8 @@ def main():
     extract.add_argument("source", type=Path)
     extract.add_argument("dest", metavar="folder", type=Path)
     extract.add_argument("--step", type=int, default=30, help="every Nth video frame")
+    extract.add_argument("--legacy-decode", action="store_true",
+                         help="reproduce older OpenCV frames only (ignores HDR and embedded profiles)")
     for command in ("prepare", "fit"):
         cmd = actions.add_parser(command)
         cmd.add_argument("folder", type=Path)

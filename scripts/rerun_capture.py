@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import capture_format as lib
-from capture_color import conversion, hdr
+from capture_color import conversion, hdr, pixel_filters
 
 
 def check(test, message):
@@ -155,10 +155,7 @@ def decode(path, meta, args, audit, times, indices=None):
         check(0<len(indices)<=1024 and all(type(i) is int and 0<=i<=10**9 for i in indices) and
               indices==sorted(set(indices)) and len(indices)==len(times), "标注帧筛选无效")
         graph.append("select="+"+".join(f"eq(n\\,{i})" for i in indices))
-    colour = conversion(meta)
-    if colour.filters:
-        graph.append(colour.filters)
-    graph.append({0:"null",90:"transpose=clock",180:"hflip,vflip",270:"transpose=cclock"}[meta["rotation"]])
+    graph.extend(pixel_filters(meta))
     flip = ",".join(graph)
     command = ["ffmpeg","-nostdin","-hide_banner","-nostats","-v","info","-xerror","-copyts","-noautorotate","-protocol_whitelist","file",
                "-f","mov","-enable_drefs","0","-i",str(path),"-map","0:v:0","-an","-sn","-dn","-vf",

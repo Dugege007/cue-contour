@@ -1,0 +1,68 @@
+package io.github.dugege007.cuecontour
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.dugege007.cuecontour.capture.*
+import io.github.dugege007.cuecontour.core.*
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.nio.ByteBuffer
+
+@RunWith(AndroidJUnit4::class)
+class VideoTimelineDeviceTest {
+    @Test fun planarCopyKeepsCropChromaOrderAndCameraBufferPosition() {
+        val image = Yuv420(4,2)
+        val bytes = ByteBuffer.wrap(ByteArray(80) { it.toByte() }).apply { position(1) }
+        image.read(0,bytes,8,1,2,2)
+        image.read(1,bytes,8,2,2,2)
+        assertArrayEquals(byteArrayOf(19,20,21,22,27,28,29,30),image.y)
+        assertArrayEquals(byteArrayOf(11,13),image.u)
+        assertEquals(1,bytes.position())
+    }
+
+    @Test fun readableIdsSurviveThirtySecondsOfIrregularPtsMuxingAndDecode() {
+        val file = File.createTempFile("clock-check",".mp4",
+            ApplicationProvider.getApplicationContext<Context>().cacheDir)
+        try {
+            val frame = Yuv420(320,180)
+            frame.u.fill(96)
+            frame.v.fill(144.toByte())
+            val clock = CaptureClock()
+            val inputs = mutableListOf<VideoInput>()
+            val mux = ClipMux(file,90,false)
+            mux.use {
+                ControlledEncoder(mux,ControlledEncoder.videoFormat(frame.width,frame.height)).use { encoder ->
+                    for (i in 0..900) {
+                        val pts = clock.next(8_000_000_000L+1_000_000_000L*i/30)
+                        if (i%89 == 77) continue
+                        val serial = i+1
+                        inputs += VideoInput(serial.toLong(),pts)
+                        frame.y.fill(85)
+                        for (bit in 0..9) for (row in 20..159) {
+                            val pos = row*320+bit*32
+                            frame.y.fill(if (serial and (1 shl bit) == 0) 24 else 220.toByte(),pos+4,pos+28)
+                        }
+                        encoder.video(frame,pts)
+                    }
+                    encoder.finish()
+                }
+            }
+            val indexed = VideoTimeline.verify(inputs,mux.videoTimes,ClipMux.timestamps(file))
+            assertEquals(inputs.size,indexed.size)
+            var frames = 0
+            VideoFrames.decode(file) { rgb,pts ->
+                val actual = indexed[frames++]
+                assertEquals(pts,actual.ptsUs)
+                var value = 0L
+                for (bit in 0..9) if ((rgb.y[90*320+bit*32+16].toInt() and 255) > 128)
+                    value += (1L shl bit)
+                assertEquals(value,actual.input?.source)
+                assertTrue((rgb.u[50].toInt() and 255) < (rgb.v[50].toInt() and 255))
+            }
+            assertEquals(inputs.size,frames)
+        } finally { file.delete() }
+    }
+}

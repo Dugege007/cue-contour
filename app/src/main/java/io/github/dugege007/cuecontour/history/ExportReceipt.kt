@@ -11,7 +11,8 @@ internal class ExportSpaceLow : IOException("空间不足，请减少所选片�
 /** 对最终 ZIP 或 MP4 的完整字节计算摘要，包括封装结尾。关闭输出后，从所选目标独立重读。 */
 internal class ExportReceipt {
     private val sent = MessageDigest.getInstance("SHA-256")
-    private var bytes = 0L
+    var bytes = 0L
+        private set
     private var opened = false
     private var sealed = false
 

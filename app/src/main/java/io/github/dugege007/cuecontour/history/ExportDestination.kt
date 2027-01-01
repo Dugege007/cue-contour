@@ -1,9 +1,7 @@
 package io.github.dugege007.cuecontour.history
 
-import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -13,17 +11,11 @@ import android.provider.OpenableColumns
 import java.io.IOException
 import java.util.concurrent.CancellationException
 
-internal class SavedExport(val uri: Uri, val label: String, private val mime: String) {
-    fun share(context: Context) {
-        val request = Intent(Intent.ACTION_SEND).apply {
-            type = mime
-            putExtra(Intent.EXTRA_STREAM,uri)
-            clipData = ClipData.newRawUri("CueContour",uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(request,"分享已选文件"))
-    }
-}
+/** 导出时的文件和分包信息。结束部分导出后仍可判断整组是否齐全。 */
+internal class SavedExport(
+    val uri: Uri, val label: String, val name: String, val mime: String, val bytes: Long,
+    val part: ExportPart?, val sound: Boolean, val includeAr: Boolean, val rawOnly: Int,
+)
 
 /** 仅在用户点击导出后写入。Android 10 起先隐藏未完成下载，失败只撤销本次插入的条目。 */
 internal class ExportDestination(private val context: Context, archive: ClipArchive) {
@@ -45,8 +37,8 @@ internal class ExportDestination(private val context: Context, archive: ClipArch
             }) ?: throw IOException("下载目录不可用")
         } else throw IOException("请用系统另存为")
         require(uri.scheme == "content")
+        val receipt = ExportReceipt()
         try {
-            val receipt = ExportReceipt()
             var highest = 0f
             fun advance(value: Float) {
                 highest = maxOf(highest,value)
@@ -87,6 +79,7 @@ internal class ExportDestination(private val context: Context, archive: ClipArch
                 }
             }
         }
-        return SavedExport(uri,parent+title,selection.mime)
+        return SavedExport(uri,parent+title,title,selection.mime,receipt.bytes,selection.part,
+            selection.sound,selection.includeAr,selection.clips.count { it.interrupted })
     }
 }

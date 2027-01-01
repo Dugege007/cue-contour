@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.dugege007.cuecontour.capture.ClipRecorder
 import io.github.dugege007.cuecontour.history.*
+import io.github.dugege007.cuecontour.sharing.ShareDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -48,6 +49,7 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     val results = remember { mutableStateListOf<SavedExport>() }
+    var sharing by remember { mutableStateOf<ExportSharing?>(null) }
     var remaining by remember { mutableStateOf<List<ExportSelection>>(emptyList()) }
     var stopping by remember { mutableStateOf(false) }
     LaunchedEffect(archive,ClipRecorder.revision) {
@@ -78,6 +80,10 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
 
     fun save(selection: ExportSelection, uri: Uri?) {
         if (busy || remaining.firstOrNull() !== selection) return
+        if (uri != null && results.any { it.uri == uri }) {
+            error = "此位置已有本次导出的文件，请为下一包另选位置。"
+            return
+        }
         busy = true
         stopping = false
         error = null
@@ -227,10 +233,14 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
                         OutlinedButton({ pick(next) }) { Text("系统另存为") }
                         TextButton({ remaining=emptyList(); error=null }) { Text("结束本次导出") }
                     }
+                    if (results.isNotEmpty()) {
+                        Button({ sharing = ExportSharing(results) }, Modifier.fillMaxWidth(),
+                            enabled = !busy && choosing == null) { Text("分享本次导出") }
+                    }
                     for (saved in results) {
                         Text("已导出至 ${saved.label}",style=MaterialTheme.typography.bodySmall)
-                        TextButton({ runCatching { saved.share(context) }.onFailure { error="无法打开分享面板" } },
-                            enabled=!busy && choosing == null) { Text("分享已导出的文件") }
+                        if (results.size > 1) TextButton({ sharing = ExportSharing(results, saved) },
+                            enabled = !busy && choosing == null) { Text("仅分享这一包") }
                     }
                     if (hidden > 0) Text("包含其他批次已选的 $hidden 段",style=MaterialTheme.typography.bodySmall)
                     estimate?.let { amount ->
@@ -263,6 +273,9 @@ internal fun ExportScreen(back: () -> Unit, developer: Boolean, initial: String?
                 }
             }
         }
+    }
+    sharing?.let {
+        ShareDialog(it.review, "分享本次导出", it.summary(), it.labels) { sharing = null }
     }
     ask?.let { selection ->
         val plan by produceState<ExportPlan?>(null,selection) {

@@ -8,6 +8,8 @@
 
 **录像与分析**　[录制和导出](docs/TRAINING_PREVIEW.md#录一段再回看) · [电脑逐帧对照与 HDR 处理](docs/CAPTURE_REVIEW.md) · [颜色与花纹推断球号](docs/BALL_NUMBER_RECOGNITION.md) · [实拍分组核验](docs/FIELD_CHECKS.md) · [任务索引](docs/tasks/CC-036.md)
 
+**逐球标注编辑器 · 设计稿**　[选图、校圆与改组](docs/BALL_ANNOTATION.md) · [工作台示意](docs/figures/ball-annotation.svg) · [数据与训练设计](docs/BALL_ANNOTATION_DATA.md) · [任务索引](docs/tasks/CC-051.md)
+
 **批量分享**　[操作步骤](docs/TRAINING_PREVIEW.md#分享采集包视频或截图) · [实施计划](docs/SHARING_PLAN.md) · [通用分享模块设计](docs/SHARING_DESIGN.md) · [验证与兼容性](docs/tasks/CC-050.md)
 
 **球生欲 · 随机练习可选**　[16 球角色](docs/figures/ball-cast.svg) · [对话与烟迹分镜](docs/figures/ball-cast-beats.svg) · [动静表演设计](docs/BALL_CAST.md) · [任务索引](docs/tasks/CC-024.md)

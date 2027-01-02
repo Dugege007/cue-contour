@@ -34,6 +34,10 @@ adb -s SERIAL shell am start -W -n io.github.dugege007.cuecontour/.MainActivity
 
 JVM 测试报告位于 `core/build/reports/tests/test/index.html`，Lint 报告位于 `app/build/reports/lint-results-debug.html`。CI 运行静态检查、单元测试和两种 APK 构建，设备测试单列。提交时保留可公开的结果摘要，不提交带主机名与原始路径的报告。
 
+## 逐球标注编辑器（计划）
+
+按[交互用例 A～F](BALL_ANNOTATION.md#6-交互验收)实测圈内左键拖动、滚轮定心调直径、撤销重做、切图与关闭自动保存，再测换源、分段、重切和改组。按[数据用例 G～M](BALL_ANNOTATION_DATA.md#数据验收)验证坐标往返、原件保护、冻结读回、分组隔离和旧工具兼容。位置修正与分类提升各用独立对照，保留漏检与弃权。详见 [CC-051](tasks/CC-051.md)。
+
 ## 分享采集包与媒体
 
 按[分享用例 A–H](SHARING_DESIGN.md#6-验证用例)检查。`SystemShareTest` 核对选取、类型、文件变化、两份 URI 清单和授权。`ShareFlowTest` 默认截获系统请求，在空历史、取消、重复点击、切后台、启动失败和第二包重试后检查界面。下载目录用例从 API 29 起执行，API 26 另用系统另存为核对单件。同步回归 `ExportPlanTest`、`ClipExportTest`、`ClipPlayerTest`、`HistoryTest` 和 `NavigationTest`。

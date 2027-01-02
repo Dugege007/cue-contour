@@ -32,6 +32,8 @@ export class Session {
         this.library = data.library;
         this.epoch = data.epoch;
         this.sources = data.sources;
+        this.plan = data.plan;
+        this.canUndoPlan = data.canUndoPlan;
         this.frames = new Map(data.frames.map(f => [f.id, f]));
         this.items = new Map(data.items.map(o => [o.id, o]));
         this.nav = data.nav;

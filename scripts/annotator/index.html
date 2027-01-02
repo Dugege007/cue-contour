@@ -21,8 +21,12 @@
 </header>
 <main>
     <aside id="left">
-        <div class="heading"><h2>原始素材</h2><small id="count"></small></div>
-        <div id="sources"></div>
+        <div class="heading"><h2>拍摄场景</h2><button class="link" id="organize" data-write>整理时段</button></div>
+        <div id="scenes"></div>
+        <section id="sourcePanel">
+            <div class="heading"><h2>原始素材</h2><button class="link" id="gallery">选图</button></div>
+            <div id="sources"></div>
+        </section>
         <section id="found">
             <div class="heading"><h2>本帧球框</h2><small id="nFound"></small></div>
             <div id="objects"></div>
@@ -44,19 +48,26 @@
                 <option value="32">32 ×</option>
             </select>
         </div>
+        <div class="bar" id="timeline" hidden>
+            <button id="backFrame" title="前一帧">−</button>
+            <input type="number" id="sample" aria-label="帧号" step="1" min="0">
+            <button id="forwardFrame" title="后一帧">＋</button>
+            <input type="range" id="seek" aria-label="跳到视频帧" step="1" min="0">
+            <small id="position"></small>
+        </div>
         <div id="stage">
             <canvas id="view" tabindex="0" aria-label="球框编辑画布"></canvas>
             <span id="tip" hidden></span>
             <canvas id="map" hidden title="单击定位画面"></canvas>
             <div id="empty" hidden>
                 <div class="empty-art"><i></i><i></i><i></i></div>
-                <h1>选择第一张原图</h1><p>打开照片，在球心按下左键，拖到球缘画出圆。</p>
-                <button class="primary" id="start" data-write>选择照片</button>
+                <h1>选一张原图，开始校圆</h1><p>支持照片、视频、已有切图和复算清单。所有修改保存在本机。</p>
+                <button class="primary" id="start" data-write>导入素材</button>
             </div>
             <div id="loading" hidden>正在读取原图…</div>
         </div>
         <div class="bar layers">
-            <label><input type="checkbox" data-layer="detect" checked><i class="dash"></i>检测圆</label>
+            <label><input type="checkbox" data-layer="detect" checked><i class="dash"></i><span id="layerName">检测圆</span></label>
             <label><input type="checkbox" data-layer="show" checked><i></i>手调圆</label>
             <button class="bare" id="hide">按住 H 看原图</button>
             <details id="layers">
@@ -92,6 +103,12 @@
             <div class="row"><button class="link" id="reset" data-write>还原检测圆</button>
                 <button class="link" id="manual" data-write>输入新圆</button></div>
             <div class="warning" id="edge"></div>
+        </div>
+        <div id="sourceTools">
+            <div class="row"><button id="suggest" data-write>生成候选</button>
+                <button id="cutMany" data-write>选球切图</button></div>
+            <div class="row"><button class="link" id="crop" data-write>调整裁切范围</button>
+                <button class="link" id="replace" data-write>换图或重连</button></div>
         </div>
         <section id="guide">
             <h2>逐张校圆</h2>

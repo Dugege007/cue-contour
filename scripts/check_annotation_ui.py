@@ -9,7 +9,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from annotator import media
 from annotator.server import Workbench
-from annotator.store import Library
+from annotator.catalog import Catalog
 from capture_format import sha
 
 
@@ -109,7 +109,7 @@ def single(context, server, errors):
 def smoke(browser, scale, folder):
     src = sample(folder)
     before = sha(src)
-    book = Library(folder / "work")
+    book = Catalog(folder / "work")
     errors = []
     try:
         book.register(media.inspect_file(src), [dict(origin="原始候选", circle=[960, 540, 26])])

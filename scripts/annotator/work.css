@@ -112,6 +112,34 @@ dialog .heading {margin-bottom:10px}
 #content {max-height:62vh;overflow:auto;white-space:pre-line;overflow-wrap:anywhere}
 #content label {display:flex;gap:8px;align-items:center;margin:9px 0;justify-content:space-between}
 #content input:not([type=radio],[type=checkbox]) {width:180px}
+#timeline {background:#15212b;height:43px;font-size:12px}
+#timeline button {padding:3px 8px}
+#sample {width:68px;text-align:center;padding:4px}
+#seek {flex:1;min-width:42px;padding:0;background:none;border:none;cursor:pointer}
+#scenes,#sources,#objects {overflow:auto;max-height:28vh;scrollbar-width:thin}
+#left .day {font-weight:600;margin:9px 6px 3px;color:var(--muted);font-size:13px}
+#left .day:first-child {margin-top:0}
+#left .heading {margin-bottom:6px}
+#organize,#gallery {padding-inline:0;font-size:13px}
+#sourceTools button:not(.link) {flex:1}
+#sourceTools {margin-top:12px}
+#content .grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(124px,1fr));gap:10px;min-width:min(620px,78vw)}
+#content .grid button,#content .grid label {display:block;padding:6px;overflow:hidden;white-space:normal;text-overflow:ellipsis;border:1px solid #344558;border-radius:8px}
+#content .grid button.selected,#content .grid label:has(input:checked) {background:#163f3b;color:var(--accent);border-color:#58ab95}
+#content .grid label {margin:0;cursor:pointer}
+#content .grid img,#content .grid canvas {width:100%;height:92px;object-fit:contain;display:block;border-radius:5px;margin-bottom:4px;background:#0b141e}
+#content .grid small {display:block}
+#content .grid span {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#content .entry {justify-content:flex-start;gap:4px;padding:6px 3px;border-bottom:1px solid var(--line);cursor:pointer}
+#content .check {justify-content:flex-start}
+#content .entry small {display:block}
+#content select {max-width:min(335px,55vw)}
+#content .flat {display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+#content .flat label {margin:0}
+#content .preview {width:100%;max-height:240px;object-fit:contain;background:#0b141e}
+#position {white-space:nowrap}
+#filename {text-overflow:ellipsis}
+#view[data-pan] {cursor:grabbing}
 @media(max-width:1160px) {
     main {grid-template-columns:192px minmax(0,1fr) 260px}
     aside,#left {padding:12px}

@@ -1,3 +1,4 @@
+import {Materials} from "./materials.js";
 import {View} from "./canvas.js";
 import {Session, api, id} from "./session.js";
 import {$, node, toast, run, option, input, field, modal, numeric} from "./widgets.js";
@@ -22,6 +23,7 @@ class Editor {
             pick:run(hits=>this.pick(hits)),
             crop:run(crop=>this.crop(crop))
         });
+        this.materials=new Materials(this);
         this.bind();
     }
     get s() { return this.session; }
@@ -44,6 +46,10 @@ class Editor {
     async open(take=false) {
         await this.s.open(take);
         this.nav = {...this.s.nav};
+        if (!this.nav.frame) {
+            const first=[...this.s.items.values()].find(o=>o.frame&&!o.parent&&!o.removed);
+            if (first) this.nav={item:first.id,frame:first.frame,mode:"focus"};
+        }
         await this.go(this.nav,true);
         if (this.s.stalled) this.report(this.s.stalled,true);
     }
@@ -68,6 +74,7 @@ class Editor {
         const stamp=++this.loadNo;
         this.setAdding(false);
         this.view.rem=0;
+        this.view.rectMode=false;
         const fid=nav.frame || this.s.frames.keys().next().value;
         if (!fid) {
             this.nav={};
@@ -112,8 +119,8 @@ class Editor {
             $("loading").hidden=true;
             if (this.nav.mode==="focus" && this.current?.circle) this.view.focus(this.current);
             else if (load || this.nav.mode!==previous.mode) this.view.fit();
-            if (this.current?.candidate && !this.current.circle) this.setAdding(true);
-            if (!this.visible.length && this.writableAfterLoad()) this.setAdding(true);
+            if (this.source.mode!=="reference" && this.s.writable && !this.s.stalled &&
+                (!this.visible.length || this.current && !this.current.circle && !this.current.hidden)) this.setAdding(true);
         } catch (e) {
             if (stamp!==this.loadNo) return;
             $("loading").textContent=e.message;
@@ -127,7 +134,6 @@ class Editor {
         }
     }
 
-    writableAfterLoad() {return this.s.writable && !this.s.stalled;}
 
     setAdding(value) {
         this.view.adding=value;
@@ -147,9 +153,23 @@ class Editor {
         return this.go({...this.nav,frame:o.frame,item:o.id,mode,blank:false});
     }
 
-    async add(circle,proposal=null) {
+    near(circle) {
+        const [x,y,r]=circle;
+        return this.frameItems.find(o=>o.circle && Math.hypot(o.circle[0]-x,o.circle[1]-y)<Math.min(r,o.circle[2])*.7);
+    }
+    async add(circle,proposal=null,allow=false) {
         if (!this.ready() || !this.writable()) return;
         this.validate(circle);
+        const similar=this.near(circle);
+        if (!allow && similar) {
+            modal("同一位置已有切图",["请核对是否为另一颗贴球。同一颗球请从已有切图调整，避免重复计数。"],[
+                ["取消"],["确为另一颗",()=>this.add(circle,proposal,true)],["选已有",()=>this.jump(similar,"focus")]]);
+            return;
+        }
+        if (this.current?.local==="cropLocal"&&!this.current.circle) {
+            this.setAdding(false);
+            return this.edit(circle);
+        }
         const oid=id(), dest={...this.nav,item:oid,frame:this.frame.id,blank:false};
         this.setAdding(false);
         try {
@@ -175,6 +195,7 @@ class Editor {
         if (!same(o.circle,c)) return this.s.send({type:"edit",item:o.id,circle:[...c]},this.nav);
     }
     crop(crop) {
+        this.materials.validCrop(this.current,crop);
         if (!same(this.current.crop,crop)) return this.s.send({type:"edit",item:this.current.id,crop},this.nav);
     }
     async undo(redo=false) {
@@ -192,7 +213,8 @@ class Editor {
     }
     row() {return this.visible.filter(o=>o.circle);}
     name(o) {
-        if (o.candidate) return o.origin || "检测候选";
+        if (o.candidate) return (o.origin || "检测候选")+" "+(this.frame.proposals.indexOf(o)+1)+
+            (o.n!==null&&o.n!==undefined?" · "+o.n+" 号":o.hint?" · "+o.hint:"");
         return "切图 "+String(this.frameItems.findIndex(x=>x.id===o.id)+1).padStart(2,"0");
     }
     values(o) {
@@ -229,18 +251,19 @@ class Editor {
         $("undo").disabled=!this.writable() || !o?.undo;
         $("redo").disabled=!this.writable() || !o?.redo;
         $("reset").disabled=!this.writable() || !o?.proposal?.circle;
+        const old=o?.proposal?.origin==="旧手标" || o?.proposal?.origin==="清单映射";
+        $("reset").textContent=old?"还原原标注":"还原检测圆";
+        $("layerName").textContent=old?"原标注":"检测圆";
         $("add").disabled=$("numeric").disabled=!this.writable()||!this.frame;
         $("manual").textContent=o?.candidate?"采用此圆":"输入新圆";
         $("manual").className=o?.candidate?"primary":"link";
         dims.forEach((k,i)=>$(k).disabled=!this.writable() || !!o?.candidate || (i===2?this.view.lockD:this.view.lockXY));
         this.values(o);
         this.lists();
+        this.materials.render();
     }
 
     lists() {
-        $("count").textContent=this.s.sources?.length+" 张";
-        $("sources").replaceChildren(...(this.s.sources||[]).map(src=>
-            option(src.name,"",src.id===this.source?.id,()=>this.go({frame:src.id+".0",mode:"full"}))));
         $("nFound").textContent=this.visible.length+" 个";
         $("objects").replaceChildren(...this.visible.map(o=>
             option(this.name(o),o.circle?"Ø "+fmt(o.circle[2]*2):"补半径",o.id===this.nav.item,()=>this.jump(o))));
@@ -277,17 +300,7 @@ class Editor {
             ["取消"],["添加圆",()=>this.add([numeric(fields[0]),numeric(fields[1]),numeric(fields[2])/2])]
         ]);
     }
-    async choose() {
-        await this.before();
-        $("import").disabled=$("start").disabled=true;
-        try {
-            const prev=new Set(this.s.frames.keys());
-            const data=await api("choose");
-            this.s.load(data);
-            const frame=data.frames.find(f=>!prev.has(f.id));
-            if (frame) await this.go({frame:frame.id,mode:"full"});
-        } finally { this.render(); }
-    }
+    choose() {return this.materials.choose();}
     bind() {
         const click=(key,fn)=>$(key).onclick=run(fn);
         click("takeover",()=>modal("在此窗口继续编辑",[
@@ -386,7 +399,7 @@ class Editor {
             return;
         }
         if (e.altKey) return;
-        if (key==="escape") {this.view.cancel();this.setAdding(false);return;}
+        if (key==="escape") {this.view.rectMode=false;this.view.cancel();this.setAdding(false);this.render();return;}
         if (key==="h") {this.view.clean=true;this.view.draw();return;}
         if (e.code==="Space") {e.preventDefault();this.view.space=true;return;}
         if (!this.ready()) return;

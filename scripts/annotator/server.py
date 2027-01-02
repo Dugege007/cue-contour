@@ -13,7 +13,8 @@ from pathlib import Path
 
 from capture_format import require, strict_json
 
-from . import media
+from . import imports, media
+from .catalog import describe
 from .store import Library, pack, valid_id
 
 ROOT = Path(__file__).parent
@@ -23,23 +24,29 @@ ASSETS = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/canvas.js": ("canvas.js", "text/javascript; charset=utf-8"),
     "/session.js": ("session.js", "text/javascript; charset=utf-8"),
+    "/materials.js": ("materials.js", "text/javascript; charset=utf-8"),
     "/widgets.js": ("widgets.js", "text/javascript; charset=utf-8"),
 }
 
 
-def choose():
+def choose(directory):
     script = """
-import json, tkinter
+import json, tkinter, sys
 from tkinter import filedialog
 root = tkinter.Tk()
 root.withdraw()
 root.attributes("-topmost", True)
-files = filedialog.askopenfilenames(parent=root, title="选择原图", filetypes=[
-    ("照片", "*.jpg *.jpeg *.png *.webp *.heif *.heic")])
+if sys.argv[1]=="directory":
+    path = filedialog.askdirectory(parent=root, mustexist=True, title="选择素材目录 · 仅当前层")
+    files = [path] if path else []
+else:
+    files = filedialog.askopenfilenames(parent=root, title="选择照片、视频或标注清单", filetypes=[
+        ("本机素材", "*.jpg *.jpeg *.png *.webp *.heif *.heic *.mp4 *.mov *.avi *.mkv *.m4v *.webm *.json"),
+        ("清单", "*.json"), ("所有文件", "*")])
 print(json.dumps(list(files)))
 root.destroy()
 """
-    proc = subprocess.run([sys.executable, "-B", "-c", script], capture_output=True, check=True)
+    proc = subprocess.run([sys.executable, "-B", "-c", script, "directory" if directory else "files"], capture_output=True, check=True)
     return [Path(s) for s in json.loads(proc.stdout)]
 
 
@@ -55,6 +62,7 @@ class Workbench(ThreadingHTTPServer):
         self.touched = self.activity = time.monotonic()
         self.idle = idle
         self.choosing = False
+        self.batch = None
         super().__init__(("127.0.0.1", port), Handler)
         self.host = f"127.0.0.1:{self.server_port}"
         self.origin = "http://" + self.host
@@ -91,6 +99,8 @@ class Workbench(ThreadingHTTPServer):
         if route == "ping":
             return {"writable": writable}
         if route == "image":
+            if hasattr(book, "pixels"):
+                return book.pixels(req["frame"], req.get("item"), bool(req.get("thumb")))
             source, frame, window = book.locate(req["frame"], req.get("item"))
             pixels = media.decode(source, frame)
             return media.encoded(pixels, window, req.get("thumb"))
@@ -107,14 +117,32 @@ class Workbench(ThreadingHTTPServer):
                 require(not self.choosing, "已打开文件选择器")
                 self.choosing = True
             try:
-                paths = choose()
-                if paths and self.checked(client):
-                    book.register(media.inspect_file(paths[0]))
-                return book.snapshot()
+                self.batch = None
+                paths = choose(bool(req.get("directory")))
+                entries, issues = imports.prepare(paths, req.get("mode", "photo"))
+                ticket = secrets.token_hex(16)
+                with self.guard, book.lock:
+                    require(self.checked(client), "编辑窗口已切换")
+                    self.batch = (client, ticket, entries)
+                    return dict(ticket=ticket, **describe(entries, issues, book.entries("sources")))
             finally:
                 self.choosing = False
         with self.guard:
             require(self.checked(client), "编辑权已切换")
+            if route == "import":
+                require(self.batch and self.batch[:2] == (client, req["ticket"]), "请重新预览素材")
+                entries = self.batch[2]
+                indexes = req["selected"]
+                require(indexes and all(type(i) is int and 0 <= i < len(entries) for i in indexes),
+                        "请选择待导入素材")
+                stats = book.import_batch([entries[i] for i in sorted(set(indexes))],
+                                          bool(req.get("seed")), bool(req.get("changed")))
+                self.batch = None
+                return {"stats": stats, **book.snapshot()}
+            if route == "arrange":
+                return book.arrange(req["action"], req["preview"], req["epoch"])
+            if route == "detect":
+                return book.detect(req["frame"], req.get("low"), req.get("high"))
             if route == "save":
                 return book.transact(req["command"])
             if route == "nav":

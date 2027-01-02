@@ -4,9 +4,9 @@ import sys
 import webbrowser
 from pathlib import Path
 
-from annotator import media
+from annotator import imports, media
+from annotator.catalog import Catalog
 from annotator.server import Workbench
-from annotator.store import Library
 
 
 def main():
@@ -15,11 +15,14 @@ def main():
     parser.add_argument("--no-browser", action="store_true", help="只打印本机入口")
     parser.add_argument("--circle", nargs=3, type=float, metavar=("X", "Y", "R"), action="append",
                         help="可重复，指定首张原图转正后的候选圆，第三个值是半径")
+    parser.add_argument("--mode", choices=("photo", "blind", "cropLocal", "reference"), default="photo")
+    parser.add_argument("--seed", action="store_true", help="从有映射的旧人工点或清单建立待审切图")
+    parser.add_argument("--prepare-only", action="store_true", help="导入或核对后退出")
     parser.add_argument("files", type=Path, nargs="*")
     options = parser.parse_args()
     if options.circle and len(options.files) != 1:
         parser.error("为单张照片指定候选时请只选一份原图")
-    book = Library(options.library)
+    book = Catalog(options.library)
     try:
         port = 18000 + int(book.library_id[:6], 16) % 25000
         try:
@@ -27,9 +30,22 @@ def main():
         except OSError as error:
             raise ValueError("工作库已打开或端口被占用，请回到先前窗口") from error
         with server:
-            for path in options.files:
-                source = media.inspect_file(path)
-                book.register(source, [dict(circle=c, origin="手工给定的候选") for c in options.circle or []])
+            if options.circle:
+                if options.mode != "photo":
+                    parser.error("手工候选仅用于原图")
+                source = media.inspect_file(options.files[0])
+                book.register(source, [dict(circle=c, origin="手工给定的候选") for c in options.circle])
+            elif options.files:
+                entries, issues = imports.prepare(options.files, options.mode)
+                for issue in issues:
+                    print(issue, file=sys.stderr)
+                if entries:
+                    stats = book.import_batch(entries, options.seed)
+                    print("新增原件 {new} · 候选 {hints} · 待审切图 {cuts}".format(**stats))
+                if issues and options.prepare_only:
+                    raise ValueError("部分素材未能导入")
+            if options.prepare_only:
+                return
             print("CueContour · 逐球标注    关闭工具前请保留此进程", flush=True)
             print(server.url, flush=True)
             if not options.no_browser:

@@ -149,7 +149,7 @@ class Library:
             return dict(library=self.library_id, epoch=self.epoch(), nav=self.get("nav", {}),
                         sources=list(map(public, self.entries("sources"))),
                         frames=self.entries("frames"),
-                        items=[self.summary(k) for k, in self.db.execute("SELECT id FROM items")])
+                        items=[self.summary(k) for k, in self.db.execute("SELECT id FROM items ORDER BY rowid")])
 
     def samples(self, fid):
         rows = self.db.execute("SELECT data FROM items WHERE json_extract(data, '$.frame')=?", (fid,))
@@ -240,7 +240,8 @@ class Library:
                 elif data != old:
                     past.append(op)
                     future.clear()
-                self.db.execute("INSERT OR REPLACE INTO items VALUES (?,?,?,?,?)",
+                self.db.execute("INSERT INTO items VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                                "rev=excluded.rev, data=excluded.data, past=excluded.past, future=excluded.future",
                                 (oid, rev+1, pack(data), pack(past), pack(future)))
             require(target or all(changes[k] != before[k] for k in changes), "没有需要保存的更改")
             epoch = self.epoch()+1

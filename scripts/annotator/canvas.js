@@ -254,7 +254,15 @@ export class View {
         }
         const o = this.preview || this.current;
         if (o?.proposal?.circle && f.detect) ring(o.proposal.circle,yellow,[9,7]);
-        if (o?.proposal?.arc && f.arc) ring(o.proposal.arc,"#fff");
+        const proposal=o?.candidate?o:o?.proposal;
+        if (proposal?.arc && f.arc) {
+            const [cx,cy,r]=proposal.arc;
+            for (const a of [20,200]) {
+                ctx.beginPath();
+                ctx.arc(ox+cx*z,oy+cy*z,r*z,a*Math.PI/180,(a+(proposal.repeated?100:55))*Math.PI/180);
+                line("#fff",1.8);
+            }
+        }
         if (o?.circle && f.show) ring(o.circle,mint,[],true);
         if (o && (f.crop || this.rectMode)) {
             const [l,t,r,b]=bounds(o);

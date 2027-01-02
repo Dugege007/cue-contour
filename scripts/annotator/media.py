@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from calibration_media import PHOTOS, still
+from calibration_media import DEMUX, PHOTOS, still
 from capture_format import require, sha
 
 
@@ -97,15 +97,20 @@ def _heif(path):
 
 def inspect_file(path, mode="photo"):
     path = Path(path).resolve(strict=True)
-    require(path.is_file() and path.suffix.lower() in PHOTOS, "请选择支持的照片")
+    require(path.is_file() and path.suffix.lower() in (PHOTOS | set(DEMUX)), "不支持的素材类型")
     before = stat_key(path)
     digest = sha(path)
     source = dict(id=digest[:24], name=path.name, digest=digest, mode=mode, path=os.fspath(path),
                   stat=before, count=1, decoder=1, timeFrom="时间待核", taken=None)
-    image, info = read_photo(path)
-    source.update(size=list(image.shape[1::-1]), info=info, pixels=pixel_hash(image))
-    if mode == "photo":
-        source.update(photo_time(path))
+    if path.suffix.lower() in DEMUX:
+        from .movie import read_index
+        require(mode == "photo", "局部切图必须是图片")
+        source.update(mode="video", **read_index(path))
+    else:
+        image, info = read_photo(path)
+        source.update(size=list(image.shape[1::-1]), info=info, pixels=pixel_hash(image))
+        if mode == "photo":
+            source.update(photo_time(path))
     require(before == stat_key(path), "读取中原件发生变化，请重新选择")
     return source
 
@@ -117,7 +122,8 @@ def frame_id(source_id, sample):
 def frame_info(source, sample=0):
     require(type(sample) is int and 0 <= sample < source["count"], "帧号超出范围")
     return dict(id=frame_id(source["id"], sample), source=source["id"], sample=sample,
-                pts=None, size=source["size"], pixels=source["pixels"])
+                pts=source["timeline"][sample] if "timeline" in source else None,
+                size=source["size"], pixels=source["pixels"])
 
 
 def verify_source(source):

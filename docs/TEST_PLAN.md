@@ -34,9 +34,19 @@ adb -s SERIAL shell am start -W -n io.github.dugege007.cuecontour/.MainActivity
 
 JVM 测试报告位于 `core/build/reports/tests/test/index.html`，Lint 报告位于 `app/build/reports/lint-results-debug.html`。CI 运行静态检查、单元测试和两种 APK 构建，设备测试单列。提交时保留可公开的结果摘要，不提交带主机名与原始路径的报告。
 
-## 逐球标注编辑器（计划）
+## 逐球标注编辑器
 
-按[交互用例 A～F](BALL_ANNOTATION.md#6-交互验收)实测圈内左键拖动、滚轮定心调直径、撤销重做、切图与关闭自动保存，再测换源、分段、重切和改组。按[数据用例 G～M](BALL_ANNOTATION_DATA.md#数据验收)验证坐标往返、原件保护、冻结读回、分组隔离和旧工具兼容。位置修正与分类提升各用独立对照，保留漏检与弃权。详见 [CC-051](tasks/CC-051.md)。
+在仓库根目录准备[标注运行环境](ANNOTATION_GUIDE.md#启动和恢复)。浏览器回归另需 Python Playwright 及所选的本机浏览器。用例创建独立临时库，不使用拍摄者的标注进度。
+
+```powershell
+python -B -m unittest discover -s scripts
+python -B scripts/check_annotation_ui.py --channel chrome
+python -B scripts/check_annotation_ui.py --channel msedge --scale 1.5
+```
+
+- 按[交互用例 A～E](BALL_ANNOTATION.md#6-交互验收)检查圈内左键拖动、滚轮定心调直径、撤销重做、切图与关闭自动保存。覆盖多窗口、丢回执、快速切图、改组后顺序、移除末项与恢复。记录人工手感与自动化结果的区别。
+- 按[数据用例 G～J](BALL_ANNOTATION_DATA.md#数据验收)检查坐标、来源摘要、原片选帧、场景划分、重切、分项审核和历史保护。缺少特定媒体或编解码条件时单列未测范围。另用获准的隔离副本检查真实输入和恢复，不把自动化操作当人工标注。
+- 用例 F 和 J 涉及训练的部分以及 K～M 由后续阶段检查。届时验证冻结读回、分组隔离与旧工具兼容。位置修正与分类提升各用独立对照，保留漏检与弃权。详见 [CC-051](tasks/CC-051.md)。
 
 ## 分享采集包与媒体
 

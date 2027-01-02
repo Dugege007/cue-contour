@@ -81,12 +81,16 @@ class Catalog(Library):
             item["window"] = media.crop_window(item["circle"], item["crop"], frame["size"])
             item["suggested"] = proposal.get("n")
             if proposal.get("entity"):
+                item.update(game=proposal["game"], set=source.get("set", ""))
                 item["ball"] = fingerprint("prior", source.get("series"), source.get("set"),
                                            proposal["game"], proposal["entity"])
         else:
             item = initial(frame, oid, [0, 0, .5])
             item.update(circle=None, window=[0, 0, *frame["size"]], optOut=True, local=source["mode"])
-        # Imported input is the starting state, not a human edit or confirmation.
+        siblings = self.samples(frame["id"])
+        if siblings:
+            item["parent"] = siblings[0].get("parent")
+        # Imported input is the starting state. It is not a human edit or confirmation.
         self.db.execute("INSERT INTO items VALUES (?,?,?,?,?)", (oid, 1, pack(item), "[]", "[]"))
         return 1
 

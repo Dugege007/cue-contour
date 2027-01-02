@@ -5,14 +5,17 @@ import {bounds} from "./canvas.js";
 const clock = time => time?.slice(11,16) || "";
 const local = src => src.mode==="cropLocal" || src.mode==="reference";
 const station = (p,sample) => sample>=p.start && sample<p.end;
-const readers = new Map();
+const readers = new Map(),cached = new Map();
 
 export function thumbnail(el, frame, item=null) {
     const request=JSON.stringify({frame,item,rev:el.dataset.rev});
     el.dataset.src=request;
-    const pending=readers.get(request) || api("image",{frame,item,thumb:true});
+    const pending=cached.has(request)?Promise.resolve(cached.get(request)):
+        (readers.get(request) || api("image",{frame,item,thumb:true}));
     readers.set(request,pending);
     pending.then(blob=>{
+        if (cached.size>=160) cached.delete(cached.keys().next().value);
+        cached.set(request,blob);
         if (el.dataset.src!==request || !el.isConnected) return;
         const url=URL.createObjectURL(blob);
         el.onload=el.onerror=()=>URL.revokeObjectURL(url);
@@ -81,9 +84,10 @@ export class Materials {
         return src.name+(src.mode==="video"?" · "+p.start+"–"+(p.end-1):"");
     }
     async openPart(p, reviewing=false) {
-        const o=this.e.review?.first(p.scene,reviewing);
-        if (o && reviewing) return this.e.go({frame:o.frame,item:o.id,mode:"focus",filter:"all"});
-        const item=[...this.s.items.values()].find(o=>o.frame===p.source+"."+p.start && !o.parent && !o.removed);
+        const o=this.e.review?.first(p.scene);
+        if (o && reviewing) return this.e.go({frame:o.frame,item:o.id,mode:"focus",filter:o.parent||o.removed?"removed":
+            o.nonBall?"nonBall":o.confirmed[this.e.review.cfg.goal]?"all":"pending",goal:this.e.review.cfg.goal});
+        const item=[...this.s.items.values()].find(o=>o.frame===p.source+"."+p.start && !o.parent && !o.removed && !o.nonBall);
         await this.e.go({frame:p.source+"."+p.start,mode:item?"focus":"full",item:item?.id||""});
     }
     async seek(n) {

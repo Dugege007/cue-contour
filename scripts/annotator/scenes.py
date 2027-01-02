@@ -46,15 +46,19 @@ def segment(src, start, end, scene, zone):
     first = moment(src, start, zone)
     last = moment(src, end, zone) if src["count"] > 1 else first
     return dict(source=src["id"], start=start, end=end, scene=scene,
+                startPts=src["timeline"][start] if "timeline" in src else None,
                 begin=first.isoformat() if first else None, finish=last.isoformat() if last else None)
 
 
 def check(plan, sources):
+    modes = {}
     for sid, src in sources.items():
         end = 0
         for part in sorted([p for p in plan["parts"] if p["source"] == sid], key=lambda p: p["start"]):
             require(part["scene"] in plan["groups"] and part["start"] == end < part["end"],
                     "分段存在重复、遗漏或未知场景")
+            blind = bool(src.get("blind"))
+            require(modes.setdefault(part["scene"], blind) == blind, "盲标素材请单独保留在独立场景")
             end = part["end"]
         require(end == src["count"], "分段没有覆盖全部帧")
     return plan
@@ -79,7 +83,7 @@ def organize(sources, old=None, minutes=None, zone=None):
         at = moment(src, 0, zone)
         date = at.date().isoformat() if at else None
         conflict = any(facts.get(k) and src.get(k) and facts[k] != src[k] for k in FIELDS)
-        if (not scene or conflict or date != day or
+        if (not scene or conflict or date != day or facts.get("blind") != bool(src.get("blind")) or
                 (at and last and (at-last).total_seconds() >= minutes*60)):
             scene = previous.get(src["id"])
             if not scene or scene in groups:
@@ -89,6 +93,7 @@ def organize(sources, old=None, minutes=None, zone=None):
             default = f"时段 {counter[day]:02d}" if day else "时间待核"
             groups[scene] = dict(id=scene, name=src.get("table") or src.get("sceneName") or default, manual=False)
             last, facts = None, {}
+        facts["blind"] = bool(src.get("blind"))
         facts.update({k: src[k] for k in FIELDS if src.get(k)})
         groups[scene].update(facts)
         parts.append(segment(src, 0, src["count"], scene, zone))

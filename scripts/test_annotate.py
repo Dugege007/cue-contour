@@ -154,6 +154,11 @@ class Editing(WorkbenchCase):
             post("image", frame=str(self.src))
         post("release")
         self.assertTrue(post("open", other)["writable"])
+        self.assertTrue(post("takeover")["writable"])
+        self.assertFalse(post("ping", other)["writable"])
+        with self.assertRaises(HTTPError):
+            post("nav", other, nav={"item": self.oid})
+        self.assertTrue(post("ping")["writable"])
 
 
 if __name__ == "__main__":

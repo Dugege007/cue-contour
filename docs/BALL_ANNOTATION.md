@@ -1,6 +1,6 @@
 # 逐球标注编辑器
 
-**电脑端离线设计稿**　[任务索引](tasks/CC-051.md) · [数据与训练](BALL_ANNOTATION_DATA.md) · [放大查看界面](figures/ball-annotation.svg)
+**电脑端离线设计稿**　[实际启动与使用](ANNOTATION_GUIDE.md) · [任务索引](tasks/CC-051.md) · [数据与训练](BALL_ANNOTATION_DATA.md) · [放大查看界面](figures/ball-annotation.svg)
 
 ## 1. 目标
 

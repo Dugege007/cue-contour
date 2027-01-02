@@ -14,7 +14,7 @@ android {
         applicationId = "io.github.dugege007.cuecontour"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
+        versionCode = 7
         versionName = providers.fileContents(rootProject.layout.projectDirectory.file("VERSION"))
             .asText.get().trim()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

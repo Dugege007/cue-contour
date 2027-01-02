@@ -1,6 +1,7 @@
 """Authenticated loopback transport. No filesystem paths from HTTP requests."""
 import contextlib
 import hmac
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import secrets
@@ -25,6 +26,7 @@ ASSETS = {
     "/canvas.js": ("canvas.js", "text/javascript; charset=utf-8"),
     "/session.js": ("session.js", "text/javascript; charset=utf-8"),
     "/materials.js": ("materials.js", "text/javascript; charset=utf-8"),
+    "/review.js": ("review.js", "text/javascript; charset=utf-8"),
     "/widgets.js": ("widgets.js", "text/javascript; charset=utf-8"),
 }
 
@@ -48,6 +50,29 @@ root.destroy()
 """
     proc = subprocess.run([sys.executable, "-B", "-c", script, "directory" if directory else "files"], capture_output=True, check=True)
     return [Path(s) for s in json.loads(proc.stdout)]
+
+
+def proof(key, challenge):
+    return hmac.digest(key.encode(), challenge.encode(), "sha256").hex()
+
+
+def existing_url(book, port):
+    """Reopen this workbench only after the loopback listener proves it owns this session."""
+    key = book.get("running")
+    if not key:
+        return None
+    challenge = secrets.token_hex(16)
+    conn = HTTPConnection("127.0.0.1", port, timeout=2)
+    try:
+        conn.request("GET", "/ready/" + challenge)
+        response = conn.getresponse()
+        if response.status == 200 and hmac.compare_digest(response.read(128), proof(key, challenge).encode()):
+            return f"http://127.0.0.1:{port}/#{key}"
+    except (OSError, HTTPException):
+        return None
+    finally:
+        conn.close()
+    return None
 
 
 class Workbench(ThreadingHTTPServer):
@@ -143,8 +168,18 @@ class Workbench(ThreadingHTTPServer):
                 return book.arrange(req["action"], req["preview"], req["epoch"])
             if route == "detect":
                 return book.detect(req["frame"], req.get("low"), req.get("high"))
+            if route == "preview":
+                return book.preview(req["command"])
             if route == "save":
-                return book.transact(req["command"])
+                cmd = req["command"]
+                try:
+                    return book.transact(cmd)
+                except ValueError as error:
+                    # Rejected operations do not change the working set. Keep stale or
+                    # unacknowledged writes in the recovery journal for explicit resolution.
+                    if cmd["epoch"] != book.epoch() or cmd["library"] != book.library_id:
+                        raise
+                    return {"rejected": str(error)}
             if route == "nav":
                 with book.write():
                     book.remember(req["nav"])
@@ -187,6 +222,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(value)
 
     def do_GET(self):
+        if self.headers.get("Host") == self.server.host and self.path.startswith("/ready/") and len(self.path) == 39:
+            return self.respond(proof(self.server.token, self.path[7:]).encode(), mime="text/plain")
         if self.headers.get("Host") != self.server.host or self.path not in ASSETS:
             return self.respond({}, 404)
         file, mime = ASSETS[self.path]

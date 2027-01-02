@@ -23,9 +23,29 @@
     <aside id="left">
         <div class="heading"><h2>拍摄场景</h2><button class="link" id="organize" data-write>整理时段</button></div>
         <div id="scenes"></div>
+        <section id="browse" hidden>
+            <div class="heading"><h2>分球浏览</h2><button class="link" id="allCuts">看全部</button></div>
+            <div class="row">
+                <select id="goal" aria-label="进度项">
+                    <option value="circle">核位置</option><option value="kind">核球组</option><option value="number">核号码</option>
+                </select>
+                <select id="filter" aria-label="筛选切图">
+                    <option value="pending">待审</option><option value="all">全部状态</option>
+                    <option value="done">已核</option><option value="review">待复核</option>
+                    <option value="manual">手工补球</option><option value="occluded">有遮挡</option>
+                    <option value="changed">偏差较大</option><option value="conflict">号码冲突</option>
+                    <option value="optOut">排除训练</option><option value="nonBall">非球</option>
+                    <option value="removed">已移除</option>
+                </select>
+            </div>
+            <progress id="progress" max="1" value="0"></progress>
+            <div id="groups"></div>
+        </section>
         <section id="sourcePanel">
             <div class="heading"><h2>原始素材</h2><button class="link" id="gallery">选图</button></div>
             <div id="sources"></div>
+            <div class="row"><button id="excludeFrame" class="link" data-write>移除原图</button>
+                <button id="excludedFrames" class="link" hidden>已移除原图</button></div>
         </section>
         <section id="found">
             <div class="heading"><h2>本帧球框</h2><small id="nFound"></small></div>
@@ -82,7 +102,15 @@
             </details>
         </div>
         <div id="strip">
+            <div id="returnBar" hidden><span id="returnNote"></span>
+                <button class="link" id="backTo">返回上张</button><button class="link" id="undoLast">撤回上张操作</button>
+                <button id="dropReturn" class="bare" aria-label="隐藏提示">×</button></div>
             <div class="heading"><strong id="stripTitle">当前原图</strong>
+                <button class="link" id="moreCuts" hidden>总览</button>
+                <select id="sort" hidden aria-label="切图顺序">
+                    <option value="time">拍摄顺序</option><option value="reverse">逆序</option>
+                    <option value="delta">偏差大在前</option>
+                </select>
                 <button id="add" data-write class="link">＋ 补球</button>
                 <button id="prev" class="bare">‹　上一张</button>
                 <button id="next" class="bare">下一张　›</button>
@@ -91,10 +119,11 @@
         </div>
     </article>
     <aside id="right">
+        <div id="reviewNotice" hidden></div>
         <div class="heading"><h2>校正球框</h2><small>原图 px</small></div>
         <p id="emptyRight">选择一个球框，或在原图上补球。</p>
         <div id="props" hidden>
-            <div class="prop"><small>参数</small><small>当前值</small><small>较检测</small></div>
+            <div class="prop"><small>参数</small><small>当前值</small><small id="deltaBase">较检测</small></div>
             <label class="prop">圆心 X<input type="number" id="cx" step="any"><output id="dx"></output></label>
             <label class="prop">圆心 Y<input type="number" id="cy" step="any"><output id="dy"></output></label>
             <label class="prop">直径 D<input type="number" id="diameter" step="any"><output id="dd"></output></label>
@@ -102,6 +131,7 @@
                 <label><input type="checkbox" id="lockD">锁直径</label></div>
             <div class="row"><button class="link" id="reset" data-write>还原检测圆</button>
                 <button class="link" id="manual" data-write>输入新圆</button></div>
+            <button class="link" id="lastCircle" hidden>回到上次确认圆</button>
             <div class="warning" id="edge"></div>
         </div>
         <div id="sourceTools">
@@ -110,6 +140,41 @@
             <div class="row"><button class="link" id="crop" data-write>调整裁切范围</button>
                 <button class="link" id="replace" data-write>换图或重连</button></div>
         </div>
+        <section id="review" hidden>
+            <div class="heading"><h2>这张图属于</h2>
+                <button class="link" id="move">移到其他球</button></div>
+            <div class="row assignment">
+                <select id="kind" aria-label="球组"></select><select id="number" aria-label="球号"></select>
+            </div>
+            <div class="row"><small id="identity"></small><button class="link" id="adopt" hidden></button></div>
+            <div class="row"><button class="link" id="entity">整球更正</button><button class="link" id="same">本球各视角</button>
+                <button class="link" id="frameCuts">本帧全部</button></div>
+            <div class="heading"><strong>画面质量</strong><button class="link" id="manage">更多操作</button></div>
+            <div id="quality"></div>
+            <div class="row" id="approve"><span>本次确认</span>
+                <label><input type="checkbox" id="okCircle" checked>位置</label>
+                <label><input type="checkbox" id="okKind">球组</label>
+                <label><input type="checkbox" id="okNumber">号码</label>
+            </div>
+            <div id="evidence" hidden>
+                <select id="basis" aria-label="球号依据">
+                    <option value="">选择号码依据</option>
+                    <option value="visibleDigit">本图数字可读</option>
+                    <option value="distinctive">核实母球或黑八</option>
+                    <option value="otherPhoto">独立近照</option>
+                    <option value="physical">实物核对</option>
+                </select>
+                <input id="note" maxlength="200" placeholder="注明近照或实物依据" aria-label="依据说明">
+            </div>
+            <div id="decision">
+                <div class="row"><strong id="verdict"></strong><small id="verified"></small></div>
+                <div class="row">
+                    <button id="remove">移除此图</button><button id="skip">跳过</button>
+                </div>
+                <button id="confirm" class="primary">确认并下一张　↵</button>
+                <p id="autoTip" class="foot">切图和关闭自动保存草稿</p>
+            </div>
+        </section>
         <section id="guide">
             <h2>逐张校圆</h2>
             <p>在圆内按住鼠标左键拖动，松手即保存。</p>

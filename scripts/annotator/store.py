@@ -183,6 +183,7 @@ class Library:
                 require(proposal["frame"] == frame["id"], "候选不在当前帧")
                 require(not any((s["proposal"] or {}).get("id") == proposal["id"]
                                 for s in self.samples(frame["id"])), "已切过此候选，请回到对应切图")
+            require(not proposal or "circle" in proposal, "中心提示没有半径，请先补球")
             circle = proposal["circle"] if proposal else command["circle"]
             return {key: initial(frame, key, circle, proposal)}
         require(item and action == "edit", "无效的编辑动作")
@@ -211,6 +212,9 @@ class Library:
             require(same and same[-1] == target, "关联图片已有后续改动，请先处理该图")
         return changes, target
 
+    def validate(self, changes):
+        """Check cross-item invariants, including commands produced by undo/redo."""
+
     def transact(self, cmd):
         """Commit navigation, all changes and their receipt in the same SQLite transaction."""
         op = valid_id(cmd["op"])
@@ -229,6 +233,8 @@ class Library:
                 changes, target = self.history(key, action == "undo")
             else:
                 changes, target = self.changes(cmd), None
+            if action != "edit":
+                self.validate(changes)
             before = {}
             for oid, data in changes.items():
                 old, rev, past, future = self.item(oid)

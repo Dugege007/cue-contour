@@ -48,7 +48,11 @@ export class Session {
             this.report("只读 · 另一窗口正在编辑");
             return;
         }
-        localStorage.setItem(this.key+"/writer",client);
+        try { localStorage.setItem(this.key+"/writer",client); }
+        catch {
+            this.writable = false;
+            throw Error("无法写入浏览器恢复日志，请允许本机站点存储，再打开工作库");
+        }
         window.addEventListener("storage", e => {
             if (e.key===this.key+"/writer" && e.newValue!==client) {
                 this.writable=false;
@@ -91,6 +95,33 @@ export class Session {
         return item;
     }
 
+    saveConflict() {
+        if (!this.writable || localStorage.getItem(this.key+"/writer")!==client) throw Error("请在编辑窗口核对草稿");
+        if (this.busy) throw Error("正在写盘，请稍后核对");
+        if (this.queue.length) {
+            const archive={time:Date.now(),commands:this.queue};
+            try { localStorage.setItem(this.key+"/conflict/"+id(),JSON.stringify(archive)); }
+            catch { throw Error("无法保留冲突副本，请先恢复本机存储空间"); }
+            localStorage.removeItem(this.key);
+        }
+        this.stalled="";
+        this.unlogged=false;
+    }
+
+    conflicts() {
+        const prefix=this.key+"/conflict/", copies=[];
+        for (let i=0; i<localStorage.length; i++) {
+            const key=localStorage.key(i);
+            if (!key?.startsWith(prefix)) continue;
+            const data=JSON.parse(localStorage.getItem(key));
+            const commands=Array.isArray(data)?data:data.commands;
+            for (const c of commands) {
+                if (c.library===this.library) copies.push({time:data.time||0,command:c});
+            }
+        }
+        return copies.sort((a,b)=>b.time-a.time);
+    }
+
     log() {
         try {
             if (localStorage.getItem(this.key+"/writer") !== client) return;
@@ -122,6 +153,16 @@ export class Session {
             const command = this.queue[0];
             try {
                 const data = await api("save", {command}, JSON.stringify(command).length < 12000);
+                if (data.rejected) {
+                    if (this.queue.length>1) throw Error(data.rejected);
+                    this.queue.shift();
+                    this.log();
+                    this.lastRejection=data.rejected;
+                    this.report("未更改 · "+data.rejected);
+                    this.refresh();
+                    return false;
+                }
+                this.lastRejection=null;
                 if (data.duplicate) this.load(data);
                 else {
                     this.epoch = data.epoch;

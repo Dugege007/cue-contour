@@ -1,7 +1,8 @@
+import {ReviewPanel} from "./review.js";
 import {Materials} from "./materials.js";
 import {View} from "./canvas.js";
 import {Session, api, id} from "./session.js";
-import {$, node, toast, run, option, input, field, modal, numeric} from "./widgets.js";
+import {$, node, toast, run, option, input, field, modal, numeric, select} from "./widgets.js";
 
 const dims = ["cx","cy","diameter"];
 const readouts = ["dx","dy","dd"];
@@ -16,7 +17,8 @@ class Editor {
         this.session = new Session(()=>this.render(),(text,error)=>this.report(text,error));
         this.view = new View($("view"),$("map"),{
             ready:()=>this.ready(),
-            canEdit:()=>this.writable() && !this.current?.candidate,
+            canEdit:()=>this.writable() && !this.review?.waiting && !this.frameExcluded && (this.view.adding?
+                this.source?.mode!=="reference" : this.canModify()),
             preview:o=>this.values(o),
             edit:run(c=>this.edit(c)),
             add:run(c=>this.add(c)),
@@ -24,6 +26,7 @@ class Editor {
             crop:run(crop=>this.crop(crop))
         });
         this.materials=new Materials(this);
+        this.review=new ReviewPanel(this);
         this.bind();
     }
     get s() { return this.session; }
@@ -33,22 +36,34 @@ class Editor {
     }
     get source() { return this.s.sources?.find(v=>v.id===this.frame?.source); }
     get frameItems() {
-        return [...this.s.items.values()].filter(o=>o.frame===this.frame?.id && !o.removed && !o.parent);
+        return [...this.s.items.values()].filter(o=>o.frame && o.frame===this.frame?.id && !o.removed && !o.parent && !o.nonBall);
+    }
+    get frameExcluded() {
+        if (!this.frame) return;
+        for (const o of this.s.items.values()) {
+            if (o.parent && (o.frame===this.frame.id || o.emptyFrame===this.frame.id)) return o;
+        }
     }
     get visible() {
+        if (this.frameExcluded) return [];
         const obs=this.frameItems;
-        const used=new Set(obs.map(o=>o.proposal?.id));
+        const used=new Set([...this.s.items.values()].filter(o=>o.frame===this.frame?.id).map(o=>o.proposal?.id));
         return [...obs,...(this.frame?.proposals||[]).filter(p=>!used.has(p.id))];
     }
     ready() { return !!this.frame && !!this.view.img && !this.changing && !this.invalid; }
     writable() { return this.s.writable && !this.s.stalled && !this.changing; }
+    canModify() {
+        const o=this.current;
+        return o && !o.candidate && !o.parent && !o.removed && !o.locked && !o.nonBall && o.local!=="reference";
+    }
 
     async open(take=false) {
         await this.s.open(take);
         this.nav = {...this.s.nav};
         if (!this.nav.frame) {
-            const first=[...this.s.items.values()].find(o=>o.frame&&!o.parent&&!o.removed);
-            if (first) this.nav={item:first.id,frame:first.frame,mode:"focus"};
+            const first=this.review.index.all.find(o=>!o.parent&&!o.removed&&!o.nonBall&&!o.confirmed.circle)||
+                this.review.index.all[0];
+            if (first) this.nav={item:first.id,frame:first.frame,mode:"focus",filter:"pending"};
         }
         await this.go(this.nav,true);
         if (this.s.stalled) this.report(this.s.stalled,true);
@@ -85,6 +100,9 @@ class Editor {
             return;
         }
         this.changing=true;
+        $("right").inert=true;
+        for (const el of $("right").querySelectorAll("input,button,select")) el.disabled=true;
+        for (const k of ["undo","redo","add"]) $(k).disabled=true;
         $("empty").hidden=true;
         const load=fid!==this.frame?.id || !this.view.img;
         if (load) {
@@ -107,8 +125,11 @@ class Editor {
             const previous=this.nav;
             const dest={...nav,frame:fid};
             if (!dest.item && !dest.blank) {
-                dest.item=[...this.s.items.values()].find(o=>o.frame===fid&&!o.removed&&!o.parent)?.id ||
-                    next.proposals.find(p=>p.circle)?.id || "";
+                const cut=[...this.s.items.values()].filter(o=>o.frame===fid);
+                const used=new Set(cut.map(o=>o.proposal?.id));
+                const excluded=cut.find(o=>o.parent)||[...this.s.items.values()].find(o=>o.emptyFrame===fid);
+                dest.item=excluded?.id || cut.find(o=>!o.removed&&!o.parent&&!o.nonBall)?.id ||
+                    next.proposals.find(p=>p.circle&&!used.has(p.id))?.id || "";
             }
             if (!initial && !same(dest,previous)) await this.s.remember(dest);
             if (stamp!==this.loadNo) {image?.close();return;}
@@ -119,7 +140,7 @@ class Editor {
             $("loading").hidden=true;
             if (this.nav.mode==="focus" && this.current?.circle) this.view.focus(this.current);
             else if (load || this.nav.mode!==previous.mode) this.view.fit();
-            if (this.source.mode!=="reference" && this.s.writable && !this.s.stalled &&
+            if (!this.frameExcluded && !this.current?.removed && this.source.mode!=="reference" && this.s.writable && !this.s.stalled &&
                 (!this.visible.length || this.current && !this.current.circle && !this.current.hidden)) this.setAdding(true);
         } catch (e) {
             if (stamp!==this.loadNo) return;
@@ -129,6 +150,8 @@ class Editor {
         } finally {
             if (stamp===this.loadNo) {
                 this.changing=false;
+                $("right").inert=false;
+                for (const el of $("right").querySelectorAll("input,button,select")) el.disabled=false;
                 this.render();
             }
         }
@@ -158,7 +181,7 @@ class Editor {
         return this.frameItems.find(o=>o.circle && Math.hypot(o.circle[0]-x,o.circle[1]-y)<Math.min(r,o.circle[2])*.7);
     }
     async add(circle,proposal=null,allow=false) {
-        if (!this.ready() || !this.writable()) return;
+        if (!this.ready() || !this.writable() || this.frameExcluded) return;
         this.validate(circle);
         const similar=this.near(circle);
         if (!allow && similar) {
@@ -188,10 +211,10 @@ class Editor {
     }
     edit(c) {
         const o=this.current;
-        if (!o || o.candidate || !this.writable() || same(o.circle,c)) return;
+        if (!o || !this.canModify() || !this.writable() || same(o.circle,c)) return;
         this.validate(c);
-        if (this.view.lockXY) c.splice(0,2,...o.circle.slice(0,2));
-        if (this.view.lockD) c[2]=o.circle[2];
+        if (o.circle && this.view.lockXY) c.splice(0,2,...o.circle.slice(0,2));
+        if (o.circle && this.view.lockD) c[2]=o.circle[2];
         if (!same(o.circle,c)) return this.s.send({type:"edit",item:o.id,circle:[...c]},this.nav);
     }
     crop(crop) {
@@ -199,7 +222,7 @@ class Editor {
         if (!same(this.current.crop,crop)) return this.s.send({type:"edit",item:this.current.id,crop},this.nav);
     }
     async undo(redo=false) {
-        if (this.view.drag) return;
+        if (this.view.drag || this.review.waiting) return;
         await this.before();
         const o=this.current;
         if (!o || !(redo?o.redo:o.undo) || !this.writable()) return;
@@ -207,11 +230,12 @@ class Editor {
         this.render();
     }
     async step(delta) {
+        if (this.review.waiting) return;
         const row=this.row();
         const target=row[row.findIndex(o=>o.id===this.nav.item)+delta];
         if (target) await this.jump(target);
     }
-    row() {return this.visible.filter(o=>o.circle);}
+    row() {return this.review.focused?this.review.queue():this.visible.filter(o=>o.circle);}
     name(o) {
         if (o.candidate) return (o.origin || "检测候选")+" "+(this.frame.proposals.indexOf(o)+1)+
             (o.n!==null&&o.n!==undefined?" · "+o.n+" 号":o.hint?" · "+o.hint:"");
@@ -247,13 +271,15 @@ class Editor {
         $("info").textContent=this.source ? this.frame.size.join(" × ")+" px · "+this.source.info.transform : "";
         $("props").hidden=!active;
         $("emptyRight").hidden=active;
-        $("emptyRight").textContent=o?.hidden?"已撤销此图，可按 Ctrl + Y 重做。":"从原图选中一个球，或手动画圆。";
+        $("emptyRight").textContent=this.frameExcluded?"原图已移除 · "+this.frameExcluded.parent.reason:
+            o?.hidden&&!o.id.startsWith("frame_")?"已撤销此图，可按 Ctrl + Y 重做。":"从原图选中一个球，或手动画圆。";
         $("undo").disabled=!this.writable() || !o?.undo;
         $("redo").disabled=!this.writable() || !o?.redo;
         $("reset").disabled=!this.writable() || !o?.proposal?.circle;
         const old=o?.proposal?.origin==="旧手标" || o?.proposal?.origin==="清单映射";
         $("reset").textContent=old?"还原原标注":"还原检测圆";
         $("layerName").textContent=old?"原标注":"检测圆";
+        $("deltaBase").textContent=old?"较原标注":"较检测";
         $("add").disabled=$("numeric").disabled=!this.writable()||!this.frame;
         $("manual").textContent=o?.candidate?"采用此圆":"输入新圆";
         $("manual").className=o?.candidate?"primary":"link";
@@ -261,9 +287,11 @@ class Editor {
         this.values(o);
         this.lists();
         this.materials.render();
+        this.review.render();
     }
 
     lists() {
+        if (this.review.focused) return;
         $("nFound").textContent=this.visible.length+" 个";
         $("objects").replaceChildren(...this.visible.map(o=>
             option(this.name(o),o.circle?"Ø "+fmt(o.circle[2]*2):"补半径",o.id===this.nav.item,()=>this.jump(o))));
@@ -314,7 +342,10 @@ class Editor {
         click("next",()=>this.step(1));
         click("full",()=>this.go({...this.nav,mode:"full"}));
         click("focus",()=>this.go({...this.nav,mode:"focus"}));
-        click("add",()=>this.setAdding(!this.view.adding));
+        click("add",async()=>{
+            if (this.review.focused) await this.go({...this.nav,mode:"full"});
+            this.setAdding(!this.view.adding);
+        });
         click("numeric",()=>this.manual());
         click("manual",()=>this.current?.candidate?this.add(this.current.circle,this.current.id):this.manual());
         click("reset",()=>this.edit([...this.current.proposal.circle]));
@@ -325,7 +356,7 @@ class Editor {
             "校圆　圈内左键拖动，滚轮向上放大、向下缩小。方向键移动， [ 和 ] 调直径。按住 Shift 精调至 0.25 px。",
             "查看　空格加左键拖动画面。按住 H 隐藏标线。重叠时 Alt 加单击选球。Esc 取消本次拖动。",
             "记录　Ctrl + Z 撤销，Ctrl + Y 重做。J / K 切换上一张和下一张。切换或关闭时自动保存。"
-        ]));
+        ],[["查看冲突副本",()=>this.copies()],["知道了"]]));
         click("close",async()=>{
             await this.before();
             await this.s.close();
@@ -345,6 +376,7 @@ class Editor {
         dims.forEach((key,i)=>{
             const el=$(key);
             el.oninput=()=>{
+                this.numericDraft={el,item:this.current.id};
                 try {
                     const c=[...this.current.circle];
                     c[i]=numeric(el)/(i===2?2:1);
@@ -357,6 +389,7 @@ class Editor {
                 }
             };
             el.onchange=run(()=>{
+                this.numericDraft=null;
                 const c=[...this.current.circle];
                 c[i]=numeric(el)/(i===2?2:1);
                 this.validate(c);
@@ -372,6 +405,12 @@ class Editor {
                 }
                 if (e.key==="Enter") el.blur();
             };
+        });
+        // Closing a tab need not blur a number input first. Log its valid value
+        // synchronously before Session releases the writer in its pagehide listener.
+        window.addEventListener("pagehide",()=>{
+            const draft=this.numericDraft;
+            if (draft && !this.invalid && draft.item===this.current?.id && this.writable()) draft.el.onchange();
         });
         window.addEventListener("keydown",run(e=>this.key(e)));
         window.addEventListener("keyup",e=>{
@@ -389,7 +428,7 @@ class Editor {
             this.invalid=null;
             return;
         }
-        if (e.target.matches("input:not([type=checkbox]),textarea,select,[contenteditable]")) return;
+        if (e.target.matches("input:not([type=checkbox]),textarea,[contenteditable]")) return;
         const key=e.key.toLowerCase(), step=e.shiftKey?.25:1;
         if (e.ctrlKey||e.metaKey) {
             if (key==="z"||key==="y") {
@@ -398,16 +437,52 @@ class Editor {
             }
             return;
         }
-        if (e.altKey) return;
+        if (e.altKey || e.target.matches("select")) return;
         if (key==="escape") {this.view.rectMode=false;this.view.cancel();this.setAdding(false);this.render();return;}
         if (key==="h") {this.view.clean=true;this.view.draw();return;}
         if (e.code==="Space") {e.preventDefault();this.view.space=true;return;}
         if (!this.ready()) return;
+        if (key==="enter" && this.review.isSample) {
+            if (e.target.matches("button:focus-visible") && e.target.id!=="confirm") return;
+            e.preventDefault();
+            if (!e.repeat) return this.review.confirm();
+        }
         if (key==="j" || key==="k") {e.preventDefault();return this.step(key==="k"?1:-1);}
         const move={arrowleft:[-step,0,0],arrowright:[step,0,0],arrowup:[0,-step,0],arrowdown:[0,step,0],
                     BracketLeft:[0,0,-step],BracketRight:[0,0,step]};
         const nudge=move[key]||move[e.code];
         if (nudge) {e.preventDefault();this.view.adjust(...nudge);}
+    }
+
+    copies() {
+        const copies=this.s.conflicts();
+        if (!copies.length) return modal("冲突副本",["此浏览器中没有为当前工作库保留的冲突副本。"]);
+        const choose=select(copies.map(({command:c,time},i)=>[String(i),
+            (time?new Date(time).toLocaleString()+" · ":"")+c.type+" · "+c.item.slice(0,8)]));
+        const info=node("p","","pill");
+        const show=c=>c ? "圆心 ("+fmt(c[0])+", "+fmt(c[1])+")　直径 "+fmt(c[2]*2)+" px":"无圆";
+        choose.onchange=()=>{
+            const c=copies[Number(choose.value)].command,o=this.s.items.get(c.item);
+            const where=o?.frame ? this.review.rowName(o) : "原切图已不可用";
+            info.textContent=where+"\n工作库　"+show(o?.circle)+"\n副本　"+(c.circle?show(c.circle):JSON.stringify(c));
+        };
+        choose.onchange();
+        modal("冲突副本",[field("已保留的修改",choose),info,
+            "先定位原图再核对。采用副本圆会生成可撤销的编辑，其他操作请核对后手动处理。"
+        ],[["返回"],["定位原图",async()=>{
+            const o=this.s.items.get(copies[Number(choose.value)].command.item);
+            if (!o?.frame) throw Error("对应切图不可用");
+            await this.go({frame:o.frame,item:o.id,mode:"focus",group:"all",
+                filter:o.removed||o.parent?"removed":o.nonBall?"nonBall":"all"});
+        }],["采用副本圆",async()=>{
+            const c=copies[Number(choose.value)].command;
+            await this.before();
+            if (!c.circle || c.type!=="edit") throw Error("请选择包含圆心和直径的编辑副本");
+            if (this.current?.id!==c.item) throw Error("请先定位该副本的原图，再从帮助中核对");
+            if (!this.canModify() || !this.writable() || this.view.lockXY || this.view.lockD)
+                throw Error("请先恢复该图的编辑权限并解除锁定");
+            if (!same(this.current.circle,c.circle) && !await this.edit([...c.circle])) throw Error("副本圆未能保存，请核对");
+        }]]);
     }
 
     resolve() {
@@ -419,10 +494,7 @@ class Editor {
             ...pending.slice(-6).map(c=>c.type+"　"+(c.circle?.join(" / ")||c.item)),
             "重试会按原编号核对。若已另行编辑，可保留冲突副本并重新读库。"
         ],[["取消"],["保留副本并重读",()=>{
-            if (pending.length) localStorage.setItem(this.s.key+"/conflict/"+id(),JSON.stringify(pending));
-            localStorage.removeItem(this.s.key);
-            this.s.stalled="";
-            this.s.unlogged=false;
+            this.s.saveConflict();
             location.reload();
         }],["重试",()=>this.s.retry()]]);
     }

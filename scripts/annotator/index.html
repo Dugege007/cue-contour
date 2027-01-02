@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <title>逐球标注 · CueContour</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/work.css">
+    <script type="module" src="/app.js"></script>
+</head>
+<body>
+<header>
+    <span class="logo" aria-hidden="true"></span><b>CueContour</b><span class="slash">/</span>
+    <strong>逐球标注</strong>
+    <span id="local">本机工作库</span>
+    <span id="status" role="status">连接中…</span>
+    <button id="takeover" hidden>接管编辑</button>
+    <button id="retry" hidden>重试</button><button id="conflict" hidden>核对草稿</button>
+    <button id="import" data-write>导入素材</button><button id="help" aria-label="操作帮助">?</button>
+    <button id="close">关闭工具</button>
+</header>
+<main>
+    <aside id="left">
+        <div class="heading"><h2>原始素材</h2><small id="count"></small></div>
+        <div id="sources"></div>
+        <section id="found">
+            <div class="heading"><h2>本帧球框</h2><small id="nFound"></small></div>
+            <div id="objects"></div>
+        </section>
+    </aside>
+    <article>
+        <div id="toolbar" class="bar">
+            <button class="tab" id="full">原图选球</button>
+            <button class="tab" id="focus">切图精修</button>
+            <span id="filename"></span>
+            <button class="bare" id="undo" title="Ctrl + Z">撤销</button>
+            <button class="bare" id="redo" title="Ctrl + Y">重做</button>
+            <select id="zoom" aria-label="画面倍率">
+                <option value="fit">适屏</option>
+                <option value="0.125">⅛ ×</option><option value="0.25">¼ ×</option>
+                <option value="0.5">½ ×</option><option value="1">1 ×</option><option value="2">2 ×</option>
+                <option value="3">3 ×</option><option value="4">4 ×</option><option value="6">6 ×</option>
+                <option value="8">8 ×</option><option value="12">12 ×</option><option value="16">16 ×</option>
+                <option value="32">32 ×</option>
+            </select>
+        </div>
+        <div id="stage">
+            <canvas id="view" tabindex="0" aria-label="球框编辑画布"></canvas>
+            <span id="tip" hidden></span>
+            <canvas id="map" hidden title="单击定位画面"></canvas>
+            <div id="empty" hidden>
+                <div class="empty-art"><i></i><i></i><i></i></div>
+                <h1>选择第一张原图</h1><p>打开照片，在球心按下左键，拖到球缘画出圆。</p>
+                <button class="primary" id="start" data-write>选择照片</button>
+            </div>
+            <div id="loading" hidden>正在读取原图…</div>
+        </div>
+        <div class="bar layers">
+            <label><input type="checkbox" data-layer="detect" checked><i class="dash"></i>检测圆</label>
+            <label><input type="checkbox" data-layer="show" checked><i></i>手调圆</label>
+            <button class="bare" id="hide">按住 H 看原图</button>
+            <details id="layers">
+                <summary>显示选项</summary>
+                <div class="pop">
+                    <label><input type="checkbox" data-layer="cross" checked>圆心十字</label>
+                    <label><input type="checkbox" data-layer="grid">像素格 ≥ 4×</label>
+                    <label><input type="checkbox" data-layer="smooth" checked>平滑显示</label>
+                    <label><input type="checkbox" data-layer="crop">裁框</label>
+                    <label><input type="checkbox" data-layer="arc">现场提示弧</label>
+                </div>
+            </details>
+        </div>
+        <div id="strip">
+            <div class="heading"><strong id="stripTitle">当前原图</strong>
+                <button id="add" data-write class="link">＋ 补球</button>
+                <button id="prev" class="bare">‹　上一张</button>
+                <button id="next" class="bare">下一张　›</button>
+            </div>
+            <div id="thumbs"></div>
+        </div>
+    </article>
+    <aside id="right">
+        <div class="heading"><h2>校正球框</h2><small>原图 px</small></div>
+        <p id="emptyRight">选择一个球框，或在原图上补球。</p>
+        <div id="props" hidden>
+            <div class="prop"><small>参数</small><small>当前值</small><small>较检测</small></div>
+            <label class="prop">圆心 X<input type="number" id="cx" step="any"><output id="dx"></output></label>
+            <label class="prop">圆心 Y<input type="number" id="cy" step="any"><output id="dy"></output></label>
+            <label class="prop">直径 D<input type="number" id="diameter" step="any"><output id="dd"></output></label>
+            <div class="row"><label><input type="checkbox" id="lockXY">锁圆心</label>
+                <label><input type="checkbox" id="lockD">锁直径</label></div>
+            <div class="row"><button class="link" id="reset" data-write>还原检测圆</button>
+                <button class="link" id="manual" data-write>输入新圆</button></div>
+            <div class="warning" id="edge"></div>
+        </div>
+        <section id="guide">
+            <h2>逐张校圆</h2>
+            <p>在圆内按住鼠标左键拖动，松手即保存。</p>
+            <p>滚轮改变直径，圆心固定。按住 Shift，每格微调 0.25 px。</p>
+            <p>按住空格拖动画面。用 Ctrl + Z 撤销，Ctrl + Y 重做。</p>
+            <button id="numeric" data-write>输入圆心和直径</button>
+        </section>
+        <p class="foot" id="info"></p>
+    </aside>
+</main>
+<div id="toast" role="alert" hidden></div>
+<dialog id="modal">
+    <div class="heading"><h2 id="title"></h2><button id="dismiss" class="bare" aria-label="取消">×</button></div>
+    <div id="content"></div><div class="warning" id="problem"></div>
+    <div id="choices"></div>
+</dialog>
+</body>
+</html>
